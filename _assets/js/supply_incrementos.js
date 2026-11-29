@@ -207,7 +207,10 @@
             render: function (v, tipo, r) {
                 if (tipo !== 'display') return v;
                 if (!r.numFacturas) return '<span class="inc-nulo">—</span>';
-                var html = '<span class="inc-facturas">' + esc(v) + '</span>';
+                var html = '<span class="inc-facturas">' + String(v).split(',').map(function (n) {
+                    n = n.trim();
+                    return '<button type="button" class="inc-factura" data-nro="' + esc(n) + '" title="Ver lo capturado de la factura ' + esc(n) + '">' + esc(n) + '</button>';
+                }).join('') + '</span>';
                 var cfdiOk = r.conCfdi >= r.numFacturas;
                 html += '<span class="inc-cfdi ' + (cfdiOk ? 'is-ok' : 'is-falta') + '" title="'
                     + (cfdiOk ? 'Todas las facturas tienen UUID del SAT' : 'Facturas sin UUID del SAT en DocumentosC') + '">'
@@ -413,6 +416,100 @@
         dt.draw();
     }
 
+    // ------------------------------------------------------ factura (modal)
+
+    var nfMoneda = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
+    var nf3 = new Intl.NumberFormat('es-MX', { minimumFractionDigits: 0, maximumFractionDigits: 3 });
+    var nf4 = new Intl.NumberFormat('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+    var facturaPeticion = 0;
+
+    function dato(etiqueta, valor, clase) {
+        var vacio = valor === null || valor === undefined || valor === '';
+        return '<div class="inc-dato' + (clase ? ' ' + clase : '') + '"><dt>' + esc(etiqueta) + '</dt><dd>'
+            + (vacio ? '<span class="inc-nulo">Sin capturar</span>' : esc(valor)) + '</dd></div>';
+    }
+
+    function pintarFactura(f, fila) {
+        var html = '';
+        if (!f.EnDocumentosC) {
+            html += '<div class="inc-aviso"><i class="fas fa-circle-exclamation" aria-hidden="true"></i>'
+                + ' La factura está asignada al incremento, pero no existe en DocumentosC. No hay encabezado ni conceptos que mostrar.</div>';
+        }
+
+        var asignado = f.VolumenAsignado;
+        html += '<div class="inc-asignacion"><span>Asignado al incremento <strong>' + esc(f.Incremento) + '</strong></span>'
+            + '<strong class="inc-asignacion-lts">' + nf2.format(asignado) + ' L</strong>'
+            + '<span class="inc-secundario">de ' + nf2.format(fila.incremento) + ' L medidos en el tanque T' + esc(fila.tanque) + '</span></div>';
+
+        if (f.EnDocumentosC) {
+            html += '<dl class="inc-datos">'
+                + dato('Proveedor', f.Proveedor, 'is-ancho')
+                + dato('RFC', f.ProveedorRFC)
+                + dato('Permiso CRE', f.ProveedorCRE)
+                + dato('Factura del proveedor', f.FacturaProveedor)
+                + dato('Remisión', f.Remision)
+                + dato('Vehículo', f.Vehiculo)
+                + dato('Fecha del documento', f.Fecha)
+                + dato('Capturada', f.Creada)
+                + dato('Última modificación', f.Modificada)
+                + '<div class="inc-dato is-ancho"><dt>UUID (CFDI)</dt><dd>'
+                + (f.UUID
+                    ? '<span class="inc-uuid">' + esc(f.UUID) + '</span> <button type="button" class="inc-copiar" data-copiar="' + esc(f.UUID) + '" title="Copiar UUID"><i class="far fa-copy" aria-hidden="true"></i><span class="visually-hidden">Copiar UUID</span></button>'
+                    : '<span class="inc-falta-txt"><i class="fas fa-circle-exclamation" aria-hidden="true"></i> Sin UUID del SAT</span>')
+                + '</dd></div>'
+                + '</dl>';
+
+            if (f.Conceptos.length) {
+                html += '<div class="inc-conceptos-wrap"><table class="inc-conceptos"><thead><tr><th>Producto</th><th class="num">Litros</th><th class="num">Precio</th>'
+                    + '<th class="num">Importe</th><th class="num">IEPS</th><th class="num">IVA</th></tr></thead><tbody>';
+                f.Conceptos.forEach(function (c) {
+                    html += '<tr><td>' + esc(c.Producto) + '</td><td class="num">' + nf3.format(c.Cantidad) + '</td>'
+                        + '<td class="num">' + nf4.format(c.Precio) + '</td><td class="num">' + nfMoneda.format(c.Importe) + '</td>'
+                        + '<td class="num">' + nfMoneda.format(c.IEPS) + '</td><td class="num">' + nfMoneda.format(c.IVA) + '</td></tr>';
+                });
+                html += '</tbody><tfoot>'
+                    + '<tr><td colspan="3">Subtotal (incluye IEPS)</td><td class="num">' + nfMoneda.format(f.Subtotal) + '</td><td class="num">' + nfMoneda.format(f.IEPS) + '</td><td class="num">' + nfMoneda.format(f.IVA) + '</td></tr>'
+                    + '<tr class="inc-conceptos-total"><td colspan="5">Total</td><td class="num">' + nfMoneda.format(f.Total) + '</td></tr>'
+                    + '</tfoot></table></div>';
+            } else {
+                html += '<p class="inc-secundario mb-0">La factura no tiene conceptos en Documentos.</p>';
+            }
+        }
+        return html;
+    }
+
+    function abrirFactura(fila, nro) {
+        var id = ++facturaPeticion;
+        $('#inc_factura_titulo').text('Factura ' + nro + ' · ' + fila.estacion);
+        $('#inc_factura_cuerpo').html('<div class="inc-vacio"><i class="fas fa-spinner fa-spin" aria-hidden="true"></i><span>Consultando la factura…</span></div>');
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('inc_factura_modal')).show();
+
+        var url;
+        try {
+            url = routeUrl('supply.incrementos_factura', { codgas: fila.codgas, folio: fila.folio, nro: nro });
+        } catch (e) {
+            $('#inc_factura_cuerpo').html('<div class="inc-vacio is-error"><strong>No se pudo abrir la factura.</strong><span>' + esc(e.message) + '</span></div>');
+            return;
+        }
+        $.ajax({ url: url, dataType: 'json', timeout: 60000 })
+            .done(function (res) {
+                if (id !== facturaPeticion) return;
+                if (!res || !res.success) {
+                    $('#inc_factura_cuerpo').html('<div class="inc-vacio is-error"><strong>No se pudo consultar la factura.</strong><span>' + esc((res && res.message) || '') + '</span></div>');
+                    return;
+                }
+                $('#inc_factura_cuerpo').html(pintarFactura(res.factura, fila));
+            })
+            .fail(function (xhr, status) {
+                if (id !== facturaPeticion) return;
+                var msg = (xhr.responseJSON && xhr.responseJSON.message)
+                    || (status === 'timeout' ? 'La consulta tardó más de un minuto.' : 'Error ' + (xhr.status || 'de red') + '.');
+                $('#inc_factura_cuerpo').html('<div class="inc-vacio is-error"><i class="fas fa-plug-circle-xmark" aria-hidden="true"></i><strong>No se pudo consultar la factura.</strong><span>' + esc(msg) + '</span>'
+                    + '<button type="button" class="inc-btn" data-reintentar-factura="' + esc(nro) + '">Reintentar</button></div>');
+                $('#inc_factura_cuerpo').data('fila', fila);
+            });
+    }
+
     // ------------------------------------------------------------- eventos
 
     $(function () {
@@ -446,6 +543,29 @@
         });
 
         $('#inc_excel').on('click', function () { dt.button(0).trigger(); });
+
+        $('#inc_table').on('click', '.inc-factura', function () {
+            var fila = dt.row($(this).closest('tr')).data();
+            if (fila) abrirFactura(fila, this.getAttribute('data-nro'));
+        });
+
+        $('#inc_factura_cuerpo').on('click', '[data-reintentar-factura]', function () {
+            abrirFactura($('#inc_factura_cuerpo').data('fila'), this.getAttribute('data-reintentar-factura'));
+        }).on('click', '[data-copiar]', function () {
+            var btn = this, texto = btn.getAttribute('data-copiar');
+            var listo = function () {
+                $(btn).find('i').attr('class', 'fas fa-check');
+                setTimeout(function () { $(btn).find('i').attr('class', 'far fa-copy'); }, 1500);
+            };
+            if (navigator.clipboard && window.isSecureContext) {
+                navigator.clipboard.writeText(texto).then(listo);
+            } else {
+                var $t = $('<textarea>').val(texto).css({ position: 'fixed', opacity: 0 }).appendTo('body');
+                $t[0].select();
+                try { document.execCommand('copy'); listo(); } catch (e) { /* sin portapapeles */ }
+                $t.remove();
+            }
+        });
 
         $('#inc_table').on('click', '[data-accion]', function () {
             var a = this.getAttribute('data-accion');

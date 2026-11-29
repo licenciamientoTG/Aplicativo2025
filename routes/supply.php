@@ -7,5 +7,6 @@ return [
     group('supply/', [
         route('incrementos/', [Supply::class, 'incrementos'], name: 'supply.incrementos', methods: ['GET']),
         route('incrementos/datos/', [Supply::class, 'incrementos_datos'], name: 'supply.incrementos_datos', methods: ['GET']),
+        route('incrementos/<int:codgas>/<int:folio>/facturas/<int:nro>/', [Supply::class, 'incrementos_factura'], name: 'supply.incrementos_factura', methods: ['GET']),
     ]),
 ];

@@ -211,4 +211,105 @@ class MovimientosTanModel extends Model{
         ";
         return $this->sql->select($query, [$fchCG]) ?: [];
     }
+
+    /**
+     * Lo capturado en ControlGas de una factura de compra asignada a un
+     * incremento: la asignación (MovimientosTan tiptrn 4), el encabezado
+     * (DocumentosC) y sus renglones (Documentos). Mismo tratamiento que
+     * ClientesModel::get_factura_detalle(): importes de Documentos en
+     * centavos y nroitm <= 0 es renglón contable, no concepto.
+     *
+     * @return array|null|false null = la factura no está asignada a ese incremento; false = falló la consulta
+     */
+    public function factura_de_incremento(int $codgas, int $nrotrn, int $nro): array|null|false
+    {
+        $asig = $this->sql->selectSafe("
+            SELECT m.tipdoc, SUM(m.volrec) AS volrec
+              FROM SG12.dbo.MovimientosTan m WITH (NOLOCK)
+             WHERE m.codgas = ? AND m.nrotrn = ? AND m.nrodoc = ? AND m.tiptrn = 4
+             GROUP BY m.tipdoc;", [$codgas, $nrotrn, $nro]);
+        if ($asig === false) return false;
+        if (!$asig) return null;
+        $tip = (int)$asig[0]['tipdoc'];
+
+        $cab = $this->sql->selectSafe("
+            SELECT c.nro, c.codgas, c.codopr,
+                   CONVERT(varchar(10), DATEADD(day, c.fch - 1, '19000101'), 23) AS fecha,
+                   CONVERT(varchar(19), c.lognew, 120) AS creada,
+                   CONVERT(varchar(19), c.logfch, 120) AS modificada,
+                   CAST(c.txtref AS nvarchar(1000)) AS txtref,
+                   c.satuid,
+                   TRIM(g.abr) AS estacion,
+                   pr.den AS proveedor, pr.rfc AS proveedor_rfc, pr.nropcc AS proveedor_cre
+              FROM SG12.dbo.DocumentosC c WITH (NOLOCK)
+              LEFT JOIN SG12.dbo.Gasolineras g WITH (NOLOCK) ON g.cod = c.codgas
+              LEFT JOIN SG12.dbo.Proveedores pr WITH (NOLOCK) ON pr.cod = c.codopr
+             WHERE c.nro = ? AND c.tip = ? AND c.codgas = ?;", [$nro, $tip, $codgas]);
+        if ($cab === false) return false;
+
+        // PK_Documentos explícito: Documentos es un heap de ~112M filas y sin la pista el optimizador escanea
+        $lineas = $this->sql->selectSafe("
+            SELECT d.nroitm, d.codprd, p.den AS producto, d.can, d.pre,
+                   d.mto / 100.0 AS importe, d.mtoiva / 100.0 AS iva, d.mtoiie / 100.0 AS ieps
+              FROM SG12.dbo.Documentos d WITH (NOLOCK, INDEX(PK_Documentos))
+              LEFT JOIN SG12.dbo.Productos p WITH (NOLOCK) ON p.cod = d.codprd
+             WHERE d.nro = ? AND d.tip = ? AND d.codgas = ?
+             ORDER BY d.nroitm;", [$nro, $tip, $codgas]);
+        if ($lineas === false) return false;
+
+        $conceptos = [];
+        $subtotal = $iva = $ieps = $total = 0.0;
+        foreach ($lineas as $l) {
+            $total += (float)$l['importe'];
+            if ((int)$l['nroitm'] <= 0) continue;
+            $conceptos[] = [
+                'Producto' => $l['producto'] !== null ? trim($l['producto']) : ('Producto ' . $l['codprd']),
+                'Cantidad' => round((float)$l['can'], 3),
+                'Precio'   => round((float)$l['pre'], 4),
+                'Importe'  => round((float)$l['importe'], 2),
+                'IVA'      => round((float)$l['iva'], 2),
+                'IEPS'     => round((float)$l['ieps'], 2),
+            ];
+            $subtotal += (float)$l['importe'];
+            $iva      += (float)$l['iva'];
+            $ieps     += (float)$l['ieps'];
+        }
+
+        $c = $cab[0] ?? null;
+        $txtref = $c ? trim((string)$c['txtref']) : '';
+
+        return [
+            'Factura'        => $nro,
+            'CodigoEstacion' => $codgas,
+            'Incremento'     => $nrotrn,
+            'VolumenAsignado'=> round((float)$asig[0]['volrec'], 2),
+            'EnDocumentosC'  => $c !== null,
+            'Estacion'       => $c['estacion'] ?? null,
+            'Fecha'          => $c['fecha'] ?? null,
+            'Creada'         => $c['creada'] ?? null,
+            'Modificada'     => $c['modificada'] ?? null,
+            'Proveedor'      => isset($c['proveedor']) ? trim($c['proveedor']) : null,
+            'ProveedorRFC'   => isset($c['proveedor_rfc']) ? trim($c['proveedor_rfc']) : null,
+            'ProveedorCRE'   => isset($c['proveedor_cre']) ? trim((string)$c['proveedor_cre']) : null,
+            'UUID'           => $c ? (trim((string)$c['satuid']) ?: null) : null,
+            // txtref de compras: "@F:<factura proveedor> @R:<remisión> @V:<vehículo>"
+            'FacturaProveedor' => self::campoTxtref($txtref, 'F'),
+            'Remision'       => self::campoTxtref($txtref, 'R'),
+            'Vehiculo'       => self::campoTxtref($txtref, 'V'),
+            'Referencia'     => $txtref === '' ? null : $txtref,
+            'Conceptos'      => $conceptos,
+            'Subtotal'       => round($subtotal, 2),
+            'IVA'            => round($iva, 2),
+            'IEPS'           => round($ieps, 2),
+            'Total'          => round($total, 2),
+        ];
+    }
+
+    /** Valor de una marca @X: del txtref (hasta la siguiente marca @Y:), o null. */
+    private static function campoTxtref(string $txt, string $marca): ?string
+    {
+        if (!preg_match('/@' . $marca . ':(.*?)(?=@[A-Z]:|$)/s', $txt, $m)) return null;
+        $v = trim($m[1]);
+        return $v === '' ? null : $v;
+    }
 }

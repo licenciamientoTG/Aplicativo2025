@@ -177,8 +177,9 @@
 /* ---- Tabla ------------------------------------------------------------- */
 
 .inc-tabla-wrap {
-    overflow: auto;
-    max-height: calc(100vh - 21rem);
+    /* Sin tope de altura: la página crece con las filas; solo hay scroll
+       horizontal cuando las columnas no caben. */
+    overflow-x: auto;
     min-height: 16rem;
     scrollbar-width: thin;
     scrollbar-color: #cbd5e1 transparent;
@@ -236,7 +237,6 @@
 .inc-falta { color: var(--inc-rojo); font-weight: 700; }
 .inc-sobra { color: var(--inc-naranja); font-weight: 700; }
 
-.inc-facturas { font-variant-numeric: tabular-nums; margin-right: .5rem; }
 .inc-cfdi {
     display: inline-flex; align-items: center; gap: .25rem;
     margin-right: .35rem;
@@ -315,6 +315,81 @@
         scrollbar-width: none;
     }
     .inc-estado { flex: none; }
-    .inc-tabla-wrap { max-height: none; }
     .inc-nota { padding: .65rem 1rem .8rem; }
+}
+
+/* ---- Folio de factura clicable y modal de lo capturado ----------------- */
+
+.inc-facturas { display: inline-flex; gap: .25rem; margin-right: .5rem; vertical-align: middle; }
+.inc-factura {
+    padding: .05rem .4rem;
+    border: 1px solid var(--inc-azul-linea);
+    border-radius: .3rem;
+    background: var(--inc-azul-fondo);
+    color: var(--inc-acento);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    text-decoration: underline;
+    text-decoration-color: transparent;
+    text-underline-offset: 2px;
+    transition: background-color .15s ease-out, text-decoration-color .15s ease-out;
+}
+.inc-factura:hover { background: #dbeafe; text-decoration-color: currentColor; }
+.inc-factura:focus-visible { outline: 2px solid var(--inc-acento); outline-offset: 1px; }
+
+#inc_factura_modal .modal-content { border: 0; border-radius: 12px; box-shadow: 0 12px 32px rgba(15, 23, 42, .18); }
+#inc_factura_modal .modal-title { font-weight: 600; }
+#inc_factura_modal .inc-vacio { padding: 2.5rem 1rem; }
+
+.inc-aviso {
+    display: flex; gap: .5rem; align-items: baseline;
+    margin-bottom: 1rem; padding: .65rem .85rem;
+    border: 1px solid var(--inc-ambar-linea); border-radius: .5rem;
+    background: var(--inc-ambar-fondo); color: var(--inc-ambar);
+    font-size: .85rem;
+}
+
+.inc-asignacion {
+    display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem .75rem;
+    margin-bottom: 1.25rem; padding: .75rem 1rem;
+    border-radius: .5rem;
+    background: var(--inc-fondo-2);
+    border: 1px solid var(--inc-linea);
+    font-size: .85rem; color: var(--inc-tinta-2);
+}
+.inc-asignacion-lts { font-size: 1.15rem; color: var(--inc-tinta); font-variant-numeric: tabular-nums; }
+
+.inc-datos {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: .9rem 1.25rem;
+    margin: 0 0 1.25rem;
+}
+.inc-dato { min-width: 0; }
+.inc-dato.is-ancho { grid-column: span 2; }
+.inc-dato dt { margin: 0 0 .15rem; font-size: .7rem; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; color: var(--inc-tinta-3); }
+.inc-dato dd { margin: 0; font-size: .9rem; color: var(--inc-tinta); overflow-wrap: anywhere; }
+.inc-uuid { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .82rem; }
+.inc-copiar {
+    margin-left: .25rem; padding: .1rem .35rem;
+    border: 1px solid var(--inc-linea-2); border-radius: .3rem;
+    background: var(--inc-fondo); color: var(--inc-tinta-2);
+}
+.inc-copiar:hover { background: var(--inc-fondo-2); }
+.inc-falta-txt { color: var(--inc-ambar); font-weight: 600; }
+
+.inc-conceptos-wrap { overflow-x: auto; }
+.inc-conceptos { width: 100%; min-width: 34rem; border-collapse: collapse; font-size: .85rem; }
+.inc-conceptos th {
+    padding: .45rem .6rem; border-bottom: 1px solid var(--inc-linea-2);
+    font-size: .7rem; font-weight: 700; text-transform: uppercase; letter-spacing: .02em; color: var(--inc-tinta-3);
+}
+.inc-conceptos td { padding: .5rem .6rem; border-bottom: 1px solid #f1f5f9; }
+.inc-conceptos .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.inc-conceptos tfoot td { color: var(--inc-tinta-2); border-bottom: 0; }
+.inc-conceptos tfoot tr:first-child td { border-top: 1px solid var(--inc-linea-2); }
+.inc-conceptos-total td { font-weight: 700; color: var(--inc-tinta) !important; font-size: .95rem; }
+
+@media (max-width: 575.98px) {
+    .inc-datos { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

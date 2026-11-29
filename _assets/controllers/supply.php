@@ -273,6 +273,25 @@ class Supply
         json_output(['success' => true, 'fecha' => $fecha, 'data' => $rows]);
     }
 
+    /** Lo capturado de una factura asignada a un incremento (modal del reporte). */
+    public function incrementos_factura(int $codgas, int $folio, int $nro): void
+    {
+        if (!authorized(33)) {
+            http_response_code(403);
+            json_output(['success' => false, 'message' => 'No tienes permiso para ver este reporte.']);
+        }
+        $factura = $this->movimientosTanModel->factura_de_incremento($codgas, $folio, $nro);
+        if ($factura === false) {
+            http_response_code(500);
+            json_output(['success' => false, 'message' => 'No se pudo consultar la factura en SG12.']);
+        }
+        if ($factura === null) {
+            http_response_code(404);
+            json_output(['success' => false, 'message' => "La factura {$nro} no está asignada al incremento {$folio}."]);
+        }
+        json_output(['success' => true, 'factura' => $factura]);
+    }
+
     /** Fecha Y-m-d real y no futura, o null. */
     private function fechaIncrementos(string $valor): ?string
     {
