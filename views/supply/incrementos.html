@@ -1,0 +1,139 @@
+{% extends "views/layouts/base.html" %}
+{% block title %}Incrementos{% endblock %}
+{% block menutitle %}Incrementos{% endblock %}
+
+{% block mycss %}
+<link href="{{ css_v('incrementos.css') }}" rel="stylesheet">
+{% endblock %}
+
+{% block content %}
+<div class="inc-page">
+    <div class="inc-panel">
+        <div class="inc-toolbar">
+            <div class="inc-fecha" role="group" aria-label="Día del reporte">
+                <button type="button" class="inc-btn inc-btn-icon" id="inc_prev" aria-label="Día anterior" title="Día anterior">
+                    <i class="fas fa-chevron-left" aria-hidden="true"></i>
+                </button>
+                <input type="date" class="form-control inc-fecha-input" id="inc_fecha"
+                       value="{{ fecha }}" max="{{ hoy }}" aria-label="Fecha">
+                <button type="button" class="inc-btn inc-btn-icon" id="inc_next" aria-label="Día siguiente" title="Día siguiente">
+                    <i class="fas fa-chevron-right" aria-hidden="true"></i>
+                </button>
+                <button type="button" class="inc-btn" id="inc_hoy">Hoy</button>
+                <span class="inc-fecha-larga" id="inc_fecha_larga" aria-live="polite"></span>
+            </div>
+
+            <div class="inc-acciones">
+                <select class="form-select inc-estacion" id="inc_estacion" aria-label="Estación">
+                    <option value="">Todas las estaciones</option>
+                </select>
+                <div class="inc-buscar">
+                    <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+                    <input type="search" class="form-control" id="inc_buscar"
+                           placeholder="Folio, factura o tanque" aria-label="Buscar folio, factura o tanque">
+                </div>
+                <button type="button" class="inc-btn" id="inc_excel" disabled>
+                    <i class="fas fa-file-excel" aria-hidden="true"></i> Exportar Excel
+                </button>
+            </div>
+        </div>
+
+        <div class="inc-filtros">
+            <div class="inc-estados" id="inc_estados" role="radiogroup" aria-label="Estado de compra">
+                <button type="button" class="inc-estado is-activo" data-estado="pendientes" role="radio" aria-checked="true">
+                    <span class="inc-estado-nombre">Pendientes</span>
+                    <span class="inc-estado-num" data-num>–</span>
+                    <span class="inc-estado-lts" data-lts></span>
+                </button>
+                <button type="button" class="inc-estado" data-estado="sin" data-tono="rojo" role="radio" aria-checked="false">
+                    <span class="inc-estado-nombre">Sin factura</span>
+                    <span class="inc-estado-num" data-num>–</span>
+                    <span class="inc-estado-lts" data-lts></span>
+                </button>
+                <button type="button" class="inc-estado" data-estado="parcial" data-tono="ambar" role="radio" aria-checked="false">
+                    <span class="inc-estado-nombre">Parcial</span>
+                    <span class="inc-estado-num" data-num>–</span>
+                    <span class="inc-estado-lts" data-lts></span>
+                </button>
+                <button type="button" class="inc-estado" data-estado="demas" data-tono="naranja" role="radio" aria-checked="false">
+                    <span class="inc-estado-nombre">Facturado de más</span>
+                    <span class="inc-estado-num" data-num>–</span>
+                    <span class="inc-estado-lts" data-lts></span>
+                </button>
+                <button type="button" class="inc-estado" data-estado="revisar" data-tono="azul" role="radio" aria-checked="false"
+                        title="La factura está en el incremento pero no se asignó (sin movimiento tipo 4)">
+                    <span class="inc-estado-nombre">Revisar</span>
+                    <span class="inc-estado-num" data-num>–</span>
+                    <span class="inc-estado-lts" data-lts></span>
+                </button>
+                <button type="button" class="inc-estado" data-estado="con" data-tono="verde" role="radio" aria-checked="false">
+                    <span class="inc-estado-nombre">Con factura</span>
+                    <span class="inc-estado-num" data-num>–</span>
+                    <span class="inc-estado-lts" data-lts></span>
+                </button>
+                <button type="button" class="inc-estado" data-estado="todos" role="radio" aria-checked="false">
+                    <span class="inc-estado-nombre">Todos</span>
+                    <span class="inc-estado-num" data-num>–</span>
+                    <span class="inc-estado-lts" data-lts></span>
+                </button>
+            </div>
+
+            <label class="inc-alerta-toggle" for="inc_solo_alertas">
+                <input type="checkbox" class="form-check-input" id="inc_solo_alertas">
+                <span>Solo con alerta</span>
+                <span class="inc-alerta-num" id="inc_alertas_num">0</span>
+            </label>
+        </div>
+
+        <div class="inc-tabla-wrap">
+            <table class="inc-tabla" id="inc_table">
+                <thead>
+                    <tr>
+                        <th>Estación</th>
+                        <th>Tanque</th>
+                        <th>Estado</th>
+                        <th class="num">Sin factura</th>
+                        <th class="num">Incremento</th>
+                        <th class="num">Facturado</th>
+                        <th>Facturas</th>
+                        <th class="num">Folio</th>
+                        <th>Horario</th>
+                        <th class="num">Lectura inicial → final</th>
+                        <th>Producto</th>
+                        <th>Alerta</th>
+                        <th>Vol. inicial</th>
+                        <th>Vol. final</th>
+                        <th>Incremento 20 °C</th>
+                    </tr>
+                </thead>
+                <tbody></tbody>
+                <tfoot>
+                    <tr>
+                        <td colspan="3" id="inc_pie_label">Total</td>
+                        <td class="num" id="inc_pie_sin">–</td>
+                        <td class="num" id="inc_pie_inc">–</td>
+                        <td class="num" id="inc_pie_fac">–</td>
+                        <td colspan="9"></td>
+                    </tr>
+                </tfoot>
+            </table>
+        </div>
+        <p class="inc-nota">
+            Los totales no suman los incrementos marcados como <strong>Duplicado</strong> (la misma descarga registrada más de una vez).
+            Sin factura = incremento − volumen facturado.
+        </p>
+    </div>
+</div>
+{% endblock %}
+
+{% block myjs %}
+<script>
+    const INC_CTX = {
+        fecha: {{ fecha|json_encode|raw }},
+        hoy: {{ hoy|json_encode|raw }},
+        urlDatos: routeUrl('supply.incrementos_datos'),
+        urlPagina: routeUrl('supply.incrementos')
+    };
+</script>
+<script src="{{ js_v('supply_incrementos.js') }}"></script>
+{% endblock %}

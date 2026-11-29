@@ -243,6 +243,46 @@ class Supply
         return $groupedArray;
     }
 
+    /**
+     * Abastos → Reportes → Incrementos: descargas del día y su estado de
+     * compra (factura). La vista pide los datos a incrementos_datos().
+     */
+    public function incrementos(): void
+    {
+        if (!authorized(33)) {
+            (new Errors())->get404();
+            return;
+        }
+        $hoy   = date('Y-m-d');
+        $fecha = $this->fechaIncrementos($_GET['fecha'] ?? '') ?? $hoy;
+        echo $this->twig->render($this->route . 'incrementos.html', compact('fecha', 'hoy'));
+    }
+
+    public function incrementos_datos(): void
+    {
+        if (!authorized(33)) {
+            http_response_code(403);
+            json_output(['success' => false, 'message' => 'No tienes permiso para ver este reporte.']);
+        }
+        $fecha = $this->fechaIncrementos($_GET['fecha'] ?? '');
+        if ($fecha === null) {
+            http_response_code(422);
+            json_output(['success' => false, 'message' => 'La fecha no es válida. Usa el formato AAAA-MM-DD.']);
+        }
+        $rows = $this->movimientosTanModel->incrementos_por_dia(dateToInt($fecha));
+        json_output(['success' => true, 'fecha' => $fecha, 'data' => $rows]);
+    }
+
+    /** Fecha Y-m-d real y no futura, o null. */
+    private function fechaIncrementos(string $valor): ?string
+    {
+        $d = DateTime::createFromFormat('!Y-m-d', $valor);
+        if (!$d || $d->format('Y-m-d') !== $valor || $valor > date('Y-m-d')) {
+            return null;
+        }
+        return $valor;
+    }
+
     public function inventory_mov(): void
     {
         //        Verificamos si date y station_id estan seteados
