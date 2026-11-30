@@ -59,7 +59,7 @@ La meta de este trabajo es **quitar la captura manual de remisiones** leyéndola
 ```
 Buzón jesus.olivas@ (Gmail API)  →  ApiER api/remisiones_correo/  →  NAS combustible\remisiones\<estación>\…
                                   ↓
-                     OCR híbrido: Tesseract (texto completo) + Gemini (tipo y campos)
+                     OCR híbrido: Tesseract (candidatos de BOL) + Gemini (tipo y campos)
                                   ↓
                      TG.dbo.compras_remisiones  (una fila por documento; texto OCR guardado)
                                   ↓  cruce por BOL → FacturasRecibidas.Remision / uuid
@@ -71,7 +71,7 @@ Buzón jesus.olivas@ (Gmail API)  →  ApiER api/remisiones_correo/  →  NAS co
 | Pieza | Dónde | Qué hace |
 |---|---|---|
 | Descarga de remisiones | ApiER `api/remisiones_correo/` (nuevo; reutiliza `gmail_cliente`, `almacen`, ventana y latido de `api/facturas_correo/`) | Busca en `jesus.olivas@` los correos cuyo remitente está en `Estaciones.email`; baja los adjuntos a la NAS `combustible\remisiones\<estación>\…` (escritura atómica); guarda id de Gmail, remitente, asunto y fecha. Idempotente por buzón + id de Gmail; llave del documento = hash + id del correo + BOL (no hay UUID). Cron propio de ApiER. |
-| Lector (OCR híbrido) | `api/remisiones_correo/lector.py` (nuevo) | **Tesseract** guarda el texto completo de cada archivo y aporta candidatos de BOL; **Gemini** (con la imagen, `gemini-3.5-flash-lite`) clasifica el tipo de documento y devuelve los campos, con reintento si el JSON viene roto. Extrae BOL, fecha, producto, litros, transportista, placas, estación y monto con parser por tipo (carta porte Pemex, tira, remisión de proveedor, CFDI carta porte, captura de ControlGas). BOL candidato = unión de asunto, Tesseract y Gemini; `estado = por_revisar` si no coincide con una factura o recepción de ControlGas o algún dato clave no se lee con certeza. |
+| Lector (OCR híbrido) | `api/remisiones_correo/lector.py` (nuevo) | **Tesseract** lee el texto de cada archivo y aporta candidatos de BOL (el texto no se guarda: el archivo queda en la NAS y se puede reprocesar); **Gemini** (con la imagen, `gemini-3.5-flash-lite`) clasifica el tipo de documento y devuelve los campos, con reintento si el JSON viene roto. Extrae BOL, fecha, producto, litros, transportista, placas, estación y monto con parser por tipo (carta porte Pemex, tira, remisión de proveedor, CFDI carta porte, captura de ControlGas). BOL candidato = unión de asunto, Tesseract y Gemini; `estado = por_revisar` si no coincide con una factura o recepción de ControlGas o algún dato clave no se lee con certeza. |
 | Importación | Dentro del mismo ciclo (como `importar_cola` de facturas) | Inserta en `compras_remisiones` sin duplicar. |
 | Tabla | `docs/sql/compras_remisiones.sql` (lo corre el usuario) | Ver §5.3. |
 | Cruce | Paso al final de la importación y botón/proceso de reintento | Liga cada remisión a su factura por BOL; si no, por proveedor + estación + fecha ±1 día + litros ±1 %. |
@@ -79,7 +79,7 @@ Buzón jesus.olivas@ (Gmail API)  →  ApiER api/remisiones_correo/  →  NAS co
 
 ### 5.3 Tabla `TG.dbo.compras_remisiones` (propuesta)
 
-`id`, `tipo_documento` (`carta_porte_pemex` / `tira` / `remision_proveedor` / `cfdi_carta_porte` / `captura_controlgas` / `incremento` / `otro`), `proveedor_rfc`, `proveedor`, `bol`, `bol_candidatos` (los que dio cada método), `folio_remision`, `fecha_descarga`, `producto`, `litros`, `monto`, `est_codgas`, `nrotrn` (recepción de ControlGas si se ligó), `transportista`, `placas`, `texto_ocr` (texto completo de Tesseract: así quedan «todos los campos» y se puede reprocesar), `campos_json` (respuesta de Gemini), `ruta_archivo` (lógica, `combustible\remisiones\…`), `hash_archivo`, `gmail_id`, `buzon`, `correo_remitente`, `correo_asunto`, `correo_fecha`, `uuid_factura` (nullable, el cruce), `estado` (`ligada` / `sin_factura` / `por_revisar` / `descartada`), `leido_con` (`tesseract` / `gemini` / `ambos` / `manual`), `created_at`, `updated_by`, `updated_at`. Índices por `bol`, `uuid_factura`, `(est_codgas, fecha_descarga)` y único `(buzon, gmail_id, hash_archivo)`.
+`id`, `tipo_documento` (`carta_porte_pemex` / `tira` / `remision_proveedor` / `cfdi_carta_porte` / `captura_controlgas` / `incremento` / `otro`), `proveedor_rfc`, `proveedor`, `bol`, `bol_candidatos` (los que dio cada método), `folio_remision`, `fecha_descarga`, `producto`, `litros`, `monto`, `est_codgas`, `nrotrn` (recepción de ControlGas si se ligó), `transportista`, `placas`, `campos_json` (campos concretos que devolvió Gemini, para auditar; no se guarda el texto OCR completo), `ruta_archivo` (lógica, `combustible\remisiones\…`), `hash_archivo`, `gmail_id`, `buzon`, `correo_remitente`, `correo_asunto`, `correo_fecha`, `uuid_factura` (nullable, el cruce), `estado` (`ligada` / `sin_factura` / `por_revisar` / `descartada`), `leido_con` (`tesseract` / `gemini` / `ambos` / `manual`), `created_at`, `updated_by`, `updated_at`. Índices por `bol`, `uuid_factura`, `(est_codgas, fecha_descarga)` y único `(buzon, gmail_id, hash_archivo)`.
 
 ### 5.4 Reglas
 
@@ -95,7 +95,7 @@ Buzón jesus.olivas@ (Gmail API)  →  ApiER api/remisiones_correo/  →  NAS co
 |---|---|---|
 | **R0 Descubrimiento** — ✅ hecho 2026-11-27 | Solo lectura sobre noviembre: remitentes = estaciones vía `remisiones@`, formato = escaneos sin texto (OCR), cobertura 62 % BOL exacto, `image.png` = capturas de ControlGas. Prueba de OCR: Tesseract + Gemini encuentra el BOL en 88 % (60 correos). | — |
 | **R1 Descarga** | `api/remisiones_correo/` con Gmail API → NAS sin leer; tabla y script SQL (lo corre el usuario); semáforo por estación y monitoreo (cuántas por día, estaciones sin correo). Arranca con noviembre completo. | R0 |
-| **R2a Lectura: BOL y tipo** | Tesseract (texto completo guardado) + Gemini (tipo y campos) sobre lo guardado en R1; BOL candidato = unión; `por_revisar` cuando no coincide. | R1 |
+| **R2a Lectura: BOL y tipo** | Tesseract (candidatos de BOL) + Gemini (tipo y campos concretos) sobre lo guardado en R1; BOL candidato = unión; `por_revisar` cuando no coincide. | R1 |
 | **R2b Lectura: litros y demás campos** | Muestra etiquetada a mano (≈100 documentos) y parser por tipo de documento; medir litros contra ControlGas antes de mostrarlos como confiables. | R2a |
 | **R3 Cruce y registro** | Ligar a factura y a la recepción de ControlGas, mostrar BOL/placas/transportista y los tres avisos en `/compras/registro`; aviso extra «BOL de la remisión ≠ BOL capturado en ControlGas» (hallazgo de la prueba: Travel Center y otros). | R2a (R2b para litros) |
 | **C1 Vencimiento** | Confirmar con Abastos fecha base y día hábil por proveedor y ajustar `ComprasRegistroModel::vencimiento()` (hoy coincide 25 % contra el Excel). | Respuesta de Abastos |
@@ -113,7 +113,7 @@ R0–R3 y C1–C4 son independientes entre sí; el orden recomendado es **(R0 he
 ## 7. Qué queda a criterio de quien construya
 
 - Lectura: **decidido con evidencia de R0** — todos los PDF son escaneos, así que se usa OCR híbrido (Tesseract + Gemini, ver §5.2); no se prueba la capa de texto. Falta instalar Tesseract (con idioma `spa`) en el 109 y definir la cuota/costo de Gemini por volumen (~830 correos y ~1,700 archivos al mes).
-- Qué guardar: el texto OCR completo de todos los documentos (campos «todos», interpretación a confirmar con el usuario) y estructurar primero solo los necesarios (BOL, fecha, producto, litros, placas, transportista, estación, tipo).
+- Qué guardar (decisión del usuario, 2026-11-30): **solo los campos concretos** (BOL, fecha, producto, litros, placas, transportista, estación, tipo de documento); no se guarda el texto OCR completo. Si hace falta otro campo después, se relee el archivo guardado en la NAS.
 - Nombres exactos de archivos, índices y mensajes de log.
 - Cómo mostrar el enlace al PDF en la tabla (icono en la celda de BOL).
 
@@ -141,8 +141,8 @@ R0–R3 y C1–C4 son independientes entre sí; el orden recomendado es **(R0 he
 
 1. ~~¿Autorizan R0?~~ **Resuelto 2026-11-27** (autorizado y hecho).
 2. ~~¿Quién manda las remisiones?~~ **Resuelto**: las estaciones, vía el grupo `remisiones@totalgas.com`. Por confirmar con Abastos: ¿hay transportistas o proveedores que también manden sueltas fuera de ese grupo?
-2b. «Todos los campos, solo los necesarios»: ¿se confirma guardar el texto OCR completo y estructurar solo BOL, fecha, producto, litros, placas, transportista y estación?
-2c. ¿Se aceptan Gemini (costo por archivo) + Tesseract en el servidor 109, o se prefiere solo Tesseract y revisión manual de lo dudoso?
+2b. ~~¿Texto OCR completo o solo campos?~~ **Resuelto 2026-11-30**: solo campos concretos.
+2c. ~~¿Gemini + Tesseract o solo Tesseract?~~ **Resuelto 2026-11-30**: se usan ambos.
 3. ¿Cuántos días después de la descarga debe saltar el aviso «factura sin remisión»?
 4. ¿Reesa llega por correo y cómo se integra al pago a proveedores (Alberto lo marcó como pendiente)?
 5. Vencimiento: ¿qué fecha base y qué ajuste de día hábil usa Abastos para Tesoro, MGC y AEMSA? El Excel y el sistema difieren de −1 a +6 días.

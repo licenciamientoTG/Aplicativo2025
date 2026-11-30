@@ -383,7 +383,7 @@ las guarde en la NAS, lea su contenido (OCR) y las ligue a su factura, <b>con el
   <tr><td><b>Tesseract + Gemini</b></td><td class="n"><b>53 (88 %)</b></td><td>Diseño elegido.</td></tr>
 </table>
 <ul>
-  <li><b>Tesseract</b> guarda el texto completo de cada documento (así «todos los campos» quedan disponibles y se puede reprocesar sin volver a leer el escaneo) y aporta candidatos de BOL.</li>
+  <li><b>Tesseract</b> lee el texto de cada documento y aporta candidatos de BOL. El texto completo no se guarda: solo los campos concretos; si falta uno después, se relee el archivo que queda en la NAS.</li>
   <li><b>Gemini</b> (con la imagen) clasifica el tipo de documento y devuelve los campos estructurados, con reintento cuando el JSON viene roto. Tipos detectados en la muestra: carta porte Pemex 80, tira 38, CFDI carta porte 22, remisión de proveedor 16, captura de ControlGas 15, incremento 8, otro 9.</li>
   <li><b>BOL candidato = unión</b> de asunto, Tesseract y Gemini; solo se da por bueno si coincide con la factura o con la recepción de ControlGas; si no, queda «por revisar».</li>
   <li><b>Litros</b>: la prueba no alcanzó a medirlos (en el control, Tesseract coincidía por casualidad 24 de 53). Hacen falta un lector por tipo de documento y una muestra etiquetada a mano antes de confiar en ellos; hasta entonces los litros leídos se muestran como «por revisar».</li>
@@ -394,7 +394,7 @@ las guarde en la NAS, lea su contenido (OCR) y las ligue a su factura, <b>con el
 <table>
   <tr><th style="width:25%">Paso</th><th>Qué hace</th></tr>
   <tr><td><b>1. Descargar</b></td><td>Cuenta de servicio de Google (solo lectura) en ApiER, igual que las facturas. Busca en <code>jesus.olivas@</code> los correos de las estaciones y guarda los adjuntos en la NAS (<code>combustible\remisiones\&lt;estación&gt;\…</code>) con escritura atómica. Control de duplicados por buzón + id de Gmail; como no hay UUID, la llave del documento es hash del archivo + id del correo + BOL.</td></tr>
-  <tr><td><b>2. Leer</b></td><td>OCR híbrido (arriba). Guarda el texto completo y los campos necesarios: tipo de documento, BOL, fecha, producto, litros, placas, transportista, estación. Lo que no se lee con certeza queda «por revisar», nunca inventado.</td></tr>
+  <tr><td><b>2. Leer</b></td><td>OCR híbrido (arriba). Guarda solo los campos concretos: tipo de documento, BOL, fecha, producto, litros, placas, transportista, estación. Lo que no se lee con certeza queda «por revisar», nunca inventado.</td></tr>
   <tr><td><b>3. Ligar</b></td><td>Cruza con la factura por BOL (<code>FacturasRecibidas.Remision</code>) y con la recepción de ControlGas (<code>referencia</code> = «factura / BOL») de la misma estación. Si no hay factura aún, la remisión queda esperando.</td></tr>
   <tr><td><b>4. Mostrar</b></td><td>El registro toma BOL, placas, transportista y fecha de descarga de la remisión y avisa «factura sin remisión», «remisión sin factura» y «BOL no coincide». Lo capturado a mano sigue ganando.</td></tr>
 </table>
