@@ -26,6 +26,21 @@
         </button>
     </div>
 
+    <ul class="nav nav-tabs mb-2" id="nfrTabs" role="tablist">
+        <li class="nav-item" role="presentation">
+            <button class="nav-link nfr-tab active" type="button" role="tab" data-tipo="CREDIT">
+                <i class="fas fa-minus-circle me-1" style="color:#059669;"></i> Notas de crédito
+                <span class="badge rounded-pill ms-1" id="nfrCountCREDIT" style="background:#d1fae5;color:#065f46;">0</span>
+            </button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button class="nav-link nfr-tab" type="button" role="tab" data-tipo="DEBIT" title="Falsos fletes y moratorios">
+                <i class="fas fa-plus-circle me-1" style="color:#d97706;"></i> Notas de cargo
+                <span class="badge rounded-pill ms-1" id="nfrCountDEBIT" style="background:#fef3c7;color:#92400e;">0</span>
+            </button>
+        </li>
+    </ul>
+
     <div id="nfrLoading" class="text-center py-4" style="display:none;">
         <i class="fas fa-spinner fa-spin" style="font-size:1.5rem;color:#0891b2;"></i>
         <p class="text-muted mt-2 mb-0">Buscando…</p>

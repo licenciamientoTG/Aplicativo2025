@@ -207,16 +207,6 @@ function construirConfigDataTable() {
                     if (row.total_remisiones > 0 || row.total_cartas_porte > 0) {
                         html += `<button type="button" class="btn btn-ver-remisiones" data-nrotrn="${row.nrotrn}" data-codgas="${row.codgas}" data-fchtrn="${row.fchtrn}" data-bs-toggle="tooltip" title="Ver documentos subidos"><i data-feather="eye"></i></button>`;
                     }
-                    // Solo aparece cuando Abastos ya confirmó, en Conciliación
-                    // Petrotal, qué factura del proveedor corresponde a esta
-                    // recepción (TG.dbo.FacturasMovimientosTanques, TipoOperacion=1).
-                    if (row.factura_id) {
-                        const tituloFactura = escHtml(`${row.factura_proveedor || ''} · ${row.factura_folio || ''}`);
-                        const pdfUrl = `${routeUrl('station_portal.descargar_factura_recepcion', { nrotrn: row.nrotrn, tipo: 'pdf' })}?codgas=${row.codgas}`;
-                        const xmlUrl = `${routeUrl('station_portal.descargar_factura_recepcion', { nrotrn: row.nrotrn, tipo: 'xml' })}?codgas=${row.codgas}`;
-                        html += `<a class="btn btn-accion-factura" href="${pdfUrl}" data-bs-toggle="tooltip" title="Factura PDF · ${tituloFactura}"><i data-feather="file-text"></i></a>`;
-                        html += `<a class="btn btn-accion-factura" href="${xmlUrl}" data-bs-toggle="tooltip" title="Factura XML · ${tituloFactura}"><i data-feather="code"></i></a>`;
-                    }
                     return html ? `<div class="btn-group btn-group-sm acciones-recepcion" role="group">${html}</div>` : '';
                 }
             },

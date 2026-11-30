@@ -1,0 +1,351 @@
+{% extends "views/layouts/base.html" %}
+{% block title %}Monitor de tanques{% endblock %}
+{% block menutitle %}Monitor de tanques{% endblock %}
+
+{% block mycss %}
+<link href="/_assets/vendor/leaflet/leaflet.css" rel="stylesheet">
+<link href="/_assets/vendor/leaflet/MarkerCluster.css" rel="stylesheet">
+<link href="/_assets/vendor/leaflet/MarkerCluster.Default.css" rel="stylesheet">
+<link href="{{ css_v('monitor.css') }}" rel="stylesheet">
+{% endblock %}
+
+{% block content %}
+<div class="mon-page" id="monitorPage">
+
+    {# Barra de estado: conteo de estaciones, avance de carga y hora de actualización #}
+    <div class="mon-statusbar">
+        <div class="mon-status-text">
+            <i class="fas fa-gas-pump"></i>
+            <span id="monEstado">Cargando estaciones…</span>
+        </div>
+        <button type="button" class="btn btn-sm mon-btn" id="monActualizar">
+            <i class="fas fa-sync"></i> Actualizar
+        </button>
+    </div>
+
+    {# Filtros comunes a las 4 pestañas #}
+    <div class="mon-card mon-filtros">
+        <div class="row g-2 align-items-end">
+            <div class="col-6 col-md-2">
+                <label for="monFiltroTag">Tag</label>
+                <select id="monFiltroTag" class="form-select form-select-sm" data-filtro="tag">
+                    <option value="">Todos</option>
+                </select>
+            </div>
+            <div class="col-6 col-md-2">
+                <label for="monFiltroZona">Zona</label>
+                <select id="monFiltroZona" class="form-select form-select-sm" data-filtro="zona">
+                    <option value="">Todas</option>
+                </select>
+            </div>
+            <div class="col-6 col-md-2">
+                <label for="monFiltroProducto">Producto</label>
+                <select id="monFiltroProducto" class="form-select form-select-sm" data-filtro="producto">
+                    <option value="">Todos</option>
+                    <option value="Regular">Regular</option>
+                    <option value="Premium">Premium</option>
+                    <option value="Diesel">Diesel</option>
+                </select>
+            </div>
+            <div class="col-6 col-md-2">
+                <label for="monFiltroEstado">Estado</label>
+                <select id="monFiltroEstado" class="form-select form-select-sm" data-filtro="estado">
+                    <option value="">Todos</option>
+                    <option value="CRITICO">Crítico</option>
+                    <option value="URGENTE">Urgente</option>
+                    <option value="ATENDER">Atender</option>
+                    <option value="REVISAR">Revisar</option>
+                    <option value="OPTIMO">Óptimo</option>
+                    <option value="SIN_DATO">Sin dato</option>
+                    <option value="error">Con error</option>
+                    <option value="sin_telemetria">Sin telemetría</option>
+                </select>
+            </div>
+            <div class="col-12 col-md-4">
+                <label for="monFiltroTexto">Buscar</label>
+                <input type="search" id="monFiltroTexto" class="form-control form-control-sm"
+                       placeholder="Código, nombre, ciudad o tag" data-filtro="texto" autocomplete="off">
+            </div>
+        </div>
+    </div>
+
+    {# Pestañas (el hash de la URL guarda la activa) #}
+    <ul class="mon-tabs" id="monTabs" role="tablist">
+        <li><a href="#mapa" data-tab="mapa" role="tab"><i class="fas fa-map-location-dot"></i> Mapa</a></li>
+        <li><a href="#surtido" data-tab="surtido" role="tab"><i class="fas fa-truck-droplet"></i> Surtido sugerido <span class="mon-tab-badge" id="monSurtidoBadge" hidden>0</span></a></li>
+        <li><a href="#detalle" data-tab="detalle" role="tab"><i class="fas fa-table-list"></i> Vista detallada</a></li>
+        <li><a href="#autonomia" data-tab="autonomia" role="tab"><i class="fas fa-calendar-day"></i> Matriz de autonomía</a></li>
+        <li><a href="#eds" data-tab="eds" role="tab"><i class="fas fa-oil-can"></i> Datos por EDS</a></li>
+    </ul>
+
+    <section id="tab-mapa" class="mon-pane" data-tab="mapa">
+        {# Barra del mapa: Tag/Producto salen de los filtros comunes de arriba #}
+        <div class="mon-card mon-mapa-barra">
+            <div class="mon-seg" id="monCapas" role="group" aria-label="Capa de mapa">
+                <span class="mon-seg-lbl">Mapa:</span>
+                <button type="button" data-capa="osm" class="active" aria-pressed="true">Calle (OSM)</button>
+                <button type="button" data-capa="carto" aria-pressed="false">Claro (Carto)</button>
+                <button type="button" data-capa="esri" aria-pressed="false">Satélite (Esri)</button>
+                <button type="button" data-capa="topo" aria-pressed="false">Relieve (OpenTopoMap)</button>
+            </div>
+            <div class="mon-mapa-acciones">
+                <button type="button" class="btn btn-sm mon-btn" id="monMapaCentrar">
+                    <i class="fas fa-location-crosshairs"></i> Centrar
+                </button>
+                <button type="button" class="btn btn-sm mon-btn" id="monMapaActualizar">
+                    <i class="fas fa-sync"></i> Actualizar
+                </button>
+                <button type="button" class="btn btn-sm mon-btn" id="monMapaPantalla">
+                    <i class="fas fa-expand"></i> Pantalla completa
+                </button>
+            </div>
+        </div>
+
+        {# Tarjetas: Total EDS + 5 niveles (clic en un nivel filtra mapa y lista) #}
+        <div class="mon-mapa-cards">
+            <div class="mon-nivel-card mon-nivel-total">
+                <div class="mon-nivel-lbl">Total EDS</div>
+                <div class="mon-nivel-n" id="monMapaTotal">0</div>
+                <div class="mon-nivel-sub" id="monMapaLlenado">Sin dato de llenado</div>
+            </div>
+            <button type="button" class="mon-nivel-card" data-nivel="CRITICO" aria-pressed="false">
+                <span class="mon-nivel-lbl"><span class="mon-dot mon-dot-critico"></span>Crítico (≤ fondeo)</span>
+                <span class="mon-nivel-n" data-n="CRITICO">0</span>
+                <span class="mon-nivel-sub">Paro inminente</span>
+            </button>
+            <button type="button" class="mon-nivel-card" data-nivel="URGENTE" aria-pressed="false">
+                <span class="mon-nivel-lbl"><span class="mon-dot mon-dot-urgente"></span>Urgente (≤ 2.5 d)</span>
+                <span class="mon-nivel-n" data-n="URGENTE">0</span>
+                <span class="mon-nivel-sub">Pipa en ruta</span>
+            </button>
+            <button type="button" class="mon-nivel-card" data-nivel="ATENDER" aria-pressed="false">
+                <span class="mon-nivel-lbl"><span class="mon-dot mon-dot-atender"></span>Atender (≤ 4 d)</span>
+                <span class="mon-nivel-n" data-n="ATENDER">0</span>
+                <span class="mon-nivel-sub">Programar flete</span>
+            </button>
+            <button type="button" class="mon-nivel-card" data-nivel="REVISAR" aria-pressed="false">
+                <span class="mon-nivel-lbl"><span class="mon-dot mon-dot-revisar"></span>Revisar (≤ 7 d)</span>
+                <span class="mon-nivel-n" data-n="REVISAR">0</span>
+                <span class="mon-nivel-sub">Seguimiento</span>
+            </button>
+            <button type="button" class="mon-nivel-card" data-nivel="OPTIMO" aria-pressed="false">
+                <span class="mon-nivel-lbl"><span class="mon-dot mon-dot-optimo"></span>Óptimo (&gt; 7 d)</span>
+                <span class="mon-nivel-n" data-n="OPTIMO">0</span>
+                <span class="mon-nivel-sub">Abastecido</span>
+            </button>
+        </div>
+
+        <div class="mon-mapa-body">
+            <div class="mon-mapa-wrap">
+                <div id="monMapa"></div>
+                <div class="mon-leyenda">
+                    <div class="mon-leyenda-tit"><i class="fas fa-location-dot"></i> Semáforo de suministro</div>
+                    <div><span class="mon-dot mon-dot-critico"></span>Crítico (≤ fondeo)</div>
+                    <div><span class="mon-dot mon-dot-urgente"></span>Urgente (≤ 2.5 días)</div>
+                    <div><span class="mon-dot mon-dot-atender"></span>Atender (≤ 4 días)</div>
+                    <div><span class="mon-dot mon-dot-revisar"></span>Revisar (≤ 7 días)</div>
+                    <div><span class="mon-dot mon-dot-optimo"></span>Óptimo (&gt; 7 días)</div>
+                </div>
+            </div>
+            <aside class="mon-card mon-lista">
+                <div class="mon-lista-head">
+                    <div>
+                        <div class="mon-lista-tit">Estaciones en monitoreo</div>
+                        <div class="mon-lista-sub">Selecciona una estación para centrarla en el mapa</div>
+                    </div>
+                    <span class="mon-lista-n" id="monMapaListaN">0</span>
+                </div>
+                <div class="mon-lista-items" id="monMapaLista"></div>
+            </aside>
+        </div>
+    </section>
+    <section id="tab-surtido" class="mon-pane" data-tab="surtido">
+        {# Encabezado y acciones (Tag/Zona/Producto/Buscar salen de los filtros comunes de arriba) #}
+        <div class="mon-card mon-sur-head">
+            <div>
+                <h2 class="mon-sur-tit">Planificador de surtido sugerido por autonomía</h2>
+                <div class="mon-sur-formula">
+                    Modelo de cobertura operativa: <b>(Inventario − Fondeo) / Venta diaria</b>
+                    (Crítico = inventario ≤ fondeo; Urgente ≤ 2.5 días)
+                </div>
+            </div>
+            <div class="mon-mapa-acciones">
+                <button type="button" class="btn btn-sm mon-btn" id="monSurCopiar">
+                    <i class="far fa-copy"></i> <span class="mon-sur-btn-txt">Copiar reporte</span>
+                </button>
+                <button type="button" class="btn btn-sm mon-btn" id="monSurCsv">
+                    <i class="fas fa-download"></i> Exportar CSV
+                </button>
+                <button type="button" class="btn btn-sm mon-btn" id="monSurActualizar">
+                    <i class="fas fa-sync"></i> Actualizar
+                </button>
+            </div>
+        </div>
+
+        {# 5 tarjetas por nivel con conteo por producto (las pinta monitor_surtido.js) #}
+        <div class="mon-sur-cards" id="monSurCards"></div>
+
+        {# Filtro rápido (uno solo activo) y orden #}
+        <div class="mon-card mon-sur-filtros">
+            <div class="mon-sur-fila">
+                <span class="mon-sur-lbl"><i class="fas fa-filter"></i> Filtro rápido:</span>
+                <button type="button" class="mon-sur-chip activa" data-rapido="req" aria-pressed="true">
+                    <i class="fas fa-bolt"></i> Requieren surtido (≤ 4 d)
+                </button>
+                <button type="button" class="mon-sur-chip" data-rapido="fondeo" aria-pressed="false">
+                    <span class="mon-dot mon-dot-critico"></span>Fondeo (Crítico)
+                </button>
+                <button type="button" class="mon-sur-chip" data-rapido="u25" aria-pressed="false">
+                    <span class="mon-dot mon-dot-urgente"></span>≤ 2.5 d (Urgente)
+                </button>
+                <button type="button" class="mon-sur-chip" data-rapido="u4" aria-pressed="false">
+                    <span class="mon-dot mon-dot-atender"></span>≤ 4 d (Atender)
+                </button>
+                <button type="button" class="mon-sur-chip" data-rapido="u7" aria-pressed="false">
+                    <span class="mon-dot mon-dot-revisar"></span>≤ 7 d (Revisar)
+                </button>
+                <button type="button" class="mon-sur-chip" data-rapido="o7" aria-pressed="false">
+                    <span class="mon-dot mon-dot-optimo"></span>&gt; 7 d (Óptimo)
+                </button>
+                <button type="button" class="mon-sur-chip" data-rapido="todos" aria-pressed="false">Todos</button>
+            </div>
+            <div class="mon-sur-fila">
+                <label class="mon-sur-lbl" for="monSurOrden"><i class="fas fa-arrow-down-wide-short"></i> Ordenar por:</label>
+                <select id="monSurOrden" class="form-select form-select-sm mon-sur-orden">
+                    <option value="criticidad">Mayor nivel de criticidad a óptimo</option>
+                    <option value="estacion">Estación (código)</option>
+                </select>
+                <span class="mon-sur-conteo" id="monSurConteo"></span>
+            </div>
+        </div>
+
+        <div class="mon-sur-tabla-wrap">
+            <table class="mon-sur-tabla">
+                <thead>
+                    <tr>
+                        <th>Estación</th>
+                        <th>Combustible</th>
+                        <th class="mon-sur-c">Tanques</th>
+                        <th class="mon-sur-n">Inventario (L)</th>
+                        <th class="mon-sur-n">Inv − Fondeo (L)</th>
+                        <th class="mon-sur-n">Venta diaria prom. (L/d)</th>
+                        <th class="mon-sur-c">Autonomía (DTE)</th>
+                        <th class="mon-sur-c">% nivel</th>
+                        <th class="mon-sur-n">Espacio libre (L)</th>
+                        <th class="mon-sur-c">Acciones</th>
+                    </tr>
+                </thead>
+                <tbody id="monSurBody"></tbody>
+            </table>
+        </div>
+        <div class="mon-sur-nota" id="monSurNota"></div>
+    </section>
+    <section id="tab-detalle" class="mon-pane" data-tab="detalle">
+        {# Tag/Zona/Producto/Estado/Buscar salen de los filtros comunes de arriba #}
+        <div class="mon-det-head">
+            <h2 class="mon-det-tit">Directorio operativo y tabular de estaciones</h2>
+            <div class="mon-det-sub">Consulta en tiempo real del inventario por estación, con el desglose de tanques de cada una.</div>
+            <div class="mon-det-conteo" id="monDetConteo">Mostrando 0 de 0 estaciones registradas</div>
+        </div>
+
+        <div class="mon-det-tabla-wrap">
+            <table class="mon-det-tabla">
+                <thead>
+                    <tr>
+                        <th aria-sort="ascending">
+                            <button type="button" class="mon-det-sort activa" data-det-orden="codigo">Código <i class="fas fa-arrow-up"></i></button>
+                        </th>
+                        <th aria-sort="none">
+                            <button type="button" class="mon-det-sort" data-det-orden="nombre">Estación <i class="fas fa-sort"></i></button>
+                        </th>
+                        <th>Estatus de productos (días de autonomía)</th>
+                        <th>Estado</th>
+                        <th>Tanques</th>
+                        <th class="mon-det-acc">Acción</th>
+                    </tr>
+                </thead>
+                <tbody id="monDetBody"></tbody>
+            </table>
+        </div>
+    </section>
+    <section id="tab-autonomia" class="mon-pane" data-tab="autonomia">
+        {# Tag/Zona/Producto/Buscar salen de los filtros comunes; aquí "Estado" = nivel de autonomía de la estación #}
+        <div class="mon-card mon-sur-head">
+            <div>
+                <h2 class="mon-sur-tit">Matriz de autonomía</h2>
+                <div class="mon-sur-formula">
+                    Simulación día por día con la venta mediana de cada día de la semana (últimas 6 semanas).
+                    El día de hoy se descuenta completo.
+                </div>
+            </div>
+            <div class="mon-mapa-acciones">
+                <button type="button" class="btn btn-sm mon-btn" id="monAutCsv">
+                    <i class="fas fa-download"></i> Exportar CSV
+                </button>
+                <button type="button" class="btn btn-sm mon-btn" id="monAutActualizar">
+                    <i class="fas fa-sync"></i> Actualizar
+                </button>
+            </div>
+        </div>
+
+        {# Celdas que mejoran / empeoran / igual frente al monitor (las pinta monitor_autonomia.js) #}
+        <div class="mon-aut-resumen" id="monAutResumen"></div>
+
+        <div class="mon-card mon-sur-filtros">
+            <div class="mon-sur-fila">
+                <label class="mon-sur-lbl" for="monAutOrden"><i class="fas fa-arrow-down-wide-short"></i> Ordenar por:</label>
+                <select id="monAutOrden" class="form-select form-select-sm mon-sur-orden">
+                    <option value="criticidad">Mayor nivel de criticidad a óptimo</option>
+                    <option value="estacion">Estación (código)</option>
+                </select>
+                <span class="mon-sur-conteo" id="monAutConteo"></span>
+            </div>
+        </div>
+
+        {# Panel de detalle de la celda elegida (arriba de la tabla para que quede a la vista) #}
+        <div class="mon-card mon-aut-detalle" id="monAutDetalle" hidden></div>
+
+        <div class="mon-sur-tabla-wrap">
+            <table class="mon-sur-tabla mon-aut-tabla">
+                <thead>
+                    <tr>
+                        <th>Estación</th>
+                        <th class="mon-sur-c" data-prod="Regular">Regular</th>
+                        <th class="mon-sur-c" data-prod="Premium">Premium</th>
+                        <th class="mon-sur-c" data-prod="Diesel">Diesel</th>
+                    </tr>
+                </thead>
+                <tbody id="monAutBody"></tbody>
+            </table>
+        </div>
+        <div class="mon-sur-nota" id="monAutNota"></div>
+    </section>
+    <section id="tab-eds" class="mon-pane" data-tab="eds">
+        {# Tag/Zona/Producto/Estado/Buscar salen de los filtros comunes de arriba #}
+        <div class="mon-card mon-eds-barra">
+            <label for="monEdsSelect" class="mon-eds-lbl"><i class="fas fa-gas-pump"></i> Estación de servicio</label>
+            <select id="monEdsSelect" class="form-select form-select-sm mon-eds-select" disabled></select>
+            <div class="mon-seg" role="group" aria-label="Orden de estaciones">
+                <span class="mon-seg-lbl">Orden:</span>
+                <button type="button" data-eds-orden="az" class="active" aria-pressed="true"><i class="fas fa-arrow-down-a-z"></i> A–Z</button>
+                <button type="button" data-eds-orden="codigo" aria-pressed="false"><i class="fas fa-arrow-down-1-9"></i> Código</button>
+            </div>
+            <span class="mon-eds-conteo" id="monEdsConteo"></span>
+        </div>
+        <div id="monEdsResumen"></div>
+        <div id="monEdsTanques"></div>
+    </section>
+</div>
+{% endblock %}
+
+{% block myjs %}
+<script src="/_assets/vendor/leaflet/leaflet.js"></script>
+<script src="/_assets/vendor/leaflet/leaflet.markercluster.js"></script>
+<script src="{{ js_v('monitor_util.js') }}"></script>
+<script src="{{ js_v('monitor.js') }}"></script>
+<script src="{{ js_v('monitor_mapa.js') }}"></script>
+<script src="{{ js_v('monitor_surtido.js') }}"></script>
+<script src="{{ js_v('monitor_detalle.js') }}"></script>
+<script src="{{ js_v('monitor_autonomia.js') }}"></script>
+<script src="{{ js_v('monitor_eds.js') }}"></script>
+{% endblock %}

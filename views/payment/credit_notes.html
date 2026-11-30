@@ -100,11 +100,25 @@
                     <i class="fas fa-search-dollar" style="font-size:.75rem;"></i> Buscar en facturas recibidas
                 </button>
                 <button class="btn btn-sm d-flex align-items-center gap-1 fw-medium" onclick="abrirModalImportarCfdi()" style="background:#0f766e;color:#fff;border-radius:.5rem;font-size:.82rem;padding:.4rem .9rem;" title="Importar el XML y/o PDF de una nota (CFDI)">
-                    <i class="fas fa-file-import" style="font-size:.75rem;"></i> Importar CFDI
+                    <i class="fas fa-file-import" style="font-size:.75rem;"></i> Importar
                 </button>
             </div>
             {% endif %}
         </div>
+        <ul class="nav nav-tabs px-3 pt-2" id="notesTabs" role="tablist" style="background:#f8fafc;">
+            <li class="nav-item" role="presentation">
+                <button class="nav-link active notes-tab" type="button" role="tab" data-tipo="CREDIT">
+                    <i class="fas fa-minus-circle me-1" style="color:#059669;"></i> Notas de crédito
+                    <span class="badge rounded-pill ms-1" id="notesCountCREDIT" style="background:#d1fae5;color:#065f46;">0</span>
+                </button>
+            </li>
+            <li class="nav-item" role="presentation">
+                <button class="nav-link notes-tab" type="button" role="tab" data-tipo="DEBIT">
+                    <i class="fas fa-plus-circle me-1" style="color:#d97706;"></i> Notas de cargo
+                    <span class="badge rounded-pill ms-1" id="notesCountDEBIT" style="background:#fef3c7;color:#92400e;">0</span>
+                </button>
+            </li>
+        </ul>
         <div class="card-body p-3" >
             <table class="table table-sm table-hover mb-0 w-100" id="notesTable">
                 <thead>
@@ -207,6 +221,40 @@
 <script>
 var notesTableDT = null;
 var notesCan = { manage: false };
+var notesTab = 'CREDIT';   // pestaña activa: CREDIT | DEBIT
+var NOTES_COL_TIPO = 1, NOTES_COL_PAGO = 10;
+
+// Filtra la tabla por la pestaña activa (Crédito / Cargo). El bloque myjs también se imprime
+// dentro de content, antes de cargar jQuery/DataTables: ahí no se registra nada.
+if (window.jQuery && jQuery.fn.dataTable && !window.notesTabFiltroRegistrado) {
+    window.notesTabFiltroRegistrado = true;
+    jQuery.fn.dataTable.ext.search.push(function(settings, data, dataIndex) {
+        if (settings.nTable.id !== 'notesTable') return true;
+        var row = settings.aoData[dataIndex] && settings.aoData[dataIndex]._aData;
+        return !row || row.note_type === notesTab;
+    });
+    jQuery(document).on('click', '#notesTabs .notes-tab', function() {
+        jQuery('#notesTabs .notes-tab').removeClass('active');
+        jQuery(this).addClass('active');
+        notesTab = jQuery(this).data('tipo');
+        aplicarTabNotas();
+    });
+}
+
+function aplicarTabNotas() {
+    if (!notesTableDT) return;
+    notesTableDT.column(NOTES_COL_TIPO).visible(false, false);
+    // "Pago" (requisición que cobró la nota) solo aplica a notas de cargo
+    notesTableDT.column(NOTES_COL_PAGO).visible(notesTab === 'DEBIT', false);
+    notesTableDT.columns.adjust().draw();
+}
+
+function contarNotasPorTipo(notes) {
+    var c = { CREDIT: 0, DEBIT: 0 };
+    (notes || []).forEach(function(n) { if (c[n.note_type] !== undefined) c[n.note_type]++; });
+    $('#notesCountCREDIT').text(c.CREDIT);
+    $('#notesCountDEBIT').text(c.DEBIT);
+}
 
 function escNota(v) {
     return String(v == null ? '' : v)
@@ -228,13 +276,14 @@ function initNotesTable() {
         var total = $('#notesTable thead th').length / 2;
         if (i < total - 1) { // última columna Acciones sin filtro
             var title = $(this).text();
-            $(this).html('<input type="text" class="form-control form-control-sm" placeholder="' + title + '" />');
+            $(this).html('<input type="text" class="form-control form-control-sm" data-col="' + i + '" placeholder="' + title + '" />');
         } else {
             $(this).html('');
         }
     });
     $('#notesTable thead tr.filter th input').on('keyup change', function() {
-        notesTableDT.column($(this).parent().index()).search(this.value).draw();
+        // data-col: índice real de la columna (con columnas ocultas el índice visual no coincide)
+        notesTableDT.column(parseInt($(this).data('col'), 10)).search(this.value).draw();
     });
 
     notesTableDT = $('#notesTable').DataTable({
@@ -279,6 +328,7 @@ function initNotesTable() {
             type: 'POST',
             dataSrc: function(json) {
                 notesCan.manage = !!json.can_manage;
+                contarNotasPorTipo(json.notes);
                 return json.notes || [];
             },
             error: function() {
@@ -301,7 +351,17 @@ function initNotesTable() {
             { data: 'total_applied', render: function(d) {
                 return '<span class="text-muted">$' + parseFloat(d).toLocaleString('es-MX', {minimumFractionDigits:2}) + '</span>';
             }},
-            { data: 'applications', render: function(d, type) {
+            { data: 'applications', render: function(d, type, row) {
+                // Nota de cargo: no genera aplicación, se cobra como renglón de la requisición (pago_id)
+                if ((!d || d.length === 0) && row.note_type === 'DEBIT' && row.pago_id) {
+                    var reqId = parseInt(row.pago_id);
+                    var montoReq = '$' + parseFloat(row.amount).toLocaleString('es-MX', {minimumFractionDigits:2});
+                    if (type !== 'display') return 'Req #' + reqId;
+                    return '<div style="white-space:nowrap;font-size:.76rem;line-height:1.5;">'
+                        + '<a href="/payment/payment_detail/' + reqId + '" target="_blank" class="text-primary text-decoration-none fw-semibold" title="Ver requisición #' + reqId + '">Req #' + reqId + '</a>'
+                        + ' <span class="text-muted">(' + montoReq + ')</span>'
+                        + '</div>';
+                }
                 if (!d || d.length === 0) {
                     return type === 'display' ? '<span class="text-muted">—</span>' : '';
                 }
@@ -374,7 +434,8 @@ function initNotesTable() {
             if (data.note_type === 'CREDIT') $(row).addClass('row-credit');
             else $(row).addClass('row-debit');
             if (parseFloat(data.available_balance) <= 0) $(row).addClass('row-saldo-cero');
-        }
+        },
+        initComplete: function() { aplicarTabNotas(); }
     });
 }
 
@@ -486,14 +547,16 @@ function fmtMonedaNota(v) {
 // BUSCAR EN FACTURAS RECIBIDAS (ligar CFDI como nota del catálogo)
 // =====================================================================
 let nfrCandidatos = [];
+let nfrTab = 'CREDIT';   // pestaña del modal: CREDIT | DEBIT
 
 function abrirModalBuscarFR() {
     nfrCandidatos = [];
+    nfrTab = (typeof notesTab !== 'undefined' && notesTab) ? notesTab : 'CREDIT';   // abre en la pestaña de la vista
     $('#modalBuscarFRContent').html('<div class="modal-body text-center py-5"><i class="fas fa-spinner fa-spin fa-3x text-secondary"></i><p class="mt-3">Cargando...</p></div>');
     $('#modalBuscarFR').modal('show');
     fetch('/payment/notas_buscar_fr_modal', { method: 'POST' })
         .then(r => { if (!r.ok) throw new Error('Error al cargar el modal'); return r.text(); })
-        .then(html => { $('#modalBuscarFRContent').html(html); nfrBuscar(); })
+        .then(html => { $('#modalBuscarFRContent').html(html); nfrMarcarTab(); nfrBuscar(); })
         .catch(err => $('#modalBuscarFRContent').html('<div class="modal-body"><div class="alert alert-danger">' + escNota(err.message) + '</div></div>'));
 }
 
@@ -520,8 +583,15 @@ function nfrRender() {
         FALSO_FLETE:  '<span class="badge" style="background:#fef3c7;color:#92400e;border:1px solid #fcd34d;">Falso flete</span>',
         MORATORIOS:   '<span class="badge" style="background:#fee2e2;color:#991b1b;border:1px solid #fca5a5;">Moratorios</span>',
     };
+    const cuenta = { CREDIT: 0, DEBIT: 0 };
+    nfrCandidatos.forEach(c => { if (cuenta[c.note_type] !== undefined) cuenta[c.note_type]++; });
+    $('#nfrCountCREDIT').text(cuenta.CREDIT);
+    $('#nfrCountDEBIT').text(cuenta.DEBIT);
     let html = '';
-    nfrCandidatos.forEach((c, i) => {
+    let visibles = 0;
+    nfrCandidatos.forEach((c, i) => {   // data-row = índice en nfrCandidatos (no en la pestaña)
+        if (c.note_type !== nfrTab) return;
+        visibles++;
         const pdf = parseInt(c.tiene_pdf) === 1
             ? '<a class="btn btn-sm btn-outline-danger py-0" target="_blank" href="/payment/invoiceFile?FacturaId=' + encodeURIComponent(c.fr_id) + '"><i class="fas fa-file-pdf"></i></a>'
             : '<button class="btn btn-sm btn-outline-secondary py-0" disabled><i class="fas fa-file-pdf"></i></button>';
@@ -538,9 +608,21 @@ function nfrRender() {
     });
     $('#nfrTabla tbody').html(html);
     $('#nfrSelectAll').prop('checked', false);
-    if (nfrCandidatos.length) { $('#nfrTablaWrap').show(); $('#nfrVacio').hide(); } else { $('#nfrTablaWrap').hide(); $('#nfrVacio').show(); }
+    if (visibles) { $('#nfrTablaWrap').show(); $('#nfrVacio').hide(); } else { $('#nfrTablaWrap').hide(); $('#nfrVacio').show(); }
     nfrActualizarSeleccion();
 }
+
+function nfrMarcarTab() {
+    $('#nfrTabs .nfr-tab').removeClass('active');
+    $('#nfrTabs .nfr-tab[data-tipo="' + nfrTab + '"]').addClass('active');
+}
+
+// Cambiar de pestaña limpia la selección: solo se crean notas de un tipo a la vez
+$(document).on('click', '#nfrTabs .nfr-tab', function () {
+    nfrTab = $(this).data('tipo');
+    nfrMarcarTab();
+    nfrRender();
+});
 
 function nfrActualizarSeleccion() {
     let n = 0, total = 0;

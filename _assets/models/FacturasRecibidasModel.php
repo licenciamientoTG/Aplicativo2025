@@ -91,52 +91,6 @@ public function buscarPorUUIDs($uuids) {
             return ($this->sql->select($query, [])) ?: [];
     }
 
-    public function buscar_facturas_disponibles($searchTerm = '', $fechaInicio = '', $fechaFin = '') {
-        $whereClauses = [];
-        $params = [];
-        
-        // 1. SEGURIDAD: Usar parámetros (?) en lugar de meter variables directas
-        if (!empty($searchTerm)) {
-            // SQL Server usa '+' para concatenar strings en LIKE, o pasamos los % en el parámetro
-            $whereClauses[] = "(fr.UUID LIKE ? OR fr.Folio LIKE ? OR fr.EmisorNombre LIKE ?)";
-            $likeTerm = "%" . $searchTerm . "%";
-            $params[] = $likeTerm;
-            $params[] = $likeTerm;
-            $params[] = $likeTerm;
-        }
-        
-        if (!empty($fechaInicio) && !empty($fechaFin)) {
-            $whereClauses[] = "fr.Fecha BETWEEN ? AND ?";
-            $params[] = $fechaInicio;
-            $params[] = $fechaFin;
-        }
-        
-        $whereSQL = !empty($whereClauses) ? "WHERE " . implode(" AND ", $whereClauses) : "";
-
-        $query = "
-            SELECT TOP 50
-                fr.Id,
-                fr.UUID,
-                fr.Folio,
-                fr.Fecha,
-                fr.Total,
-                fr.EmisorNombre,
-                fr.EmisorRfc,
-                fr.Destino,
-                fr.Remision,
-                CASE 
-                    WHEN fmt.Id IS NOT NULL THEN 1 
-                    ELSE 0 
-                END AS YaAsignada
-            FROM tg.dbo.FacturasRecibidas fr
-            LEFT JOIN tg.dbo.FacturasMovimientosTanques fmt ON fr.Id = fmt.FacturaId AND fmt.Activo = 1
-            $whereSQL
-            ORDER BY fr.Fecha DESC
-        ";
-        
-        return ($this->sql->select($query, $params)) ?: [];
-    }
-
     public function compras_facturas_table($from,$until,$codgas,$proveedor,$company) {
         $from = date('Y-m-d', strtotime($from)) . ' 00:00:01';
         $until = date('Y-m-d', strtotime($until)) . ' 23:59:59';

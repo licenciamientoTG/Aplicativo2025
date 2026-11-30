@@ -92,8 +92,7 @@ class FuelReceptionScheduleModel extends Model {
      * una recepción programada, validando que esa recepción sea de la
      * estación indicada — usado por station_portal::descargar_factura_programada
      * para no confiar en un invoice_id que el cliente pudiera mandar directo
-     * (solo recibe schedule_id + station_code de sesión, igual patrón que
-     * station_portal::descargar_factura_recepcion para el flujo Petrotal).
+     * (solo recibe schedule_id + station_code de sesión).
      */
     function get_invoice_file_path(int $scheduleId, int $stationCode, string $tipo): ?array {
         $columna = $tipo === 'pdf' ? 'f.RutaArchivo' : 'f.RutaXml';

@@ -199,14 +199,6 @@
         </a>
       </li>
 
-      {% if authorized(91) %}
-      <li class="sidebar-item">
-        <a class="sidebar-link" href="/supply/petrotal_reconciliation">
-          <i data-feather="link"></i>
-          <span class="align-middle">Conciliación Petrotal</span>
-        </a>
-      </li>
-      {% endif %}
 
       {% if authorized(95) %}
       <li class="sidebar-item">
@@ -216,6 +208,13 @@
         </a>
       </li>
       {% endif %}
+
+      <li class="sidebar-item">
+        <a class="sidebar-link" href="{{ url('monitor.index') }}">
+          <i data-feather="activity"></i>
+          <span class="align-middle">Monitor de tanques</span>
+        </a>
+      </li>
 
       {% endif %}
 

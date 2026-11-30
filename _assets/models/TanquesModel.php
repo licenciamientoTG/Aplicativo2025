@@ -113,6 +113,18 @@ class TanquesModel extends Model{
         return $rows;
     }
 
+    /**
+     * Configuración de los tanques de UNA estación (SG12.dbo.Tanques, réplica
+     * central): capacidades y volumen mínimo por tanque. Usado por el monitor
+     * de tanques para calcular fondo, nivel y DTE.
+     */
+    function get_config_tanques(int $codgas): array {
+        return $this->sql->select(
+            "SELECT cod, den, est, capmax, capope, caputi, capfon, volmin FROM SG12.dbo.Tanques WHERE codgas = ?",
+            [$codgas]
+        );
+    }
+
     function sp_obtener_inventarios_por_movimientos_tanque($from, $station_id) : array {
         ini_set('memory_limit', '256M');
         ini_set('max_execution_time', 300);

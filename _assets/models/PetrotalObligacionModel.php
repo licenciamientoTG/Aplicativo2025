@@ -1,6 +1,8 @@
 <?php
 class PetrotalObligacionModel extends Model {
 
+    // RFC fijo de Petrotal (confirmado contra 32 facturas reales, 2026-09-01).
+    const PETROTAL_RFC = 'PET180213L66';
     const LITROS_POR_BARRIL = 158.987;
 
     // Patrones del XSD de la CNE (XSD_Reporte_Estadistico_Comercializacion).
@@ -90,7 +92,7 @@ class PetrotalObligacionModel extends Model {
             ORDER BY fr.Fecha
         ";
         return $this->sql->select($query, [
-            PetrotalReconciliationModel::PETROTAL_RFC,
+            self::PETROTAL_RFC,
             $desde . ' 00:00:00',
             $hasta . ' 23:59:59',
         ]) ?: [];
@@ -112,7 +114,7 @@ class PetrotalObligacionModel extends Model {
             ORDER BY fr.Fecha
         ";
         return $this->sql->select($query, [
-            PetrotalReconciliationModel::PETROTAL_RFC,
+            self::PETROTAL_RFC,
             $desde . ' 00:00:00',
             $hasta . ' 23:59:59',
         ]) ?: [];
@@ -133,8 +135,8 @@ class PetrotalObligacionModel extends Model {
               AND Fecha BETWEEN ? AND ?
             GROUP BY TipoDeComprobante
         ", [
-            PetrotalReconciliationModel::PETROTAL_RFC,
-            PetrotalReconciliationModel::PETROTAL_RFC,
+            self::PETROTAL_RFC,
+            self::PETROTAL_RFC,
             $desde . ' 00:00:00',
             $hasta . ' 23:59:59',
         ]) ?: [];
@@ -152,8 +154,8 @@ class PetrotalObligacionModel extends Model {
               AND ISNULL(c.ClaveUnidad, 'LTR') <> 'LTR'
               AND fr.Fecha BETWEEN ? AND ?
         ", [
-            PetrotalReconciliationModel::PETROTAL_RFC,
-            PetrotalReconciliationModel::PETROTAL_RFC,
+            self::PETROTAL_RFC,
+            self::PETROTAL_RFC,
             $desde . ' 00:00:00',
             $hasta . ' 23:59:59',
         ]);

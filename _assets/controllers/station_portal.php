@@ -7,7 +7,6 @@ class station_portal
     public MovimientosTanModel $movimientosTanModel;
     public RecepcionRemisionesModel $recepcionRemisionesModel;
     public GasolinerasModel $gasolinerasModel;
-    public PetrotalReconciliationModel $petrotalReconciliationModel;
     public FuelReceptionScheduleModel $fuelReceptionScheduleModel;
     public StationPortalAlertModel $stationPortalAlertModel;
 
@@ -24,7 +23,6 @@ class station_portal
         $this->movimientosTanModel = new MovimientosTanModel();
         $this->recepcionRemisionesModel = new RecepcionRemisionesModel();
         $this->gasolinerasModel = new GasolinerasModel();
-        $this->petrotalReconciliationModel = new PetrotalReconciliationModel();
         $this->fuelReceptionScheduleModel = new FuelReceptionScheduleModel();
         $this->stationPortalAlertModel = new StationPortalAlertModel();
     }
@@ -346,18 +344,11 @@ class station_portal
         // la consulta a TG por cada fila con la misma estación+fecha (relevante
         // sobre todo en "TODAS", donde hay muchas combinaciones distintas).
         $counts = [];
-        // Asignaciones directas (recepción<->factura del proveedor, sin
-        // Petrotal) cacheadas por [codgas] — una sola consulta por estación
-        // distinta en el resultado, nunca por fila.
-        $asignacionesPorCodgas = [];
         foreach ($recepciones as $r) {
             $codgasFila = (int)$r['codgas'];
             $fchtrnFila = (int)$r['fchtrn'];
             if (!isset($counts[$codgasFila][$fchtrnFila])) {
                 $counts[$codgasFila][$fchtrnFila] = $this->recepcionRemisionesModel->get_counts_by_day($codgasFila, $fchtrnFila);
-            }
-            if (!isset($asignacionesPorCodgas[$codgasFila])) {
-                $asignacionesPorCodgas[$codgasFila] = $this->petrotalReconciliationModel->asignaciones_directas_por_estacion($codgasFila);
             }
         }
 
@@ -369,14 +360,13 @@ class station_portal
             }
         }
 
-        $data = array_map(function ($r) use ($counts, $asignacionesPorCodgas, $nombresPorCodgas) {
+        $data = array_map(function ($r) use ($counts, $nombresPorCodgas) {
             $codgasFila = (int)$r['codgas'];
             $nrotrn = (int)$r['nrotrn'];
             $fchtrn = (int)$r['fchtrn'];
             $conteo = $counts[$codgasFila][$fchtrn][$nrotrn] ?? [];
             $totalRemisiones = $conteo[RecepcionRemisionesModel::TIPO_REMISION] ?? 0;
             $totalCartasPorte = $conteo[RecepcionRemisionesModel::TIPO_CARTA_PORTE] ?? 0;
-            $asignacion = $asignacionesPorCodgas[$codgasFila][$nrotrn] ?? null;
 
             return [
                 'nrotrn'           => $nrotrn,
@@ -395,9 +385,6 @@ class station_portal
                 'uuid'             => $r['uuid'] ?? null,
                 'total_remisiones' => $totalRemisiones,
                 'total_cartas_porte' => $totalCartasPorte,
-                'factura_id'       => $asignacion['FacturaId'] ?? null,
-                'factura_folio'    => $asignacion['Folio'] ?? null,
-                'factura_proveedor' => $asignacion['EmisorNombre'] ?? null,
             ];
         }, $recepciones);
 
@@ -716,19 +703,9 @@ class station_portal
         exit;
     }
 
-    // Descarga el PDF o XML de la factura del proveedor real ligada a una
-    // recepción (TG.dbo.FacturasMovimientosTanques, TipoOperacion=1) — solo
-    // existe el botón en el frontend cuando esa liga ya fue confirmada desde
-    // /supply/petrotal_reconciliation. No recibe el FacturaId directo del
-    // cliente: recibe (codgas, nrotrn) y resuelve la factura del lado del
-    // servidor, para que un usuario no pueda pedir cualquier FacturaId
-    // manipulando la URL — solo puede descargar lo que está ligado a una
-    // recepción de SU estación (o cualquiera, con permiso de todas).
     // Descarga el PDF o XML de la factura vinculada a una recepción
-    // PROGRAMADA (TG.dbo.fuel_reception_invoices, ligado por schedule_id),
-    // distinto de descargar_factura_recepcion (que usa FacturasMovimientosTanques
-    // / nrotrn, del flujo de Petrotal reconciliation). Igual patrón de
-    // seguridad: no recibe station_code del cliente para autorizar, resuelve
+    // PROGRAMADA (TG.dbo.fuel_reception_invoices, ligado por schedule_id).
+    // Patrón de seguridad: no recibe station_code del cliente para autorizar, resuelve
     // el archivo y valida en una sola consulta que la recepción sea de la
     // estación efectiva del usuario (o cualquiera, con permiso de todas).
     public function descargar_factura_programada($scheduleId = null, $tipo = null): void
@@ -835,67 +812,6 @@ class station_portal
         ob_clean();
         flush();
         readfile($real);
-        exit;
-    }
-
-    public function descargar_factura_recepcion($nrotrn = null, $tipo = null): void
-    {
-        if (!authorized(self::PERM_VER)) {
-            http_response_code(403);
-            echo "Acceso denegado";
-            exit;
-        }
-
-        $codgas = (int)($_GET['codgas'] ?? 0);
-        $nrotrn = (int)$nrotrn;
-        $tipo = strtolower((string)$tipo);
-
-        if (!$codgas || !$nrotrn || !in_array($tipo, ['pdf', 'xml'], true)) {
-            http_response_code(400);
-            echo "Parámetros inválidos";
-            exit;
-        }
-
-        if (!authorized(self::PERM_TODAS_ESTACIONES)) {
-            $codgasEfectivo = $this->resolveCodgas();
-            if ($codgasEfectivo === null || $codgas !== $codgasEfectivo) {
-                http_response_code(403);
-                echo "Acceso denegado";
-                exit;
-            }
-        }
-
-        $asignaciones = $this->petrotalReconciliationModel->asignaciones_directas_por_estacion($codgas);
-        $asignacion = $asignaciones[$nrotrn] ?? null;
-        if (!$asignacion) {
-            http_response_code(404);
-            echo "Esta recepción no tiene factura confirmada";
-            exit;
-        }
-
-        $rutaDb = $tipo === 'pdf' ? ($asignacion['RutaArchivo'] ?? '') : ($asignacion['RutaXml'] ?? '');
-        $nombreArchivo = $tipo === 'pdf' ? ($asignacion['NombreArchivo'] ?? '') : ($asignacion['NombreXml'] ?? '');
-
-        // Ruta de BD -> archivo real (NAS o carpeta vieja), validado dentro de las raíces permitidas
-        $rutaArchivo = empty($rutaDb) ? null : AttachmentsPath::resolver((string)$rutaDb);
-        if ($rutaArchivo === null) {
-            http_response_code(404);
-            echo "Archivo no encontrado en el servidor";
-            exit;
-        }
-
-        $contentType = $tipo === 'pdf' ? 'application/pdf' : 'application/xml';
-        $nombreArchivo = $nombreArchivo ?: basename($rutaArchivo);
-
-        header('Content-Type: ' . $contentType);
-        header('Content-Disposition: attachment; filename="' . $nombreArchivo . '"');
-        header('Content-Length: ' . filesize($rutaArchivo));
-        header('Cache-Control: no-cache, must-revalidate');
-        header('Pragma: public');
-
-        ob_clean();
-        flush();
-        readfile($rutaArchivo);
         exit;
     }
 }

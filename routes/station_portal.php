@@ -15,6 +15,5 @@ return [
         route('view-remision/<int:id>/', [station_portal::class, 'view_remision'], name: 'station_portal.view_remision', methods: ['GET'], alias: ['station_portal/view_remision/<int:id>']),
         route('manual/', [station_portal::class, 'manual'], name: 'station_portal.manual', methods: ['GET'], alias: ['station_portal/manual']),
         route('descargar-factura-programada/<int:id>/<str:tipo>/', [station_portal::class, 'descargar_factura_programada'], name: 'station_portal.descargar_factura_programada', methods: ['GET'], alias: ['station_portal/descargar_factura_programada/<int:id>/<str:tipo>']),
-        route('descargar-factura-recepcion/<int:nrotrn>/<str:tipo>/', [station_portal::class, 'descargar_factura_recepcion'], name: 'station_portal.descargar_factura_recepcion', methods: ['GET'], alias: ['station_portal/descargar_factura_recepcion/<int:nrotrn>/<str:tipo>']),
     ]),
 ];
