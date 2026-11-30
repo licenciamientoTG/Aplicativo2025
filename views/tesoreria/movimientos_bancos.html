@@ -145,20 +145,6 @@
   #filtrosForm .bootstrap-select .dropdown-menu { min-width: 480px; }
   #filtrosForm .bootstrap-select .dropdown-header { font-size: .7rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
 
-  /* Botón dividido "Subir": el caret toma el mismo contorno neutro del botón */
-  .mb-split-caret { border-color: #cbd5e1; color: #64748b; }
-  .mb-import-menu { min-width: 300px; padding: .35rem; }
-  .mb-import-menu .dropdown-header { font-size: .68rem; text-transform: uppercase; letter-spacing: .05em; color: #64748b; }
-  .mb-import-menu .dropdown-item.btn-upload-banco {
-    display: flex; align-items: center; gap: .6rem; width: 100%;
-    border: 0; background: transparent; color: #334155; border-radius: .3rem;
-    font-weight: 600; font-size: .85rem; padding: .4rem .6rem; text-align: left;
-  }
-  .mb-import-menu .dropdown-item.btn-upload-banco:hover,
-  .mb-import-menu .dropdown-item.btn-upload-banco:focus { background: #f1f5f9; color: #0f172a; border: 0; }
-  .mb-import-menu .mb-punto-banco { width: .65rem; height: .65rem; border-radius: 50%; flex: none; background: var(--mb-banco, #cbd5e1); }
-  .mb-import-menu small { display: block; font-weight: 400; font-size: .7rem; color: #64748b; line-height: 1.2; }
-
   /* Casita con nuevas: el propio botón se tiñe, no solo el globo */
   #btnHacienda.tiene-nuevas { border-color: #dc3545; color: #dc3545; background: #fff5f5; }
   @media (prefers-reduced-motion: reduce) { #haciendaBadge { animation: none; } }
@@ -478,37 +464,18 @@
         </button>
       </div>
 
-      {# Acciones de carga/revisión en UN solo grupo a la derecha (antes eran 10
-         botones "Subir <banco>" + la casita en columnas sueltas que se partían
-         en varias líneas). Subir = botón dividido: el primer banco del
-         registro a un clic y el menú con todos. #}
+      {# Un botón "Subir <banco>" por cada banco del registro (como estaba antes),
+         y al final la casita de Hacienda. #}
       {% set hayBotonesSubida = authorized(114) or (authorized(80) and authorized(81)) %}
       {% if hayBotonesSubida or authorized(81) %}
       <div class="col-auto ms-auto d-flex align-items-end gap-2">
         {% if hayBotonesSubida %}
-        {% set primerBanco = bancos|keys|first %}
-        <div class="btn-group">
-          <button type="button" class="btn btn-upload-banco" data-banco="{{ primerBanco }}"
-                  data-bs-toggle="modal" data-bs-target="#uploadModal">
-            <i class="fas fa-file-upload"></i> Subir {{ bancos[primerBanco].etiqueta }}
-          </button>
-          <button type="button" class="btn btn-outline-secondary dropdown-toggle dropdown-toggle-split mb-split-caret"
-                  data-bs-toggle="dropdown" aria-expanded="false" aria-label="Elegir otro banco para subir movimientos">
-            <span class="visually-hidden">Más bancos</span>
-          </button>
-          <ul class="dropdown-menu dropdown-menu-end mb-import-menu">
-            <li><h6 class="dropdown-header">Subir movimientos de…</h6></li>
-            {% for cod, b in bancos %}
-            <li>
-              <button type="button" class="dropdown-item btn-upload-banco" data-banco="{{ cod }}"
-                      data-bs-toggle="modal" data-bs-target="#uploadModal">
-                <span class="mb-punto-banco" aria-hidden="true"></span>
-                <span>{{ b.etiqueta }}<small>{{ b.ext is defined ? '.' ~ (b.ext|join(' · .')) : '' }}</small></span>
-              </button>
-            </li>
-            {% endfor %}
-          </ul>
-        </div>
+        {% for cod, b in bancos %}
+        <button type="button" class="btn btn-sm btn-outline-primary btn-upload-banco" data-banco="{{ cod }}"
+                data-bs-toggle="modal" data-bs-target="#uploadModal">
+          <i class="fas fa-file-upload"></i> Subir {{ b.etiqueta }}
+        </button>
+        {% endfor %}
         {% endif %}
         {% if authorized(81) %}
         {# Devoluciones de Hacienda ("HACIENDA TE DEVUELVE ..."): el globo rojo
