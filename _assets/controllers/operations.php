@@ -3546,7 +3546,13 @@ class Operations{
     function clientes_contado() : void {
         $stations = $this->estacionesModel->get_select_stations() ?: [];
         $estatus = ClientesModel::CONTADO_ESTATUS;
-        echo $this->twig->render($this->route . 'clientes_contado.html', compact('stations', 'estatus'));
+        // Catálogo c_RegimenFiscal agrupado para el <select> del modal (una sola fuente: ValidacionFiscal)
+        $grupos = ['F' => 'Personas físicas', 'M' => 'Personas morales', 'FM' => 'Físicas y morales'];
+        $regimenes = array_fill_keys(array_values($grupos), []);
+        foreach (ValidacionFiscal::REGIMENES as $clave => [$descripcion, $aplica]) {
+            $regimenes[$grupos[$aplica]][$clave] = $descripcion;
+        }
+        echo $this->twig->render($this->route . 'clientes_contado.html', compact('stations', 'estatus', 'regimenes'));
     }
 
     /**
@@ -3596,10 +3602,12 @@ class Operations{
                 'Nombre'         => $r['den'],
                 'Domicilio'      => $r['dom'],
                 'RFC'            => $r['rfc'],
+                'RegimenFiscal'  => $r['regfis'],
                 'CodigoPostal'   => $r['codpos'],
                 'Telefono'       => $r['tel'],
                 'Correo'         => $r['correo'],
                 'Estatus'        => $r['estatus'],
+                'CodigoEstatus'  => $r['codest'] === null ? null : (int)$r['codest'],
                 'Registrado'     => $r['logfch'],
             ];
         }
@@ -3610,13 +3618,52 @@ class Operations{
         ]);
     }
 
+    /**
+     * Última factura de cada cliente (en cualquier estación) para la columna
+     * "Última factura". Va en una petición aparte de clientes_contado_search
+     * porque tarda varios segundos con 5000 clientes y no debe frenar la tabla.
+     */
+    function clientes_contado_facturas() : void {
+        // Texto "1,2,3" y no codigos[]: 5000 elementos rebasan max_input_vars (1000)
+        $codigos = array_slice(explode(',', (string)($_POST['codigos'] ?? '')), 0, ClientesModel::CONTADO_MAX_ROWS);
+        $facturas = $this->clientesModel->get_ultima_factura_por_cliente($codigos);
+        if ($facturas === false) {
+            json_output(['data' => [], 'error' => 'No se pudo consultar la última factura de los clientes.']);
+            return;
+        }
+        // Objeto {cod: factura}; json_encode de un arreglo vacío daría [] y el front espera objeto
+        json_output(['data' => (object)$facturas]);
+    }
+
+    /** Detalle completo de una factura (encabezado + conceptos) para el modal de "Última factura". */
+    function clientes_contado_factura() : void {
+        $codgas = filter_var($_POST['codgas'] ?? null, FILTER_VALIDATE_INT);
+        $nro    = filter_var($_POST['nro'] ?? null, FILTER_VALIDATE_INT);
+        if ($codgas === false || $codgas < 0 || $nro === false || $nro <= 0) {
+            json_output(['success' => false, 'message' => 'Factura inválida.']);
+            return;
+        }
+        $factura = $this->clientesModel->get_factura_detalle($codgas, $nro);
+        if ($factura === false) {
+            json_output(['success' => false, 'message' => 'No se pudo consultar la factura. Intenta de nuevo.']);
+            return;
+        }
+        if ($factura === null) {
+            json_output(['success' => false, 'message' => 'No se encontró la factura.']);
+            return;
+        }
+        json_output(['success' => true, 'data' => $factura]);
+    }
+
     function edit_cliente_contado() : void {
         $codgas = (int)($_POST['codgas'] ?? 0);
         $cod    = (int)($_POST['cod'] ?? 0);
         $den    = (string)($_POST['den'] ?? '');
         $rfc    = trim((string)($_POST['rfc'] ?? ''));
+        $regfis = (string)($_POST['regfis'] ?? '');
         $codpos = trim((string)($_POST['codpos'] ?? ''));
         $correo = (string)($_POST['correo'] ?? '');
+        $codestPost = $_POST['codest'] ?? '';
 
         if (!$codgas || !$cod) {
             json_output(['success' => false, 'message' => 'Faltan datos requeridos (estación o código de cliente).']);
@@ -3648,6 +3695,15 @@ class Operations{
         }
         $rfc = $vRfc['rfc'];
 
+        // Régimen fiscal: clave del catálogo del SAT y compatible con el RFC
+        // (12 = moral, 13 = física, genérico = 616). Vacío se permite.
+        $vRegimen = ValidacionFiscal::regimen($regfis, $rfc);
+        if ($vRegimen['nivel'] === 'error') {
+            json_output(['success' => false, 'message' => 'Régimen fiscal: ' . lcfirst($vRegimen['mensaje']) . '.']);
+            return;
+        }
+        $regfis = $vRegimen['regimen'];
+
         // Código postal: numérico, de 2 a 5 dígitos
         if (!preg_match('/^[0-9]{2,5}$/', $codpos)) {
             json_output(['success' => false, 'message' => 'El código postal debe ser numérico, de 2 a 5 dígitos.']);
@@ -3662,9 +3718,19 @@ class Operations{
         }
         $correo = $vCorreo['normalizado'];
 
-        $result = $this->clientesModel->update_cliente_contado($codgas, $cod, $den, $rfc, $codpos, $correo, (int)$_SESSION['tg_user']['Id']);
+        // Estatus: solo los valores conocidos (0 Activo, 1 Suspendido, -1 Deshabilitado)
+        if (!is_numeric($codestPost) || !array_key_exists((int)$codestPost, ClientesModel::CONTADO_ESTATUS)) {
+            json_output(['success' => false, 'message' => 'Elige un estatus válido (Activo, Suspendido o Deshabilitado).']);
+            return;
+        }
+        $codest = (int)$codestPost;
+
+        $result = $this->clientesModel->update_cliente_contado($codgas, $cod, $den, $rfc, $regfis, $codpos, $correo, $codest, (int)$_SESSION['tg_user']['Id']);
         if (!empty($result['success'])) {
             $result['correo'] = $correo; // el front refresca la fila con el valor normalizado
+            $result['regfis'] = $regfis;
+            $result['codest'] = $codest;
+            $result['estatus'] = ClientesModel::CONTADO_ESTATUS[$codest];
         }
         json_output($result);
     }

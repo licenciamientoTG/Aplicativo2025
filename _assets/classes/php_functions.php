@@ -35,8 +35,12 @@ function json_output($json) {
             ini_set('memory_limit', '256M');
         }
     }
-    header('Access-Control-Allow-Origin: *');
-    header('Content-Type: application/json;charset=utf-8');
+    // Los crons de CLI imprimen su bitácora antes de llamar al controlador;
+    // ahí los headers ya salieron y header() solo deja un warning por corrida.
+    if (!headers_sent()) {
+        header('Access-Control-Allow-Origin: *');
+        header('Content-Type: application/json;charset=utf-8');
+    }
 
     if (is_array($json)) {
         // JSON_INVALID_UTF8_SUBSTITUTE: un byte mal codificado desde sqlsrv ya no

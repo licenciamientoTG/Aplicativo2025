@@ -2138,22 +2138,30 @@ class DespachosModel extends Model
     {
         $linked  = $this->linkedServer($CodigoEstacion);
         $short   = $this->shortDb($CodigoEstacion);
-        $db      = $this->stationDb($CodigoEstacion);
         $islands = DespachosSql::listaEnteros($Islands);
 
         $nrotur = $this->neighbourShifts($Turno)['previous'];
         $fch    = $nrotur === 41 ? $FechaTabular - 1 : $FechaTabular;
 
         $query = "
-            -- Resultado 1: saldos por isla
-            WITH IslasRemotas AS (
-                SELECT den, cod AS codisl
-                FROM OPENQUERY({$linked}, 'SELECT den, cod FROM {$short}.[Islas] WHERE codgas = {$CodigoEstacion};')
-            ),
-            DatosRemotos AS (
-                SELECT codisl, Amount, Tipo
+            SET NOCOUNT ON;
+
+            -- Un solo viaje a la estación: islas + movimientos del turno a #Remoto.
+            -- En estaciones lejanas cada viaje por linked server cuesta 300-700 ms,
+            -- y un CTE con OPENQUERY se re-ejecuta en cada referencia.
+            IF OBJECT_ID('tempdb..#Remoto') IS NOT NULL DROP TABLE #Remoto;
+            CREATE TABLE #Remoto (codisl INT NULL, Amount FLOAT NULL, Tipo VARCHAR(12) NOT NULL, den NVARCHAR(200) NULL);
+
+            INSERT INTO #Remoto (codisl, Amount, Tipo, den)
+            SELECT codisl, Amount, Tipo, den
                 FROM OPENQUERY({$linked}, '
-                    SELECT codisl, CAST(SUM(mto) AS FLOAT) AS Amount, ''reportadas'' AS Tipo
+                    SELECT cod AS codisl, CAST(NULL AS FLOAT) AS Amount, ''isla'' AS Tipo, den
+                    FROM {$short}.[Islas]
+                    WHERE codgas = {$CodigoEstacion}
+
+                    UNION ALL
+
+                    SELECT codisl, CAST(SUM(mto) AS FLOAT) AS Amount, ''reportadas'' AS Tipo, NULL AS den
                     FROM {$short}.[MovimientosTar]
                     WHERE fchmov = {$FechaTabular} AND codgas = {$CodigoEstacion} AND nrotur = {$Turno}
                         AND codisl IN ({$islands})
@@ -2162,7 +2170,7 @@ class DespachosModel extends Model
 
                     UNION ALL
 
-                    SELECT t1.codisl, CAST(SUM(t1.mto) AS FLOAT) AS Amount, ''reportadas'' AS Tipo
+                    SELECT t1.codisl, CAST(SUM(t1.mto) AS FLOAT) AS Amount, ''reportadas'' AS Tipo, NULL AS den
                     FROM {$short}.[Despachos] t1
                     INNER JOIN {$short}.[Clientes] t2 ON t1.codcli = t2.cod
                     WHERE t1.fchtrn = {$FechaTabular} AND t1.codgas = {$CodigoEstacion} AND t1.nrotur = {$Turno}
@@ -2172,7 +2180,7 @@ class DespachosModel extends Model
 
                     UNION ALL
 
-                    SELECT t2.codisl, COALESCE(t2.amount, 0) AS Amount, ''totales'' AS Tipo
+                    SELECT t2.codisl, COALESCE(t2.amount, 0) AS Amount, ''totales'' AS Tipo, NULL AS den
                     FROM {$short}.[Medicion] t1
                     LEFT JOIN (
                         SELECT nrobom, COALESCE(SUM(CASE WHEN tiptrn NOT IN (74, 65) THEN mto ELSE 0 END), 0) AS amount, codprd, codisl
@@ -2185,23 +2193,24 @@ class DespachosModel extends Model
 
                     UNION ALL
 
-                    SELECT codisl, COALESCE(mto, 0) AS Amount, ''totales'' AS Tipo
+                    SELECT codisl, COALESCE(mto, 0) AS Amount, ''totales'' AS Tipo, NULL AS den
                     FROM {$short}.[Despachos]
                     WHERE fchcor = {$FechaTabular} AND nrotur = {$Turno}
                         AND codisl IN ({$islands}) AND codprd NOT IN (0,179,180,181,192,193)
 
                     UNION ALL
 
-                    SELECT 0 AS codisl, CAST(SUM(mto) AS FLOAT) AS Amount, ''productos'' AS Tipo
+                    SELECT 0 AS codisl, CAST(SUM(mto) AS FLOAT) AS Amount, ''productos'' AS Tipo, NULL AS den
                     FROM {$short}.[Despachos]
                     WHERE fchtrn = {$FechaTabular} AND codgas = {$CodigoEstacion} AND nrotur = {$Turno}
                         AND codprd NOT IN (0, 179, 180, 181)
-                ') AS RemoteRows
-            ),
-            VentasReportadas AS (
+                ') AS RemoteRows;
+
+            -- Resultado 1: saldos por isla
+            WITH VentasReportadas AS (
                 SELECT codisl, SUM(Amount) AS TotalVentasReportadas
                 FROM (
-                    SELECT codisl, Amount FROM DatosRemotos WHERE Tipo = 'reportadas'
+                    SELECT codisl, Amount FROM #Remoto WHERE Tipo = 'reportadas'
                     UNION ALL
                     SELECT t1.Isla AS codisl, COALESCE(SUM(t1.Monto), 0) AS Amount
                     FROM [TG].[dbo].[TabuladorDetalle] t1
@@ -2212,23 +2221,24 @@ class DespachosModel extends Model
             ),
             VentasTotales AS (
                 SELECT codisl, SUM(Amount) AS TotalVentas
-                FROM DatosRemotos
+                FROM #Remoto
                 WHERE Tipo = 'totales' AND codisl IS NOT NULL
                 GROUP BY codisl
             ),
             TotalProductos AS (
                 SELECT COALESCE(SUM(Amount), 0) AS TotalProductos
-                FROM DatosRemotos WHERE Tipo = 'productos'
+                FROM #Remoto WHERE Tipo = 'productos'
             )
             SELECT ir.codisl, ir.den Isla,
                 COALESCE(vr.TotalVentasReportadas, 0) AS TotalVentasReportadas,
                 COALESCE(vt.TotalVentas, 0) AS TotalVentas,
                 COALESCE(vr.TotalVentasReportadas, 0) - COALESCE(vt.TotalVentas, 0) AS Diferencia,
                 tp.TotalProductos
-            FROM IslasRemotas ir
+            FROM #Remoto ir
             LEFT JOIN VentasReportadas vr ON ir.codisl = vr.codisl
             LEFT JOIN VentasTotales vt ON ir.codisl = vt.codisl
             CROSS JOIN TotalProductos tp
+            WHERE ir.Tipo = 'isla'
             ORDER BY ir.codisl;
 
             -- Resultado 2: jarreos (muestras de turno)
@@ -2248,11 +2258,14 @@ class DespachosModel extends Model
                 AND d.tiptrn IN(65, 74) AND d.nrotur = {$Turno}
             ORDER BY nrotrn DESC;');
 
-            -- Resultado 3: islas disponibles (sin asignación en este tabulador)
-            SELECT t1.cod, t1.den Isla, t1.codgas
-            FROM {$db}.[Islas] t1
-            LEFT JOIN (SELECT Isla FROM [TG].[dbo].[Asignaciones] WHERE IdTabulador = {$tabId}) t2 ON t1.cod = t2.Isla
-            WHERE t1.codgas = {$CodigoEstacion} AND t2.Isla IS NULL;
+            -- Resultado 3: islas disponibles (sin asignación en este tabulador),
+            -- de las mismas islas de la estación ya traídas en #Remoto
+            SELECT t1.codisl AS cod, t1.den Isla, {$CodigoEstacion} AS codgas
+            FROM #Remoto t1
+            LEFT JOIN (SELECT Isla FROM [TG].[dbo].[Asignaciones] WHERE IdTabulador = {$tabId}) t2 ON t1.codisl = t2.Isla
+            WHERE t1.Tipo = 'isla' AND t2.Isla IS NULL;
+
+            DROP TABLE #Remoto;
         ";
 
         $results = $this->sql->selectMultiple($query, []);

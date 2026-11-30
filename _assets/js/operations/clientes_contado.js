@@ -1,7 +1,7 @@
 const EMPTY_SIN_ESTACION = 'Selecciona una estación para ver sus clientes de contado';
 const EMPTY_SIN_BUSCAR = 'Presiona Buscar (o Enter) para ver los clientes de esta estación';
 const EMPTY_SIN_RESULTADOS = 'No hay clientes de contado que coincidan con la búsqueda';
-const EMPTY_SIN_REVISAR = 'Ningún cliente de esta búsqueda tiene RFC o correo por revisar';
+const EMPTY_SIN_REVISAR = 'Ningún cliente de esta búsqueda tiene RFC, régimen o correo por revisar';
 const ZERO_RECORDS = 'No hay clientes que coincidan con el filtro';
 let ultimoTruncado = false;
 
@@ -18,9 +18,10 @@ function textoSeguro(data, type) {
     return type === 'display' ? esc(data) : (data == null ? '' : data);
 }
 
-// Calcula (una vez por fila) el resultado de las reglas de RFC y correo
+// Calcula (una vez por fila) el resultado de las reglas de RFC, régimen y correo
 function validarFila(d) {
     d._vRfc = VF.rfc(d.RFC);
+    d._vRegimen = VF.regimen(d.RegimenFiscal, d.RFC);
     d._vCorreo = VF.correos(d.Correo);
     return d;
 }
@@ -29,6 +30,14 @@ function validarFila(d) {
 // Los avisos de correo (coma, espacios, repetidos) se corrigen solos al guardar.
 function rfcPorRevisar(d) { return d._vRfc.nivel === 'error' || d._vRfc.nivel === 'aviso'; }
 function correoPorRevisar(d) { return d._vCorreo.nivel === 'error'; }
+// Régimen: clave fuera del catálogo, que no corresponde al RFC, o con espacios.
+// Vacío no cuenta como "por revisar" (son la mayoría y no es un dato erróneo).
+function regimenPorRevisar(d) { return d._vRegimen.nivel === 'error' || d._vRegimen.nivel === 'aviso'; }
+
+function descripcionRegimen(clave) {
+    const r = VF.REGIMENES[String(clave == null ? '' : clave).trim()];
+    return r ? r[0] : '';
+}
 
 const ICONO_NIVEL = { error: 'alert-circle', aviso: 'alert-triangle', generico: 'info' };
 
@@ -53,7 +62,7 @@ let clientes_contado_table = $('#clientes_contado_table').DataTable({
             className: 'd-none',
             title: 'Clientes_Contado',
             exportOptions: {
-                columns: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11],
+                columns: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13],
                 orthogonal: 'export'
             }
         }
@@ -68,6 +77,17 @@ let clientes_contado_table = $('#clientes_contado_table').DataTable({
             'render': function (data, type, row) {
                 if (type !== 'display') return data == null ? '' : data;
                 return esc(data) + notaValidacion(row._vRfc);
+            }
+        },
+        {
+            'data': 'RegimenFiscal',
+            'render': function (data, type, row) {
+                const clave = data == null ? '' : String(data).trim();
+                if (type === 'filter') return clave + ' ' + descripcionRegimen(clave);
+                if (type !== 'display') return clave;
+                if (row._vRegimen.nivel === 'vacio') return '<span class="vf-vacio">Sin régimen</span>';
+                const desc = descripcionRegimen(clave);
+                return `<span${desc ? ` title="${esc(desc)}"` : ''}>${esc(clave)}</span>` + notaValidacion(row._vRegimen);
             }
         },
         {'data': 'CodigoPostal', 'render': textoSeguro},
@@ -85,6 +105,28 @@ let clientes_contado_table = $('#clientes_contado_table').DataTable({
         {'data': 'Estatus'},
         {'data': 'Registrado'},
         {
+            // Llega en una segunda petición (cargarUltimasFacturas): undefined = aún cargando
+            'data': 'UltimaFactura',
+            'defaultContent': '',
+            'render': function (data, type) {
+                if (data === undefined) {
+                    return type === 'display' ? '<span class="vf-vacio">Cargando…</span>' : '';
+                }
+                if (data === null || data === false) {
+                    if (type !== 'display') return '';
+                    return `<span class="vf-vacio">${data === null ? 'Sin facturas' : 'No disponible'}</span>`;
+                }
+                if (type === 'sort') return data.Fecha + ' ' + data.Factura;
+                const cancelada = data.Cancelada ? ' CANCELADA' : '';
+                if (type !== 'display') return `${data.Fecha} ${data.Factura} (${data.Estacion})${cancelada}`;
+                return `<a href="#" class="uf-factura btn-factura-contado${data.Cancelada ? ' uf-cancelada' : ''}" ` +
+                       `data-codgas="${esc(data.CodigoEstacion)}" data-nro="${esc(data.Factura)}" ` +
+                       `title="Ver detalle de la factura">${esc(data.Fecha)} · ${esc(data.Factura)}</a>` +
+                       (data.Cancelada ? ' <span class="badge bg-danger">Cancelada</span>' : '') +
+                       `<span class="uf-estacion">(${esc(data.Estacion)})</span>`;
+            }
+        },
+        {
             'data': null,
             'orderable': false,
             'render': function () {
@@ -100,6 +142,7 @@ let clientes_contado_table = $('#clientes_contado_table').DataTable({
             'render': function (data, type, row) {
                 const partes = [];
                 if (row._vRfc.nivel !== 'ok') partes.push('RFC: ' + row._vRfc.mensaje);
+                if (row._vRegimen.nivel !== 'ok') partes.push('Régimen: ' + row._vRegimen.mensaje);
                 if (row._vCorreo.nivel !== 'ok') partes.push('Correo: ' + row._vCorreo.mensaje);
                 return partes.join(' | ');
             }
@@ -118,7 +161,7 @@ $.fn.dataTable.ext.search.push(function (settings, searchData, dataIndex) {
     if (settings.nTable.id !== 'clientes_contado_table') return true;
     if (!$('#solo_revisar_contado').is(':checked')) return true;
     const d = clientes_contado_table.row(dataIndex).data();
-    return rfcPorRevisar(d) || correoPorRevisar(d);
+    return rfcPorRevisar(d) || regimenPorRevisar(d) || correoPorRevisar(d);
 });
 
 $('#solo_revisar_contado').on('change', function () {
@@ -144,8 +187,10 @@ function actualizarResumen(truncado) {
 
             const filas = clientes_contado_table.rows().data().toArray();
             const nRfc = filas.filter(rfcPorRevisar).length;
+            const nRegimen = filas.filter(regimenPorRevisar).length;
             const nCorreo = filas.filter(correoPorRevisar).length;
             if (nRfc) resumen += ` · ${nRfc.toLocaleString('es-MX')} RFC por revisar`;
+            if (nRegimen) resumen += ` · ${nRegimen.toLocaleString('es-MX')} ${nRegimen === 1 ? 'régimen' : 'regímenes'} por revisar`;
             if (nCorreo) resumen += ` · ${nCorreo.toLocaleString('es-MX')} ${nCorreo === 1 ? 'correo' : 'correos'} por revisar`;
         }
     }
@@ -184,6 +229,7 @@ $estacion.on('change', function () {
     if (busquedaXhr) {
         busquedaXhr.abort();
     }
+    cancelarCargaFacturas();
 
     clientes_contado_table.clear();
     setMensajeTablaVacia(hayEstacion ? EMPTY_SIN_BUSCAR : EMPTY_SIN_ESTACION);
@@ -202,6 +248,53 @@ $estacion.on('change', function () {
 
 $termino.on('input', limpiarErrorTermino);
 
+// ── Última factura de cada cliente (cualquier estación) ──
+// Petición aparte: con 5000 clientes tarda varios segundos y no debe frenar la tabla.
+let facturasXhr = null;
+
+function cancelarCargaFacturas() {
+    if (facturasXhr) facturasXhr.abort();
+    facturasXhr = null;
+}
+
+function asignarUltimaFactura(porCodigo) {
+    clientes_contado_table.rows().every(function () {
+        const d = this.data();
+        // false = no se pudo consultar; null = el cliente no tiene facturas
+        d.UltimaFactura = porCodigo ? (porCodigo[d.Codigo] || null) : false;
+        this.data(d);
+    });
+    clientes_contado_table.draw(false);
+}
+
+function cargarUltimasFacturas() {
+    cancelarCargaFacturas();
+    const codigos = clientes_contado_table.rows().data().toArray().map(d => d.Codigo);
+    if (!codigos.length) return;
+
+    const xhr = facturasXhr = $.ajax({
+        url: '/operations/clientes_contado_facturas',
+        method: 'POST',
+        data: { codigos: codigos.join(',') },
+        success: function (response) {
+            if (response.error) {
+                alertify.warning(response.error);
+                asignarUltimaFactura(null);
+                return;
+            }
+            asignarUltimaFactura(response.data || {});
+        },
+        error: function (xhr, status) {
+            if (status === 'abort') return; // nueva búsqueda o cambio de estación
+            alertify.warning(mensajeErrorAjax(xhr, 'consultar la última factura de los clientes'));
+            asignarUltimaFactura(null);
+        },
+        complete: function () {
+            if (facturasXhr === xhr) facturasXhr = null;
+        }
+    });
+}
+
 // ── Buscar clientes de contado en la estación seleccionada ──
 function buscarClientesContado() {
     if (busquedaXhr) return; // ya hay una búsqueda en curso
@@ -219,6 +312,7 @@ function buscarClientesContado() {
         return;
     }
 
+    cancelarCargaFacturas();
     $btnBuscar.prop('disabled', true).html('<span class="spinner-border spinner-border-sm" aria-hidden="true"></span> Buscando...');
     $('#clientes_contado_wrapper').addClass('loading').attr('aria-busy', 'true');
 
@@ -231,6 +325,7 @@ function buscarClientesContado() {
             setMensajeTablaVacia(EMPTY_SIN_RESULTADOS);
             if (response.data && response.data.length > 0) {
                 clientes_contado_table.rows.add(response.data.map(validarFila)).draw();
+                cargarUltimasFacturas();
                 if (response.truncated) {
                     alertify.warning(`Se encontraron ${response.data.length} registros (puede haber más; afina la búsqueda para ver el resto)`);
                 } else {
@@ -296,6 +391,7 @@ function marcarErrorCampo(campo, mensaje) {
     $(`#edit_${campo}`).addClass('is-invalid').trigger('focus');
     $(`#edit_${campo}_feedback`).text(mensaje);
     actualizarHintRfc();
+    actualizarHintRegimen();
     actualizarHintCorreo();
 }
 
@@ -315,6 +411,55 @@ function actualizarHintRfc() {
         setHint($('#edit_rfc_hint'), v.mensaje, 'error');
     } else {
         setHint($('#edit_rfc_hint'), '', null);
+    }
+}
+
+// Régimen guardado en el cliente al abrir el modal (tal cual, con espacios si los tenía)
+let regfisOriginal = '';
+
+// Pone el valor del cliente en el <select>. Si la clave no está en el catálogo
+// (p. ej. 666 o 0) se agrega una opción temporal para que se vea y no se borre
+// sin que el usuario lo note; mientras siga elegida, no deja guardar.
+function cargarRegimen(valor) {
+    const $sel = $('#edit_regfis');
+    $sel.find('option.regfis-temp').remove();
+    regfisOriginal = valor == null ? '' : String(valor);
+    const clave = regfisOriginal.trim();
+    if (clave !== '' && !VF.REGIMENES[clave]) {
+        $('<option class="regfis-temp">').val(clave).text(`${clave} - No existe en el catálogo del SAT`)
+            .insertAfter($sel.find('option').first());
+    }
+    $sel.val(clave);
+}
+
+function actualizarHintRegimen() {
+    const $sel = $('#edit_regfis');
+    const v = VF.regimen($sel.val(), $('#edit_rfc').val());
+    const marcado = $sel.hasClass('is-invalid');
+    if (v.nivel === 'error' && !marcado) {
+        setHint($('#edit_regfis_hint'), v.mensaje, 'error');
+    } else if (v.nivel === 'vacio') {
+        setHint($('#edit_regfis_hint'), v.mensaje, 'generico');
+    } else if (v.nivel === 'ok' && regfisOriginal !== '' && regfisOriginal !== $sel.val() && regfisOriginal.trim() === $sel.val()) {
+        setHint($('#edit_regfis_hint'), `Tenía espacios; al guardar quedará «${$sel.val()}»`, 'aviso');
+    } else {
+        setHint($('#edit_regfis_hint'), '', null);
+    }
+}
+
+// Estatus del cliente al abrir el modal ('' si trae un valor fuera del catálogo)
+let codestOriginal = '';
+
+function actualizarHintEstatus() {
+    const val = $('#edit_codest').val();
+    if (val === '') {
+        setHint($('#edit_codest_hint'), codestOriginal === '' ? 'El estatus actual no es válido; elige uno para poder guardar.' : '', codestOriginal === '' ? 'aviso' : null);
+    } else if (val !== codestOriginal && val === '-1') {
+        setHint($('#edit_codest_hint'), 'Al guardar, el cliente quedará deshabilitado (dado de baja) en la estación y en el corporativo.', 'aviso');
+    } else if (val !== codestOriginal && val === '1') {
+        setHint($('#edit_codest_hint'), 'Al guardar, el cliente quedará suspendido.', 'aviso');
+    } else {
+        setHint($('#edit_codest_hint'), '', null);
     }
 }
 
@@ -340,10 +485,16 @@ $('#clientes_contado_table tbody').on('click', '.btn-edit-contado', function () 
     $('#edit_estacion_nombre').val(row.Estacion);
     $('#edit_den').val(row.Nombre);
     $('#edit_rfc').val((row.RFC || '').toUpperCase());
+    cargarRegimen(row.RegimenFiscal);
+    const codest = row.CodigoEstatus == null ? '' : String(row.CodigoEstatus);
+    codestOriginal = $('#edit_codest option').filter((i, o) => o.value !== '' && o.value === codest).length ? codest : '';
+    $('#edit_codest').val(codestOriginal);
     $('#edit_codpos').val(row.CodigoPostal);
     $('#edit_correo').val(row.Correo || '');
     actualizarHintRfc();
+    actualizarHintRegimen();
     actualizarHintCorreo();
+    actualizarHintEstatus();
 
     bootstrap.Modal.getOrCreateInstance(modalEditEl).show();
 });
@@ -365,7 +516,20 @@ $('#edit_rfc').on('input', function () {
     this.value = this.value.toUpperCase();
     this.setSelectionRange(start, end);
     actualizarHintRfc();
+    actualizarHintRegimen(); // el régimen depende de si el RFC es de física o moral
 }).on('blur', actualizarHintRfc);
+
+$('#edit_codest').on('change', function () {
+    $(this).removeClass('is-invalid');
+    $('#edit_codest_feedback').text('');
+    actualizarHintEstatus();
+});
+
+$('#edit_regfis').on('change', function () {
+    $(this).removeClass('is-invalid');
+    $('#edit_regfis_feedback').text('');
+    actualizarHintRegimen();
+});
 
 $('#edit_correo').on('input blur', actualizarHintCorreo);
 
@@ -388,10 +552,15 @@ function validarClienteContado(p) {
     const vRfc = VF.rfc(p.rfc);
     if (vRfc.nivel === 'error') return { campo: 'rfc', mensaje: 'El RFC no es válido: ' + vRfc.mensaje.charAt(0).toLowerCase() + vRfc.mensaje.slice(1) };
 
+    const vRegimen = VF.regimen(p.regfis, p.rfc);
+    if (vRegimen.nivel === 'error') return { campo: 'regfis', mensaje: vRegimen.mensaje };
+
     if (!/^[0-9]{2,5}$/.test(p.codpos)) return { campo: 'codpos', mensaje: 'El código postal debe ser numérico, de 2 a 5 dígitos' };
 
     const vCorreo = VF.correos(p.correo);
     if (vCorreo.nivel === 'error') return { campo: 'correo', mensaje: vCorreo.mensaje };
+
+    if (p.codest === '') return { campo: 'codest', mensaje: 'Elige un estatus (Activo, Suspendido o Deshabilitado)' };
 
     return null;
 }
@@ -406,8 +575,10 @@ $formEdit.on('submit', function (e) {
         cod: $('#edit_cod').val(),
         den: $('#edit_den').val().replace(/\s+/g, ' ').trim(),
         rfc: $('#edit_rfc').val().trim().toUpperCase(),
+        regfis: $('#edit_regfis').val() || '',
         codpos: $('#edit_codpos').val().trim(),
         correo: $('#edit_correo').val(),
+        codest: $('#edit_codest').val() || '',
     };
 
     limpiarErroresEdicion();
@@ -434,6 +605,9 @@ $formEdit.on('submit', function (e) {
                     if (String(d.CodigoEstacion) === String(payload.codgas) && String(d.Codigo) === String(payload.cod)) {
                         d.Nombre = payload.den;
                         d.RFC = payload.rfc;
+                        d.RegimenFiscal = response.regfis !== undefined ? response.regfis : payload.regfis;
+                        d.CodigoEstatus = response.codest !== undefined ? response.codest : parseInt(payload.codest, 10);
+                        if (response.estatus) d.Estatus = response.estatus;
                         d.CodigoPostal = payload.codpos;
                         d.Correo = response.correo != null ? response.correo : VF.correos(payload.correo).normalizado;
                         this.data(validarFila(d));
@@ -456,4 +630,120 @@ $formEdit.on('submit', function (e) {
             $btnGuardar.prop('disabled', false).text('Guardar');
         }
     });
+});
+
+// ── Modal: detalle de la última factura ──
+const modalFacturaEl = document.getElementById('modal_factura_contado');
+const $facturaBody = $('#factura_contado_body');
+let facturaDetalleXhr = null;
+
+const fmtMoneda = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
+const fmtCantidad = new Intl.NumberFormat('es-MX', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+const fmtPrecio = new Intl.NumberFormat('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+
+function campoFactura(etiqueta, valor, extraClase) {
+    const texto = (valor == null || valor === '') ? '<span class="vf-vacio">—</span>' : esc(valor);
+    return `<dt class="col-sm-4">${esc(etiqueta)}</dt><dd class="col-sm-8${extraClase ? ' ' + extraClase : ''}">${texto}</dd>`;
+}
+
+function renderDetalleFactura(f) {
+    const estado = f.Cancelada
+        ? '<span class="badge bg-danger">Cancelada</span>'
+        : '<span class="badge bg-success">Vigente</span>';
+    const cliente = [f.CodigoCliente, f.Cliente].filter(v => v != null && v !== '').join(' - ');
+    const empresa = [f.Empresa, f.EmpresaRFC ? `(${f.EmpresaRFC})` : ''].filter(Boolean).join(' ');
+
+    let html = `<div class="mb-2">${estado}</div>`;
+    if (f.Cancelada && f.Nota) {
+        html += `<div class="alert alert-danger small py-2" role="note">${esc(f.Nota)}</div>`;
+    }
+    html += '<dl class="row small mb-3">' +
+        campoFactura('Folio', f.Factura) +
+        campoFactura('Estación', f.Estacion) +
+        campoFactura('Fecha', f.Fecha) +
+        campoFactura('Vencimiento', f.Vencimiento) +
+        campoFactura('Cliente', cliente) +
+        campoFactura('RFC del cliente', f.ClienteRFC) +
+        campoFactura('Emisor', empresa) +
+        campoFactura('UUID (folio fiscal)', f.UUID, 'font-monospace') +
+        campoFactura('Uso CFDI', f.UsoCFDI) +
+        campoFactura('Método de pago', f.MetodoPago) +
+        (!f.Cancelada && f.Nota ? campoFactura('Nota', f.Nota) : '') +
+        campoFactura('Registrada', f.Creada) +
+        campoFactura('Última modificación', f.Modificada) +
+        '</dl>';
+
+    if (!f.Conceptos.length) {
+        html += `<p class="vf-vacio small mb-0">${f.Cancelada
+            ? 'La factura cancelada ya no conserva sus conceptos en el sistema.'
+            : 'La factura no tiene conceptos registrados.'}</p>`;
+        return html;
+    }
+
+    const filas = f.Conceptos.map(c => `<tr>
+            <td>${esc(c.Producto)}</td>
+            <td class="text-end">${fmtCantidad.format(c.Cantidad)}</td>
+            <td class="text-end">${fmtPrecio.format(c.Precio)}</td>
+            <td class="text-end">${fmtMoneda.format(c.IEPS)}</td>
+            <td class="text-end">${fmtMoneda.format(c.Importe)}</td>
+            <td class="text-end">${fmtMoneda.format(c.IVA)}</td>
+        </tr>`).join('');
+
+    html += `<div class="table-responsive">
+        <table class="table table-sm table-striped small mb-0">
+            <caption class="small">Importe incluye IEPS; el IVA se desglosa aparte.</caption>
+            <thead><tr>
+                <th scope="col">Producto</th><th scope="col" class="text-end">Cantidad</th>
+                <th scope="col" class="text-end">Precio</th><th scope="col" class="text-end">IEPS</th>
+                <th scope="col" class="text-end">Importe</th><th scope="col" class="text-end">IVA</th>
+            </tr></thead>
+            <tbody>${filas}</tbody>
+            <tfoot>
+                <tr><th colspan="5" class="text-end">Subtotal</th><td class="text-end">${fmtMoneda.format(f.Subtotal)}</td></tr>
+                <tr><th colspan="5" class="text-end">IVA</th><td class="text-end">${fmtMoneda.format(f.IVA)}</td></tr>
+                <tr><th colspan="5" class="text-end">Total</th><td class="text-end fw-bold">${fmtMoneda.format(f.Total)}</td></tr>
+            </tfoot>
+        </table>
+    </div>`;
+    return html;
+}
+
+$('#clientes_contado_table tbody').on('click', '.btn-factura-contado', function (e) {
+    e.preventDefault();
+    const codgas = $(this).data('codgas');
+    const nro = $(this).data('nro');
+
+    if (facturaDetalleXhr) facturaDetalleXhr.abort();
+    $('#modal_factura_contado_title').text(`Factura ${nro}`);
+    $facturaBody.attr('aria-busy', 'true').html(
+        '<div class="text-center py-4"><span class="spinner-border spinner-border-sm" aria-hidden="true"></span> Cargando factura…</div>');
+    bootstrap.Modal.getOrCreateInstance(modalFacturaEl).show();
+
+    const xhr = facturaDetalleXhr = $.ajax({
+        url: '/operations/clientes_contado_factura',
+        method: 'POST',
+        data: { codgas: codgas, nro: nro },
+        success: function (response) {
+            if (response.success && response.data) {
+                $facturaBody.html(renderDetalleFactura(response.data));
+            } else {
+                $facturaBody.html(`<div class="alert alert-warning small mb-0">${esc(response.message || 'No se pudo cargar la factura.')}</div>`);
+            }
+        },
+        error: function (xhr, status) {
+            if (status === 'abort') return;
+            $facturaBody.html(`<div class="alert alert-danger small mb-0">${esc(mensajeErrorAjax(xhr, 'cargar la factura'))}</div>`);
+        },
+        complete: function () {
+            if (facturaDetalleXhr === xhr) {
+                facturaDetalleXhr = null;
+                $facturaBody.removeAttr('aria-busy');
+            }
+        }
+    });
+});
+
+modalFacturaEl.addEventListener('hidden.bs.modal', function () {
+    if (facturaDetalleXhr) facturaDetalleXhr.abort();
+    facturaDetalleXhr = null;
 });

@@ -9800,7 +9800,7 @@ public function stamped_invoices_detail(): void
                 $estacionPorTexto = count($candidatasTexto) === 1 ? reset($candidatasTexto) : null;
                 $conflictoAliasHermanos = $token1000Completo
                     && ($alias1000Conflictivo || $hermanosEscobarAlias === null
-                        || count(array_filter(array_keys($codigos), static fn($codigo) => $catalogo[$codigo]['station_id'] !== $hermanosEscobarAlias['station_id'])) > 0
+                        || count(array_filter($codigos, static fn($codigo) => $catalogo[$codigo]['station_id'] !== $hermanosEscobarAlias['station_id'])) > 0
                         || count(array_filter($candidatasTexto, static fn($estacion) => $estacion['station_id'] !== $hermanosEscobarAlias['station_id'])) > 0);
                 $cuentaDigitos = preg_replace('/\D+/', '', (string)($mov['cuenta'] ?? ''));
                 $conceptoVacio = trim((string)($mov['concepto'] ?? '')) === '';

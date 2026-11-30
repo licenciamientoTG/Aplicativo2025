@@ -448,8 +448,8 @@ class VentasModel extends Model
         $query = "
             WITH DatosMensual AS (
                 SELECT
-                    DATEPART(YEAR, CONVERT(VARCHAR, CONVERT(SMALLDATETIME, fch - 1, 103), 103)) AS Año,
-                    DATEPART(MONTH, CONVERT(VARCHAR, CONVERT(SMALLDATETIME, fch - 1, 103), 103)) AS Mes,
+                    DATEPART(YEAR, CONVERT(SMALLDATETIME, fch - 1)) AS Año,
+                    DATEPART(MONTH, CONVERT(SMALLDATETIME, fch - 1)) AS Mes,
                     isd.codgas AS codigo,
                     g.abr AS Estacion,
                     case
@@ -470,8 +470,8 @@ class VentasModel extends Model
                     fch BETWEEN $fromInt AND $untilInt 
                     AND codprd IN (179, 180, 181, 1, 2, 3, 192, 193) $zona_query
                 GROUP BY
-                    DATEPART(YEAR, CONVERT(VARCHAR, CONVERT(SMALLDATETIME, fch - 1, 103), 103)),
-                    DATEPART(MONTH, CONVERT(VARCHAR, CONVERT(SMALLDATETIME, fch - 1, 103), 103)),
+                    DATEPART(YEAR, CONVERT(SMALLDATETIME, fch - 1)),
+                    DATEPART(MONTH, CONVERT(SMALLDATETIME, fch - 1)),
                     g.abr,
                     T3.den,
                     codgas,

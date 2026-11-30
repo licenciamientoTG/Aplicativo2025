@@ -10,6 +10,12 @@
     require_once('../classes/common/MySqlPdoHandler.class.php');
     require_once('../classes/php_functions.php');
 
+    // Llegar aquí sin el formulario (GET directo, bots) no es un intento de login.
+    if (!isset($_POST['username'], $_POST['password']) || !is_string($_POST['username']) || !is_string($_POST['password'])) {
+        header('Location: /');
+        exit;
+    }
+
     $MySqlHandler = MySqlPdoHandler::getInstance();
     $MySqlHandler->connect('TG');
     
