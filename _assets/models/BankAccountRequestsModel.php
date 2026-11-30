@@ -76,6 +76,16 @@ class BankAccountRequestsModel extends Model
         return $r ? $r[0] : null;
     }
 
+    /** Solicitudes pendientes de Tesorería (alimenta el icono del header; los borradores no cuentan). */
+    public function count_pendientes(): int
+    {
+        $r = $this->sql->select(
+            'SELECT COUNT(*) AS n FROM [TG].[dbo].[bank_account_requests] WHERE is_deleted = 0 AND status = ?;',
+            [self::ST_PENDIENTE]
+        );
+        return (int) ($r[0]['n'] ?? 0);
+    }
+
     /** Todas las solicitudes; el borrador es privado de su dueño salvo que $verBorradores (Tesorería, 109). */
     public function list_visible(int $userId, bool $verBorradores = false): array
     {

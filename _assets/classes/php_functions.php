@@ -123,7 +123,7 @@ function json_modal($title, $html) {
 // contraseña: solo EHLO + STARTTLS + envío. Esto sustituye a las tres cuentas de
 // Gmail con contraseña de aplicación que se usaban antes y que topaban con el
 // límite de 500 correos diarios por cuenta.
-function send_mail($subject, $body, $recipients, $setFrom, $attachment1=false, $attachment2=false, &$errorOut=null): bool {
+function send_mail($subject, $body, $recipients, $setFrom, $attachment1=false, $attachment2=false, &$errorOut=null, $bcc=[]): bool {
 
     $errorOut = null;
     $mail = new PHPMailer(true);
@@ -165,6 +165,10 @@ function send_mail($subject, $body, $recipients, $setFrom, $attachment1=false, $
         // No agregues dos veces el primero; sólo recorre el arreglo
         foreach ((array)$recipients as $to) {
             if ($to) { $mail->addAddress(trim($to)); }
+        }
+        // Copia oculta (opcional): no aparece en los encabezados que ve el destinatario.
+        foreach ((array)$bcc as $to) {
+            if ($to) { $mail->addBCC(trim($to)); }
         }
 
         // --- Asunto y cuerpo (UTF-8) ---
@@ -210,8 +214,8 @@ function send_mail3($subject, $body, $recipients, $setFrom, $attachment1=false, 
 // Alias histórico. Ya no hay cadena de respaldo que ejecutar: reintentar el mismo
 // relay con otro remitente no cambiaría el resultado, así que un fallo aquí es un
 // fallo real (red, IP no autorizada o remitente rechazado) y debe verse en el log.
-function send_mail_with_fallback($subject, $body, $recipients, $setFrom, $attachment1=false, $attachment2=false, &$errorOut=null): bool {
-    return send_mail($subject, $body, $recipients, $setFrom, $attachment1, $attachment2, $errorOut);
+function send_mail_with_fallback($subject, $body, $recipients, $setFrom, $attachment1=false, $attachment2=false, &$errorOut=null, $bcc=[]): bool {
+    return send_mail($subject, $body, $recipients, $setFrom, $attachment1, $attachment2, $errorOut, $bcc);
 }
 
 function dateToInt($date) {

@@ -9,6 +9,7 @@ return [
         route('new/', [BankAccountRequests::class, 'form'], name: 'bankaccounts.new', methods: ['GET']),
         route('save/', [BankAccountRequests::class, 'save'], name: 'bankaccounts.save', methods: ['POST']),
         route('check/', [BankAccountRequests::class, 'check'], name: 'bankaccounts.check', methods: ['GET']),
+        route('alertas/', [BankAccountRequests::class, 'alertas'], name: 'bankaccounts.alertas', methods: ['GET'], permission: 109),
         route('<int:id>/decision-modal/', [BankAccountRequests::class, 'decision_modal'], name: 'bankaccounts.decision_modal', methods: ['GET'], permission: 109),
         route('<int:id>/approve/', [BankAccountRequests::class, 'approve'], name: 'bankaccounts.approve', methods: ['POST'], permission: 109),
         route('<int:id>/reject/', [BankAccountRequests::class, 'reject'], name: 'bankaccounts.reject', methods: ['POST'], permission: 109),

@@ -154,7 +154,10 @@
 	{% if authorized(84) and tg_user['IdEstacion']|default(0) > 0 %}
 	<script src="{{ js_v('station_portal_alertas.js') }}"></script>
 	{% endif %}
-	
+	{% if authorized(109) %}
+	<script src="{{ js_v('bankaccounts_alertas.js') }}"></script>
+	{% endif %}
+
 	{% block myjs %}{% endblock %}
 
 	<!--

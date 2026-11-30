@@ -16,6 +16,11 @@ class BankAccountRequests
     /** Permiso de Tesorería (mismo que el pago de pagos extraordinarios). */
     private const PERM_TESORERIA = 109;
 
+    /** Recibe el aviso de cada solicitud nueva que llega a Tesorería. */
+    private const DESTINATARIO_NUEVAS = 'susana.pantoja@totalgas.com';
+    /** Copia oculta (CCO) del mismo aviso. */
+    private const COPIA_OCULTA_NUEVAS = 'alejandro.martinez@totalgas.com';
+
     private const LIM_CUENTA    = 50;
     private const LIM_PROVEEDOR = 200;
     private const LIM_COMENTARIO = 400;
@@ -115,6 +120,12 @@ class BankAccountRequests
     /* ===================================================================== */
     /* Vistas                                                                */
     /* ===================================================================== */
+
+    /** Total de solicitudes pendientes para el icono del header. Solo Tesorería (109); la ruta también lo exige. */
+    public function alertas(): void
+    {
+        json_output(['total' => $this->es_tesoreria() ? $this->model->count_pendientes() : 0]);
+    }
 
     /** Lista: todas (los borradores, solo los propios; Tesorería ve los de todos). Los filtros corren en el navegador. */
     public function index(): void
@@ -292,7 +303,45 @@ class BankAccountRequests
             json_output(['success' => true, 'id' => $id, 'warning' => true,
                 'message' => 'Solicitud guardada como borrador, pero la carátula no se pudo subir: ' . $err]);
         }
+        $this->notificar_nueva_solicitud($id);
         json_output(['success' => true, 'id' => $id, 'message' => 'Solicitud enviada a Tesorería.']);
+    }
+
+    /**
+     * Avisa por correo a DESTINATARIO_NUEVAS que entró una solicitud (ya pendiente, con carátula).
+     * Nunca rompe el flujo: si el correo falla solo se registra en el log.
+     */
+    private function notificar_nueva_solicitud(int $id): void
+    {
+        try {
+            $s = $this->model->get($id);
+            if (!$s) {
+                return;
+            }
+            $e = fn($v) => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
+            $cuenta = BankAccountRequestsModel::catalog_key($s);
+            $cuentaMask = strlen($cuenta) > 4 ? str_repeat('*', strlen($cuenta) - 4) . substr($cuenta, -4) : $cuenta;
+            $link = rtrim(URL, '/\\') . Router::reverse('bankaccounts.detail', ['id' => $id]);
+
+            $body = '<p>Se registró una nueva solicitud de alta de cuenta bancaria <strong>#' . $id . '</strong>.</p>'
+                . '<ul>'
+                . '<li>Proveedor: ' . $e($s['proveedor'] ?? '') . '</li>'
+                . '<li>Banco: ' . $e($s['banco'] ?? '') . '</li>'
+                . '<li>Cuenta: ' . $e($cuentaMask) . ' (' . $e($s['moneda'] ?? '') . ')</li>'
+                . '<li>Empresa: ' . $e($s['empresa'] ?? '') . '</li>'
+                . '<li>Departamento: ' . $e($s['departamento'] ?? '') . '</li>'
+                . '<li>Solicitante: ' . $e($s['solicitante'] ?? '') . '</li>'
+                . '</ul>'
+                . '<p><a href="' . $e($link) . '">Abrir la solicitud</a></p>';
+
+            $err = null;
+            if (!send_mail_with_fallback('Nueva solicitud de alta de cuenta bancaria #' . $id, $body,
+                    [self::DESTINATARIO_NUEVAS], 'totalgasdesarrollo@gmail.com', false, false, $err, [self::COPIA_OCULTA_NUEVAS])) {
+                error_log('BankAccountRequests: no se pudo enviar el aviso de la solicitud #' . $id . ': ' . (is_scalar($err) ? $err : ''));
+            }
+        } catch (Throwable $ex) {
+            error_log('BankAccountRequests::notificar_nueva_solicitud(#' . $id . '): ' . $ex->getMessage());
+        }
     }
 
     /** Guarda el archivo tolerando excepciones. Devuelve null o el mensaje de error. */
@@ -331,6 +380,7 @@ class BankAccountRequests
         if (!$this->model->submit((int) $req['id'])) {
             $this->fail(409, 'La solicitud ya cambió de estado, recargue la página.', true);
         }
+        $this->notificar_nueva_solicitud((int) $req['id']);
         json_output(['success' => true, 'message' => 'Carátula adjunta: la solicitud se envió a Tesorería.']);
     }
 

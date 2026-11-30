@@ -91,6 +91,18 @@
                 </a>
             </li>
             {% endif %}
+            {% if authorized(109) %}
+            {# Alertas de Alta de cuenta bancaria (solo Tesorería): oculto hasta que bankaccounts_alertas.js
+               confirme que hay solicitudes pendientes de aprobar. #}
+            <li class="nav-item" id="navAlertaAltaCuenta" hidden>
+                <a class="nav-icon" href="{{ url('bankaccounts.index') }}" aria-label="Solicitudes de alta de cuenta bancaria pendientes">
+                    <div class="position-relative">
+                        <i class="align-middle" data-feather="credit-card"></i>
+                        <span class="indicator js-alerta-alta-cuenta" hidden></span>
+                    </div>
+                </a>
+            </li>
+            {% endif %}
             <li class="nav-item dropdown" id="notificationsDropdown" data-csrf-token="{{ tableros_csrf|default('')|e('html_attr') }}">
                 <a class="nav-icon dropdown-toggle" href="#" id="alertsDropdown" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Notificaciones">
                     <div class="position-relative">
