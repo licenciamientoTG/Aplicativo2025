@@ -4357,7 +4357,7 @@ async function abrirModoComparacion(modo) {
         return;
     }
 
-    let grandTotalCG = 0, grandTotalComparador = 0;
+    let grandTotalCG = 0, grandTotalComparador = 0, grandTotalDiferenciasTX = 0;
 
     allDates.forEach(fecha => {
         const cg  = cgGroups[fecha] || { total: 0, count: 0 };
@@ -4365,6 +4365,9 @@ async function abrirModoComparacion(modo) {
         const dif = comparador.total - cg.total;
         grandTotalCG += cg.total;
         grandTotalComparador += comparador.total;
+        // En modo TX solo se suman diferencias de días con transacciones.
+        // Los días sin movimientos (p. ej. 29 y 30) no forman parte del total.
+        if (!esModoDespachos && comparador.count > 0) grandTotalDiferenciasTX += dif;
 
         const dateFmt = fecha.split('-').reverse().join('/');
         const importeBankaoolNocturno = parseFloat(importesBankaoolNocturnosPorFecha[fecha] || 0);
@@ -4402,6 +4405,14 @@ async function abrirModoComparacion(modo) {
                 <div class="font-numeric h6 mb-0 text-dark">${comparador.total > 0 ? fmt.format(comparador.total) : '<span class="text-muted">—</span>'}</div>
             </div>`);
     });
+
+    if (!esModoDespachos) {
+        $contTX.append(`
+            <div class="p-3 d-flex justify-content-between align-items-center bg-light border-top font-weight-bold" aria-label="Total de diferencias de días con transacciones">
+                <span class="text-dark">Total diferencias</span>
+                <span class="font-numeric ${Math.abs(grandTotalDiferenciasTX) > 0.01 ? 'text-danger' : 'text-success'}">${fmt.format(grandTotalDiferenciasTX)}</span>
+            </div>`);
+    }
 
     $('#mtx-cg-total').text(fmt.format(grandTotalCG));
     if (comparisonLoadError) {
