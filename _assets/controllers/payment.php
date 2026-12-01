@@ -27,6 +27,22 @@ class Payment
         21 => '49460000000', // TSA
     ];
 
+    /** provider_cod de TESORO MEXICO SUPPLY & MARKETING. */
+    private const PROVIDER_COD_TESORO = 56;
+
+    /**
+     * Cuenta de cargo que manda sobre la elegida por empresa en "Layout desde texto":
+     * [emp_cod => [provider_cod => ['banco' => ..., 'cuenta' => ...]]].
+     * PETROTAL (102) paga con Santander 65506799486 a todos sus proveedores
+     * (es la cuenta de la empresa, sin override) excepto a Tesoro, que se paga
+     * con Banorte 1194703199. Sus otras cuentas propias no se usan aquí.
+     */
+    private const CUENTA_CARGO_POR_EMPRESA_PROVEEDOR = [
+        102 => [
+            self::PROVIDER_COD_TESORO => ['banco' => 'Banorte', 'cuenta' => '1194703199'],
+        ],
+    ];
+
     /**
      * Referencia fija de MGC para la empresa pagadora dada, o null si no aplica
      * (proveedor distinto de MGC, o empresa sin referencia configurada).
@@ -3998,6 +4014,22 @@ class Payment
                 $prov = $proveedores[(int)$rp['cod']];
                 $provCod = (int)$prov['cod'];
                 $fila['proveedor_nombre'] = trim((string)$prov['den']);
+
+                // Cuenta de cargo fija para ciertos proveedores de ciertas empresas
+                // (p. ej. Tesoro pagado por Petrotal): cambia banco y cuenta de cargo.
+                $ov = $emp !== null
+                    ? (self::CUENTA_CARGO_POR_EMPRESA_PROVEEDOR[(int)$emp['cod']][$provCod] ?? null)
+                    : null;
+                if ($ov !== null) {
+                    $cuentaCargo = $ov['cuenta'];
+                    $valida = $ov['banco'] === 'Santander' ? strlen($cuentaCargo) === 11 : strlen($cuentaCargo) === 10;
+                    $fila['banco'] = $ov['banco'];
+                    $fila['cuenta_cargo'] = $valida ? $cuentaCargo : null;
+                    if (!$valida) {
+                        $motivos[] = "La cuenta de cargo fija {$cuentaCargo} no es válida para {$ov['banco']}";
+                    }
+                }
+
                 if (!array_key_exists($provCod, $cuentasProveedor)) {
                     $cuentasProveedor[$provCod] = $this->CuentasBancariasModel
                         ->get_cuenta_tercero_por_proveedor($provCod, $fila['proveedor_nombre']);
