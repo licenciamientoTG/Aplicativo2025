@@ -19,7 +19,7 @@ class BankAccountRequestsModel extends Model
 
     /** Moneda de la solicitud => Divisa del catálogo de cuentas. */
     const DIVISAS = ['PESOS' => 'NUEVO PESO MEXICANO', 'DOLARES' => 'DOLAR AMERICANO'];
-    const DEPARTAMENTOS = ['INGRESOS', 'NOMINAS', 'COMPRAS', 'ADMIN', 'PROYECTOS', 'CONTABILIDAD'];
+    const DEPARTAMENTOS = ['INGRESOS', 'NOMINAS', 'COMPRAS', 'ADMIN', 'PROYECTOS', 'CONTABILIDAD', 'PETROTAL'];
 
     private const SELECT = 'SELECT r.*, e.den AS empresa, u.Nombre AS solicitante, d.Nombre AS decisor
         FROM [TG].[dbo].[bank_account_requests] r

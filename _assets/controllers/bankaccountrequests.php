@@ -307,6 +307,29 @@ class BankAccountRequests
         json_output(['success' => true, 'id' => $id, 'message' => 'Solicitud enviada a Tesorería.']);
     }
 
+    /** Asunto y cuerpo HTML del aviso de solicitud nueva. Todo texto de usuario va escapado. */
+    private function armar_aviso_nueva(array $s): array
+    {
+        $id = (int) $s['id'];
+        $e = fn($v) => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
+        $cuenta = BankAccountRequestsModel::catalog_key($s);
+        $cuentaMask = strlen($cuenta) > 4 ? str_repeat('*', strlen($cuenta) - 4) . substr($cuenta, -4) : $cuenta;
+        $link = rtrim(URL, '/\\') . Router::reverse('bankaccounts.detail', ['id' => $id]);
+
+        $body = '<p>Se registró una nueva solicitud de alta de cuenta bancaria <strong>#' . $id . '</strong>.</p>'
+            . '<ul>'
+            . '<li>Proveedor: ' . $e($s['proveedor'] ?? '') . '</li>'
+            . '<li>Banco: ' . $e($s['banco'] ?? '') . '</li>'
+            . '<li>Cuenta: ' . $e($cuentaMask) . ' (' . $e($s['moneda'] ?? '') . ')</li>'
+            . '<li>Empresa: ' . $e($s['empresa'] ?? '') . '</li>'
+            . '<li>Departamento: ' . $e($s['departamento'] ?? '') . '</li>'
+            . '<li>Solicitante: ' . $e($s['solicitante'] ?? '') . '</li>'
+            . '</ul>'
+            . '<p><a href="' . $e($link) . '">Abrir la solicitud</a></p>';
+
+        return ['Nueva solicitud de alta de cuenta bancaria #' . $id, $body];
+    }
+
     /**
      * Avisa por correo a DESTINATARIO_NUEVAS que entró una solicitud (ya pendiente, con carátula).
      * Nunca rompe el flujo: si el correo falla solo se registra en el log.
@@ -318,24 +341,10 @@ class BankAccountRequests
             if (!$s) {
                 return;
             }
-            $e = fn($v) => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
-            $cuenta = BankAccountRequestsModel::catalog_key($s);
-            $cuentaMask = strlen($cuenta) > 4 ? str_repeat('*', strlen($cuenta) - 4) . substr($cuenta, -4) : $cuenta;
-            $link = rtrim(URL, '/\\') . Router::reverse('bankaccounts.detail', ['id' => $id]);
-
-            $body = '<p>Se registró una nueva solicitud de alta de cuenta bancaria <strong>#' . $id . '</strong>.</p>'
-                . '<ul>'
-                . '<li>Proveedor: ' . $e($s['proveedor'] ?? '') . '</li>'
-                . '<li>Banco: ' . $e($s['banco'] ?? '') . '</li>'
-                . '<li>Cuenta: ' . $e($cuentaMask) . ' (' . $e($s['moneda'] ?? '') . ')</li>'
-                . '<li>Empresa: ' . $e($s['empresa'] ?? '') . '</li>'
-                . '<li>Departamento: ' . $e($s['departamento'] ?? '') . '</li>'
-                . '<li>Solicitante: ' . $e($s['solicitante'] ?? '') . '</li>'
-                . '</ul>'
-                . '<p><a href="' . $e($link) . '">Abrir la solicitud</a></p>';
+            [$asunto, $body] = $this->armar_aviso_nueva($s);
 
             $err = null;
-            if (!send_mail_with_fallback('Nueva solicitud de alta de cuenta bancaria #' . $id, $body,
+            if (!send_mail_with_fallback($asunto, $body,
                     [self::DESTINATARIO_NUEVAS], 'totalgasdesarrollo@gmail.com', false, false, $err, [self::COPIA_OCULTA_NUEVAS])) {
                 error_log('BankAccountRequests: no se pudo enviar el aviso de la solicitud #' . $id . ': ' . (is_scalar($err) ? $err : ''));
             }
