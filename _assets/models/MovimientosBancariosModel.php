@@ -984,6 +984,13 @@ class MovimientosBancariosModel extends Model
     public static function parse_bankaool_xlsx(string $ruta, string $cuenta = ''): array
     {
         $cuenta = trim($cuenta);
+
+        // Layout v3: .xls antiguo (BIFF2) sin encabezados que SÍ trae la
+        // cuenta. Se detecta por los bytes de cabecera antes de abrirlo con
+        // PhpSpreadsheet (que no lo reconoce); v1 y v2 siguen igual.
+        $celdas = self::leer_biff2($ruta);
+        if ($celdas !== null) return self::parse_bankaool_xls_v3($celdas, $cuenta);
+
         if ($cuenta === '') {
             return ['movimientos' => [], 'errores' =>
                 ['El archivo de Bankaool no incluye la cuenta: hay que capturarla al subirlo'], 'info' => []];
@@ -1226,6 +1233,172 @@ class MovimientosBancariosModel extends Model
                 'cargos'        => array_sum(array_column($movimientos, 'cargo')),
                 'abonos'        => array_sum(array_column($movimientos, 'abono')),
                 'cuadra'        => null,   // no hay saldo con qué verificar la cadena
+                'desde'         => $fechas ? min($fechas) : null,
+                'hasta'         => $fechas ? max($fechas) : null,
+            ],
+        ];
+    }
+
+    /**
+     * Lector mínimo de .xls BIFF2 (Excel 2.x), el formato en que Bankaool
+     * exporta el layout v3. PhpSpreadsheet no lo reconoce (ningún lector dice
+     * canRead), así que se leen a mano los únicos registros que trae con
+     * datos: INTEGER (0x02), NUMBER (0x03) y LABEL (0x04).
+     *
+     * @return array<int, array<int, string|float>>|null  filas[fila][columna]
+     *         (base 0), o null si el archivo no es BIFF2
+     */
+    private static function leer_biff2(string $ruta): ?array
+    {
+        $d = @file_get_contents($ruta);
+        // BOF (0x0009), longitud 4, versión BIFF2 (0x0002)
+        if ($d === false || strncmp($d, "\x09\x00\x04\x00\x02\x00", 6) !== 0) return null;
+
+        $filas = [];
+        $n = strlen($d);
+        for ($i = 0; $i + 4 <= $n; ) {
+            $tipo = ord($d[$i]) | (ord($d[$i + 1]) << 8);
+            $len  = ord($d[$i + 2]) | (ord($d[$i + 3]) << 8);
+            $dato = substr($d, $i + 4, $len);
+            $i += 4 + $len;
+            if ($tipo === 0x000A) break;   // EOF
+            if ($tipo !== 0x0002 && $tipo !== 0x0003 && $tipo !== 0x0004) continue;
+            if (strlen($dato) < 8) continue;
+
+            $f = ord($dato[0]) | (ord($dato[1]) << 8);
+            $c = ord($dato[2]) | (ord($dato[3]) << 8);
+            // fila(2) columna(2) atributos(3) y luego el valor
+            if ($tipo === 0x0002) {
+                $v = (float)(ord($dato[7]) | (ord($dato[8] ?? "\0") << 8));
+            } elseif ($tipo === 0x0003) {
+                $v = unpack('e', substr($dato, 7, 8))[1] ?? 0.0;
+            } else {
+                // Texto en Windows-1252: sin convertir salen rotos los acentos
+                $v = mb_convert_encoding(substr($dato, 8, ord($dato[7])), 'UTF-8', 'Windows-1252');
+            }
+            $filas[$f][$c] = $v;
+        }
+        ksort($filas);
+        return $filas;
+    }
+
+    /**
+     * Layout v3 de Bankaool (visto 2026-12-02, archivo "VILLA1.xls"): .xls
+     * BIFF2 SIN encabezados y de 37 columnas. A diferencia de v1 y v2 trae la
+     * cuenta, el signo explícito y saldo con segundos. Columnas (base 0):
+     *
+     *   0 id del movimiento · 3 fecha-hora "dd/mm/aaaa hh:mm:ss[.mmm]" ·
+     *   4 D=cargo / C=abono · 6 tipo de operación · 7 cargo · 8 abono ·
+     *   9 saldo · 10 referencia · 17 descripción larga · 23 CLABE ·
+     *   26 número de cuenta
+     *
+     * La huella es la MISMA de v1/v2 (huella_bankaool): el mismo movimiento ya
+     * cargado desde otro layout se reconoce como duplicado.
+     *
+     * @param array $filas   salida de leer_biff2()
+     * @param string $cuenta Cuenta elegida en el modal; vacía si no eligió una
+     */
+    private static function parse_bankaool_xls_v3(array $filas, string $cuenta): array
+    {
+        $vacio = fn(array $errores) => ['movimientos' => [], 'errores' => $errores, 'info' => []];
+        $txt = function (array $fila, int $c): string {
+            $v = $fila[$c] ?? '';
+            if (is_float($v)) $v = ($v == floor($v)) ? (string)(int)$v : (string)$v;
+            return self::limpia(str_replace("\xC2\xA0", ' ', (string)$v));
+        };
+
+        $primera = reset($filas) ?: [];
+        $esV3 = isset($primera[3], $primera[4], $primera[26])
+            && preg_match('#^\d{2}/\d{2}/\d{4} \d{2}:\d{2}#', (string)$primera[3])
+            && in_array($primera[4], ['D', 'C'], true);
+        if (!$esV3) {
+            return $vacio(['El archivo .xls no tiene el layout del export de movimientos de Bankaool']);
+        }
+
+        // La cuenta sale del propio archivo (columna 26); si en el
+        // modal se eligió otra, se rechaza en vez de cargar movimientos en la
+        // cuenta equivocada.
+        $cuentaArchivo = $txt($primera, 26);
+        if ($cuentaArchivo === '') return $vacio(['El archivo no trae el número de cuenta']);
+        if ($cuenta !== '' && $cuenta !== $cuentaArchivo) {
+            return $vacio(["El archivo es de la cuenta $cuentaArchivo pero seleccionaste la $cuenta"]);
+        }
+        $cuenta = $cuentaArchivo;
+
+        $movimientos = [];
+        $errores     = [];
+        foreach ($filas as $idx => $fila) {
+            $f = $idx + 1;
+            if (!preg_match('#^(\d{2})/(\d{2})/(\d{4}) (\d{2}):(\d{2})#', (string)($fila[3] ?? ''), $m)) {
+                $errores[] = "Fila $f: fecha inválida (" . ($fila[3] ?? '') . ')';
+                continue;
+            }
+            $fecha = "$m[3]-$m[2]-$m[1]";
+            $hora  = "$m[4]:$m[5]";
+
+            $cargo = (float)($fila[7] ?? 0);
+            $abono = (float)($fila[8] ?? 0);
+            $dc    = $txt($fila, 4);
+            if (!(($dc === 'D' && $cargo > 0 && $abono == 0.0) || ($dc === 'C' && $abono > 0 && $cargo == 0.0))) {
+                $errores[] = "Fila $f: tipo $dc no coincide con cargo/abono ($cargo / $abono)";
+                continue;
+            }
+            $monto = $dc === 'D' ? -$cargo : $abono;
+
+            $descripcion = $txt($fila, 17);
+            if ($descripcion === '') $descripcion = $txt($fila, 6);
+            $referencia  = $txt($fila, 10);
+
+            $cuentaContra = preg_match('/Cuenta:\s*(\d{10,18})/', $descripcion, $mc) ? $mc[1] : '';
+            $nombreContra = preg_match('/^\w+ POR SPEI\s*-\s*(.+?)\s*-\s*\S+$/u', $descripcion, $mn)
+                          ? trim($mn[1]) : '';
+
+            $movimientos[] = [
+                'banco'              => 'BANKAOOL',
+                'cuenta'             => $cuenta,
+                'fecha'              => $fecha,
+                'hora'               => $hora,
+                'sucursal'           => null,
+                'clave_trans'        => null,
+                'descripcion'        => mb_substr($descripcion, 0, 150),
+                'cargo'              => $dc === 'D' ? $cargo : null,
+                'abono'              => $dc === 'C' ? $abono : null,
+                'saldo'              => (float)($fila[9] ?? 0),
+                'referencia'         => mb_substr($referencia, 0, 20),
+                'concepto'           => mb_substr($txt($fila, 6), 0, 150) ?: null,
+                'banco_contraparte'  => '',
+                'cuenta_contraparte' => mb_substr($cuentaContra, 0, 30),
+                'nombre_contraparte' => mb_substr($nombreContra, 0, 60),
+                'rfc_contraparte'    => null,
+                'clave_rastreo'      => null,
+                'descripcion_larga'  => null,
+                'huella'             => self::huella_bankaool($cuenta, $fecha, $hora, $referencia, $monto),
+            ];
+        }
+
+        // Archivo en orden cronológico: cada saldo debe salir del anterior.
+        $rotas = 0;
+        for ($i = 1; $i < count($movimientos); $i++) {
+            $delta = ($movimientos[$i]['abono'] ?? 0) - ($movimientos[$i]['cargo'] ?? 0);
+            if (abs(($movimientos[$i - 1]['saldo'] + $delta) - $movimientos[$i]['saldo']) > 0.011) $rotas++;
+        }
+        if ($rotas > 0) {
+            $errores[] = "La cadena de saldos no cierra en $rotas de " . (count($movimientos) - 1) . ' movimientos';
+        }
+
+        $fechas = array_column($movimientos, 'fecha');
+        return [
+            'movimientos' => $movimientos,
+            'errores'     => $errores,
+            'info'        => [
+                'cuenta'        => $cuenta,
+                'razon_social'  => $txt($primera, 22),
+                'moneda'        => '',
+                'saldo_inicial' => null,
+                'saldo_final'   => $movimientos ? end($movimientos)['saldo'] : null,
+                'cargos'        => array_sum(array_column($movimientos, 'cargo')),
+                'abonos'        => array_sum(array_column($movimientos, 'abono')),
+                'cuadra'        => $movimientos ? ($rotas === 0) : null,
                 'desde'         => $fechas ? min($fechas) : null,
                 'hasta'         => $fechas ? max($fechas) : null,
             ],
@@ -2446,7 +2619,7 @@ class MovimientosBancariosModel extends Model
      */
     private static function llave_natural(
         ?string $banco, ?string $cuenta, ?string $fecha, $secuencia, $cargo, $abono,
-        ?string $hora = null, $saldo = null
+        ?string $hora = null, $saldo = null, ?string $referencia = null
     ): ?string {
         $banco = strtoupper(trim((string)$banco));
 
@@ -2470,6 +2643,21 @@ class MovimientosBancariosModel extends Model
             ]);
         }
 
+        // Bankaool: el layout v3 (.xls) trae la fecha desfasada un día en
+        // algunos SPEI respecto a v1, así que la fecha NO entra a la llave;
+        // hora+saldo corrido+importes+referencia bastan para identificar el
+        // movimiento. v2 no trae saldo y queda fuera (solo huella).
+        if ($banco === 'BANKAOOL') {
+            if ($hora === null || $hora === '' || $saldo === null || $saldo === '') return null;
+            return implode('|', [
+                'BANKAOOL', trim((string)$cuenta), substr(trim($hora), 0, 5),
+                sprintf('%.2f', (float)$cargo),
+                sprintf('%.2f', (float)$abono),
+                sprintf('%.2f', (float)$saldo),
+                trim((string)$referencia),
+            ]);
+        }
+
         return null;
     }
 
@@ -2486,10 +2674,13 @@ class MovimientosBancariosModel extends Model
         if (empty($movimientos)) return ['insertados' => 0, 'duplicados' => 0, 'completados' => 0];
 
         $fechas = array_column($movimientos, 'fecha');
+        // Un día antes del mínimo: Bankaool v3 trae algunos SPEI con la fecha
+        // un día después que v1; la llave natural (sin fecha) solo los
+        // reconoce si esas filas están cargadas aquí.
         $existentes = $this->sql->select(
             'SELECT id, huella, banco, cuenta, CONVERT(varchar(10), fecha, 23) AS fecha,
                     secuencia, cargo, abono, hora, saldo, ' . implode(', ', array_diff(self::CAMPOS_COMPLETABLES, ['hora', 'saldo'])) . '
-             FROM [TG].[dbo].[movimientos_bancarios] WHERE fecha BETWEEN ? AND ?;',
+             FROM [TG].[dbo].[movimientos_bancarios] WHERE fecha BETWEEN DATEADD(day, -1, CAST(? AS date)) AND ?;',
             [min($fechas), max($fechas)]
         ) ?: [];
         // strtolower(): la columna huella es UNIQUE con collation
@@ -2517,7 +2708,7 @@ class MovimientosBancariosModel extends Model
         $llaves = [];
         foreach ($existentes as $i => $e) {
             $l = self::llave_natural($e['banco'], $e['cuenta'], $e['fecha'],
-                                     $e['secuencia'], $e['cargo'], $e['abono'], $e['hora'], $e['saldo']);
+                                     $e['secuencia'], $e['cargo'], $e['abono'], $e['hora'], $e['saldo'], $e['referencia'] ?? null);
             if ($l !== null) $llaves[$l] = $i;
         }
 
@@ -2532,7 +2723,7 @@ class MovimientosBancariosModel extends Model
             foreach ($movimientos as $m) {
                 $llave = self::llave_natural($m['banco'], $m['cuenta'], $m['fecha'],
                                              $m['secuencia'] ?? null, $m['cargo'] ?? 0, $m['abono'] ?? 0,
-                                             $m['hora'] ?? null, $m['saldo'] ?? null);
+                                             $m['hora'] ?? null, $m['saldo'] ?? null, $m['referencia'] ?? null);
                 $huellaCmp = strtolower($m['huella']);
                 $previo = $vistas[$huellaCmp] ?? ($llave !== null ? ($llaves[$llave] ?? null) : null);
                 if ($previo !== null) {

@@ -231,12 +231,15 @@ class Tesoreria
         'BANKAOOL' => [
             'etiqueta' => 'Bankaool',
             'color'    => '#0F766E',   // sin identidad publicada: teal elegido para distinguirlo
-            'ext'      => ['xlsx'],
+            // .xls = layout v3 (BIFF2), que sí trae la cuenta en el archivo
+            'ext'      => ['xlsx', 'xls'],
             'espera'   => 'el export de movimientos de Bankaool',
             'parser'   => 'parse_bankaool_xlsx',
             'entrada'  => 'ruta',
-            // Su archivo no trae la cuenta: el modal la pide y se pasa al parser
+            // El .xlsx no trae la cuenta: el modal la pide y se pasa al parser
             'pide_cuenta' => true,
+            // Extensiones cuyo archivo ya trae la cuenta: ahí es opcional
+            'cuenta_en_archivo' => ['xls'],
         ],
         'BBVA' => [
             'etiqueta' => 'BBVA',
@@ -1445,7 +1448,8 @@ class Tesoreria
         $args = [$entrada];
         if (!empty($cfg['pide_cuenta'])) {
             $cuenta = trim($_POST['cuenta'] ?? '');
-            if ($cuenta === '') {
+            $cuentaEnArchivo = in_array($ext, $cfg['cuenta_en_archivo'] ?? [], true);
+            if ($cuenta === '' && !$cuentaEnArchivo) {
                 json_output(['success' => false, 'message' =>
                     'El archivo de ' . $cfg['etiqueta'] . ' no incluye la cuenta: selecciónala antes de subirlo']);
                 return;

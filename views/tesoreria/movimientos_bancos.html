@@ -893,7 +893,7 @@
           <div id="uploadCuentaWrap" class="mb-3" style="display:none;">
             <label class="form-label form-label-sm mb-1" for="upload_cuenta">
               Cuenta <span class="text-danger">*</span>
-              <small class="text-muted">— el archivo de este banco no la incluye</small>
+              <small class="text-muted" id="uploadCuentaNota">— el archivo de este banco no la incluye</small>
             </label>
             {# Select en vez de datalist: un datalist solo sugiere, no impide
                texto libre distinto, y así se tecleó una cuenta inexistente
@@ -2034,6 +2034,11 @@ $(function () {
         .selectpicker('refresh')
         .selectpicker(cuentaLibre ? 'hide' : 'show');
       $('#upload_cuenta_libre, #upload_cuenta_libre_hint').toggle(cuentaLibre);
+      // Si el banco acepta archivos que ya traen la cuenta, se avisa
+      $('#uploadCuentaNota').text((cfg.cuenta_en_archivo || []).length
+        ? '— obligatoria en .' + cfg.ext.filter(function (e) { return cfg.cuenta_en_archivo.indexOf(e) === -1; }).join(' o .') +
+          '; los .' + cfg.cuenta_en_archivo.join(' y .') + ' ya la traen (déjala vacía)'
+        : '— el archivo de este banco no la incluye');
     }
   });
 
@@ -2382,7 +2387,14 @@ $(function () {
     }
 
     var cuenta = (cuentaLibre ? $('#upload_cuenta_libre').val() : ($('#upload_cuenta').val() || '')).trim();
-    if (BANCOS[bancoActual].pide_cuenta && cuenta === '') {
+    // Los archivos cuya extensión ya trae la cuenta (Bankaool .xls) no
+    // necesitan que se elija: el servidor la lee del archivo y, si además se
+    // eligió una distinta, rechaza la subida.
+    var enArchivo = BANCOS[bancoActual].cuenta_en_archivo || [];
+    var todosTraenCuenta = archivosCola.every(function (f) {
+      return enArchivo.indexOf((f.name.split('.').pop() || '').toLowerCase()) !== -1;
+    });
+    if (BANCOS[bancoActual].pide_cuenta && cuenta === '' && !todosTraenCuenta) {
       resultado.innerHTML = panelError({
         message: 'El archivo de ' + BANCOS[bancoActual].etiqueta +
                  ' no incluye la cuenta: selecciónala antes de subirlo',
