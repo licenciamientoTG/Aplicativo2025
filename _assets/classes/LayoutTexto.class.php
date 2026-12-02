@@ -58,6 +58,9 @@ class LayoutTexto
                 continue;
             }
 
+            // "#65" es el número 65: el # solo marca que es un folio.
+            $fila = (string)preg_replace('/^#\s*(?=\d)/', '', $fila);
+
             $reDetalle = '/^(' . self::NUMERO . ')\s+(.+?)\s+\$?\s*(' . self::MONTO . ')\s+(.+?)(?:\s+(\d{6,}))?$/u';
             if (preg_match($reDetalle, $fila, $m)) {
                 $lineas[] = [

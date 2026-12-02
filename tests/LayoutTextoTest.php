@@ -106,6 +106,11 @@ $rh = LayoutTexto::parse("Folio Interno	Proveedor	Monto	Empresa	Referencia
 ");
 check('encabezado: se ignora', count($rh['lineas']) === 1 && $rh['no_leidas'] === []);
 
+// Folio con # ("#65"): entra como número 65
+$rn = LayoutTexto::parse("#65    PREMIERGAS S.A. P. I. DE C.V.    416,656.58    DIAZ GAS    \nC1445    PREMIERGAS S.A. P. I. DE C.V.    4,351,295.34    PETROTAL    ");
+check('folio con #: se lee', count($rn['lineas']) === 2 && $rn['no_leidas'] === []
+    && $rn['lineas'][0]['numero'] === '65' && $rn['lineas'][0]['empresa'] === 'DIAZ GAS');
+
 // Totales por empresa resuelta: dos nombres de la misma empresa se suman
 $ln = [
     ['empresa' => 'VILLA AHUMADA', 'monto' => 417029.13],
