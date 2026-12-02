@@ -69,6 +69,61 @@ class Compras
         json_output(['data' => $rows]);
     }
 
+    /** Abre el archivo de una remisión leída del correo (PDF o imagen en la NAS). Permiso 112. */
+    public function remision_archivo($id = null): void
+    {
+        if (!authorized(self::PERM_VER)) {
+            (new Errors())->get404();
+            return;
+        }
+        $a = (int)$id > 0 ? $this->registroModel->remisionArchivo((int)$id) : null;
+        if (!$a || trim((string)$a['ruta']) === '') {
+            http_response_code(404);
+            echo 'Remisión no encontrada';
+            return;
+        }
+        $ruta = AttachmentsPath::normalizar((string)$a['ruta']);
+        $real = AttachmentsPath::resolver($ruta);
+        if ($real === null) {
+            http_response_code(AttachmentsPath::fueraDeBase($ruta) ? 403 : 404);
+            echo AttachmentsPath::fueraDeBase($ruta) ? 'Acceso al archivo denegado' : 'Archivo no encontrado en el servidor';
+            return;
+        }
+        $visibles = ['application/pdf', 'image/png', 'image/jpeg'];
+        $mime     = in_array($a['mime'], $visibles, true) ? $a['mime'] : 'application/octet-stream';
+        $nombre   = preg_replace('/[^A-Za-z0-9._ -]/', '_', (string)($a['nombre'] ?: basename($real)));
+
+        header('Content-Type: ' . $mime);
+        header('Content-Disposition: ' . ($mime === 'application/octet-stream' ? 'attachment' : 'inline') . '; filename="' . $nombre . '"');
+        header('Content-Length: ' . filesize($real));
+        header('X-Content-Type-Options: nosniff');
+        header('Cache-Control: private, no-cache');
+        if (ob_get_level()) {
+            ob_clean();
+        }
+        readfile($real);
+    }
+
+    /** JSON: remisiones leídas del rango que ninguna factura reclama (aviso «remisión sin factura»). */
+    public function remisiones_sin_factura(): void
+    {
+        header('Content-Type: application/json');
+        if (!authorized(self::PERM_VER)) {
+            http_response_code(403);
+            json_output(['error' => 'Sin permiso']);
+            return;
+        }
+        ini_set('max_execution_time', 300);
+        [$desde, $hasta] = $this->rango();
+        $rows = $this->registroModel->remisionesSinFactura($desde, $hasta);
+        if ($rows === false) {
+            http_response_code(500);
+            json_output(['error' => 'No se pudo consultar las remisiones']);
+            return;
+        }
+        json_output(['data' => $rows]);
+    }
+
     /* ===================================================================== */
     /* Captura (permiso PERM_EDITAR)                                          */
     /* ===================================================================== */

@@ -29,6 +29,12 @@ class ComprasRegistroModel extends Model
         'EFA1903122IA' => 'ESSAFUEL',
     ];
 
+    // Días desde la descarga a partir de los cuales una factura sin remisión leída genera aviso
+    // (supuesto mío, pendiente de confirmar con Abastos).
+    private const DIAS_AVISO_SIN_REMISION = 3;
+    // Desde cuándo se leen remisiones del correo (noviembre 2026 completo): antes no hay con qué cruzar y no se avisa.
+    private const INICIO_REMISIONES = '2026-11-01';
+
     // Margen (días) antes de "desde" al buscar el documento en ControlGas.
     private const MARGEN_CG_DIAS = 45;
 
@@ -85,6 +91,7 @@ class ComprasRegistroModel extends Model
 
     private ?bool $capturaOk = null;
     private ?bool $v2Ok = null;
+    private ?array $remisionesEstado = null;
 
     /** true si ya se corrió docs/sql/compras_captura_schema.sql. */
     public function capturaDisponible(): bool
@@ -112,6 +119,160 @@ class ComprasRegistroModel extends Model
     }
 
     /**
+     * Qué hay en BD para el cruce con remisiones (R3): 'tabla' = existe compras_remisiones (alcanza para Tesoro, Premier
+     * y AEMSA por BOL); 'r3' = ya corrió docs/sql/remisiones_r3_cruce_2026-12-01.sql (NoPedido, Pedido, RemisionRp: MGC).
+     */
+    public function remisionesEstado(): array
+    {
+        if ($this->remisionesEstado === null) {
+            $r = $this->sql->selectSafe("SELECT
+                CASE WHEN OBJECT_ID('TG.dbo.compras_remisiones','U') IS NOT NULL THEN 1 ELSE 0 END AS tabla,
+                CASE WHEN COL_LENGTH('TG.dbo.FacturasRecibidas','NoPedido') IS NOT NULL
+                      AND COL_LENGTH('TG.dbo.compras_remisiones','Pedido') IS NOT NULL
+                      AND COL_LENGTH('TG.dbo.compras_remisiones','RemisionRp') IS NOT NULL THEN 1 ELSE 0 END AS r3");
+            $this->remisionesEstado = [
+                'tabla' => !empty($r) && (int)$r[0]['tabla'] === 1,
+                'r3'    => !empty($r) && (int)$r[0]['r3'] === 1,
+            ];
+        }
+        return $this->remisionesEstado;
+    }
+
+    /**
+     * Remisiones leídas (carta porte / remisión del proveedor) cuyo correo cae entre $desde-$antes días y $hasta+$despues días.
+     * @return array|false
+     */
+    private function remisionesDelRango(string $desde, string $hasta, int $antes, int $despues, bool $soloLeidas = false)
+    {
+        $d    = $this->fechaSql(date('Y-m-d', strtotime($desde . " -$antes days")));
+        $h    = $this->fechaSql(date('Y-m-d', strtotime($hasta . ' +' . ($despues + 1) . ' days')));
+        $cols = $this->remisionesEstado()['r3'] ? 'r.Pedido AS pedido, r.RemisionRp AS remision_rp' : 'NULL AS pedido, NULL AS remision_rp';
+        $est  = $soloLeidas ? "'leida'" : "'leida','por_revisar'";
+        return $this->sql->selectSafe("
+            SELECT r.Id AS id, r.Codgas AS codgas, r.TipoDocumento AS tipo, r.Estado AS estado, r.Bol AS bol,
+                   r.BolCandidatos AS bol_candidatos, r.BolAsunto AS bol_asunto, $cols,
+                   r.Placas AS placas, r.Transportista AS transportista, r.NombreOriginal AS nombre,
+                   CONVERT(varchar(19), r.CorreoFecha, 120) AS correo_fecha,
+                   CONVERT(varchar(10), r.CorreoFecha, 23) AS fecha, e.Nombre AS estacion
+            FROM TG.dbo.compras_remisiones r WITH (NOLOCK)
+            LEFT JOIN TG.dbo.Estaciones e ON e.Codigo = r.Codgas
+            WHERE r.CorreoFecha >= $d AND r.CorreoFecha < $h
+              AND r.TipoDocumento IN ('carta_porte_pemex','remision_proveedor') AND r.Estado IN ($est)");
+    }
+
+    /** Ruta lógica, tipo y nombre del archivo de una remisión (para abrirla desde el registro). */
+    public function remisionArchivo(int $id): ?array
+    {
+        if (!$this->remisionesEstado()['tabla']) {
+            return null;
+        }
+        $r = $this->sql->selectSafe(
+            "SELECT RutaArchivo AS ruta, Mime AS mime, NombreOriginal AS nombre FROM TG.dbo.compras_remisiones WITH (NOLOCK) WHERE Id = ?",
+            [$id]);
+        return !empty($r) ? $r[0] : null;
+    }
+
+    /** Agrega a cada renglón de factura su remisión (si hay) y el aviso «factura sin remisión». Nunca tumba el registro. */
+    private function conRemisiones(array $rows, string $desde, string $hasta): array
+    {
+        $vacio = ['remision_estado' => null, 'remision_id' => null, 'remision_bol' => null,
+                  'remision_placas' => null, 'remision_transportista' => null, 'remision_aviso' => false];
+        $rem = $this->remisionesEstado()['tabla'] ? $this->remisionesDelRango($desde, $hasta, 7, 21) : false;
+        if ($rem === false) {
+            return array_map(fn($r) => $r + $vacio, $rows);
+        }
+
+        $porEst = [];
+        $porRp  = [];
+        foreach ($rem as $x) {
+            $porEst[(int)$x['codgas']][$x['id']] = $x;
+            if (($k = ComprasRemisionCruce::normalizarRp($x['remision_rp'])) !== null) {
+                $porRp[$k][$x['id']] = $x;
+            }
+        }
+
+        foreach ($rows as &$r) {
+            $r += $vacio;
+            if ($r['origen'] !== 'factura') {
+                continue;
+            }
+            $res = $this->cruzarFactura($r, $porEst, $porRp);
+            $r['remision_estado'] = $res['estado'];
+            if ($res['estado'] === 'ligada') {
+                $x = $res['remision'];
+                $r['remision_id'] = (int)$x['id'];
+                if ($res['por'] === 'candidato') {
+                    // El correo solo lista este BOL: la remisión es de otra pipa; no se copian sus datos (BOL, placas, transportista).
+                    $r['remision_bol'] = ComprasRemisionCruce::normalizarBol($r['remision']);
+                } else {
+                    $r['remision_bol']           = $x['bol'];
+                    $r['remision_placas']        = $x['placas'];
+                    $r['remision_transportista'] = $x['transportista'];
+                    // Lo capturado a mano gana: la remisión solo rellena vacíos.
+                    foreach (['bol' => 'bol', 'placas' => 'placas', 'transportista' => 'transportista'] as $campo => $de) {
+                        if (($r[$campo] ?? '') === '' || $r[$campo] === null) {
+                            $r[$campo] = $x[$de];
+                        }
+                    }
+                }
+            }
+            $r['remision_aviso'] = ComprasRemisionCruce::avisoSinRemision(
+                $res['estado'], (string)($r['fecha_descarga'] ?: $r['fecha']), date('Y-m-d'),
+                self::DIAS_AVISO_SIN_REMISION, self::INICIO_REMISIONES);
+        }
+        unset($r);
+        return $rows;
+    }
+
+    /** Cruza un renglón de factura con las remisiones indexadas por estación y por RP (índices de conRemisiones). */
+    private function cruzarFactura(array $r, array $porEst, array $porRp): array
+    {
+        $cand = $r['est_codgas'] !== null ? ($porEst[(int)$r['est_codgas']] ?? []) : [];
+        if ($r['proveedor_rfc'] === ComprasRemisionCruce::RFC_MGC
+                && ($k = ComprasRemisionCruce::normalizarRp($r['remision'])) !== null) {
+            $cand = $cand + ($porRp[$k] ?? []);
+        }
+        return ComprasRemisionCruce::cruzar($r, array_values($cand));
+    }
+
+    /**
+     * Remisiones leídas del rango que ninguna factura reclama (aviso «remisión sin factura»), con la misma regla
+     * del cruce. Las entregas de Petrotal salen aquí mientras no exista su llave (R2b).
+     * @return array|false
+     */
+    public function remisionesSinFactura(string $desde, string $hasta)
+    {
+        $rem = $this->remisionesEstado()['tabla'] ? $this->remisionesDelRango($desde, $hasta, 0, 0, true) : [];
+        if ($rem === false) {
+            return false;
+        }
+        $facturas = $this->listarFacturas(date('Y-m-d', strtotime($desde . ' -3 days')), date('Y-m-d', strtotime($hasta . ' +30 days')), []);
+        if ($facturas === false) {
+            return false;
+        }
+        $porEst = [];
+        $porRp  = [];
+        foreach ($rem as $x) {
+            $porEst[(int)$x['codgas']][$x['id']] = $x;
+            if (($k = ComprasRemisionCruce::normalizarRp($x['remision_rp'])) !== null) {
+                $porRp[$k][$x['id']] = $x;
+            }
+        }
+        $reclamadas = [];
+        foreach ($facturas as $f) {
+            foreach ($this->cruzarFactura($f, $porEst, $porRp)['ids'] as $id) {
+                $reclamadas[$id] = true;
+            }
+        }
+        $sin = array_filter($rem, fn($x) => !isset($reclamadas[(int)$x['id']]));
+        usort($sin, fn($a, $b) => [$a['fecha'], $a['id']] <=> [$b['fecha'], $b['id']]);
+        return array_map(fn($x) => [
+            'id' => (int)$x['id'], 'fecha' => $x['fecha'], 'estacion' => $x['estacion'], 'bol' => $x['bol'],
+            'tipo' => $x['tipo'], 'nombre' => $x['nombre'],
+        ], array_values($sin));
+    }
+
+    /**
      * Facturas de combustible + renglones manuales del rango, ordenados por fecha.
      *
      * @param string $desde  Y-m-d (fecha de la factura)
@@ -131,6 +292,7 @@ class ComprasRegistroModel extends Model
         }
         $rows = array_merge($facturas, $manuales);
         usort($rows, fn($a, $b) => [$a['fecha'], $a['clave']] <=> [$b['fecha'], $b['clave']]);
+        $rows = $this->conRemisiones($rows, $desde, $hasta);
         return $this->enriquecer($rows);
     }
 
@@ -201,10 +363,11 @@ class ComprasRegistroModel extends Model
             $selCaptura .= "
                    $col AS cap_$c,";
         }
+        $selNoPedido = $this->remisionesEstado()['r3'] ? 'f.NoPedido,' : 'NULL AS NoPedido,';
         $joinCaptura = $captura ? 'LEFT JOIN TG.dbo.compras_factura_datos d WITH (NOLOCK) ON d.uuid = f.UUID' : '';
 
         $query = "
-            SELECT f.Id, f.UUID, f.Serie, f.Folio, f.Remision, f.Destino,
+            SELECT f.Id, f.UUID, f.Serie, f.Folio, f.Remision, $selNoPedido f.Destino,
                    CONVERT(varchar(10), f.Fecha, 23) AS fecha,
                    f.Total, f.EmisorRfc, f.ReceptorNombre,
                    x.clave, x.litros, x.productos, x.tasa_iva,
@@ -352,6 +515,7 @@ class ComprasRegistroModel extends Model
             'varios_productos' => (int)$r['productos'] > 1,
             'folio'           => $r['Folio'],
             'remision'        => $r['Remision'],
+            'no_pedido'       => $r['NoPedido'] ?? null,
             'litros'          => $litros,
             'monto'           => $total,
             'precio_litro'    => $litros > 0 ? round($total / $litros, 4) : null,

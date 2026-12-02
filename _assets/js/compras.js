@@ -30,6 +30,26 @@
     // 'sort' y 'type' devuelven el valor crudo.
     function ver(t) { return t === 'display' || t === 'filter'; }
 
+    // Remisión leída del correo de la estación y ligada a la factura (R3): enlace al archivo o aviso.
+    function remisionLeida(v, t, r) {
+        if (t === 'sort' || t === 'type') return v || '';
+        var bol = r.remision_bol ? String(r.remision_bol) : '';
+        var texto = { ligada: 'ligada ' + bol, varias: 'varias candidatas', ninguna: r.remision_aviso ? 'sin remisión' : 'pendiente', no_aplica: '' }[v];
+        if (texto === undefined || v === null || v === undefined) return '';
+        if (t === 'filter') return texto;
+        if (v === 'ligada') {
+            return '<a href="' + escHtml(routeUrl('compras.remision_archivo', { id: r.remision_id })) + '" target="_blank" rel="noopener" title="Abrir la remisión">' +
+                '<i class="fas fa-file-alt"></i> ' + escHtml(bol || 'Ver') + '</a>';
+        }
+        if (v === 'varias') return '<span class="badge bg-warning text-dark" title="Más de una remisión con ese BOL: revisar a mano">varias</span>';
+        if (v === 'ninguna') {
+            return r.remision_aviso
+                ? '<span class="badge bg-danger" title="Sin remisión leída pasados unos días de la descarga">sin remisión</span>'
+                : '<span class="text-muted">pendiente</span>';
+        }
+        return '';
+    }
+
     var T = {
         txt: function (v, t) { return t === 'display' ? escHtml(v) : (v === null || v === undefined ? '' : v); },
         fecha: function (v, t) { return ver(t) ? fecha(v) : v; },
@@ -58,6 +78,7 @@
         { k: 'monto_pagado', t: 'Monto pagado', ex: 'J', c: 'num', r: T.n2, edit: { tipo: 'numero', campo: 'monto_pagado', soloManual: true } },
         { k: 'folio', t: 'Folio factura proveedor', ex: 'K', r: T.txt, edit: { tipo: 'texto', campo: 'folio', soloManual: true } },
         { k: 'remision', t: 'Remisión', r: T.txt, edit: { tipo: 'texto', campo: 'remision', soloManual: true } },
+        { k: 'remision_estado', t: 'Remisión leída (correo)', r: remisionLeida },
         { k: 'proveedor_final', t: 'Proveedor que factura (final)', ex: 'L', r: T.txt, edit: { tipo: 'texto', campo: 'proveedor_final' } },
         { k: 'litros', t: 'Litros en documentos soporte', ex: 'M', c: 'num', r: T.n0,
           edit: { tipo: 'numero', campoFactura: 'litros_soporte', campoManual: 'litros' } },
@@ -116,12 +137,12 @@
     // Columnas siempre visibles + las de cada perfil (claves de COLS).
     var FIJAS = ['fecha_descarga', 'estacion', 'proveedor', 'folio'];
     var PERFILES = [
-        { id: 'captura', nombre: 'Captura', cols: ['producto', 'proveedor_final', 'litros', 'monto', 'razon_social', 'vencimiento', 'pago_programado', 'placas', 'bol', 'transportista', 'observaciones'] },
+        { id: 'captura', nombre: 'Captura', cols: ['producto', 'proveedor_final', 'litros', 'monto', 'razon_social', 'vencimiento', 'pago_programado', 'remision_estado', 'placas', 'bol', 'transportista', 'observaciones'] },
         { id: 'pagos', nombre: 'Pagos', cols: ['fecha', 'producto', 'monto', 'razon_social', 'vencimiento', 'pago_programado', 'monto_pagado', 'saldo', 'en_pagos', 'en_controlgas'] },
         { id: 'analisis', nombre: 'Análisis', cols: ['mes', 'anio', 'ciudad', 'zona', 'producto', 'litros', 'monto', 'precio_litro', 'precio_venta', 'estimulo', 'iva', 'costo_almacen', 'utilidad_litro', 'utilidad_factura', 'precio_8'] },
         { id: 'ieps', nombre: 'IEPS', cols: ['producto', 'litros', 'monto', 'precio_litro', 'iva', 'ieps', 'ieps_total', 'menos_ieps', 'precio_sin_iva16', 'por_iva08', 'precio_c_iva8_ieps', 'monto_sin_iva'] },
         { id: 'petrotal', nombre: 'Petrotal', cols: ['producto', 'litros', 'monto', 'proveedor_final', 'factura_petrotal', 'factura_nueva', 'monto_petrotal', 'iva_cliente_final', 'precio_petrotal', 'litros_facturados', 'litros_pend_facturar', 'costo_almacen', 'monto_sin_iva', 'monto_petrotal_sin_iva', 'utilidad_petrotal'] },
-        { id: 'tesoro', nombre: 'Tesoro', cols: ['producto', 'litros', 'monto', 'subtotal_tesoro', 'descuento_tesoro', 'bol', 'transportista', 'placas'] },
+        { id: 'tesoro', nombre: 'Tesoro', cols: ['producto', 'litros', 'monto', 'subtotal_tesoro', 'descuento_tesoro', 'remision_estado', 'bol', 'transportista', 'placas'] },
         { id: 'controlgas', nombre: 'ControlGas', cols: ['producto', 'litros', 'litros_facturados', 'litros_controlgas', 'litros_pend_controlgas', 'en_controlgas'] },
         { id: 'fletes', nombre: 'Fletes', cols: ['transportista', 'placas', 'bol', 'factura_flete', 'monto_carta_porte', 'total_a_pagar', 'razon_social_flete', 'pago_flete'] },
         { id: 'completa', nombre: 'Completa', cols: null }
@@ -417,6 +438,26 @@
             },
             columns: columnasDT(),
             initComplete: function () { aplicarPerfil(perfilGuardado()); }
+        });
+
+        $('#btnSinFactura').on('click', function () {
+            var $cuerpo = $('#sinFacturaCuerpo').html('<tr><td colspan="5" class="text-muted">Consultando…</td></tr>');
+            new bootstrap.Modal(document.getElementById('mdlSinFactura')).show();
+            $.getJSON(routeUrl('compras.remisiones_sin_factura'), { desde: $('#desde').val(), hasta: $('#hasta').val() })
+                .done(function (resp) {
+                    var rows = resp.data || [];
+                    $('#sinFacturaTotal').text(rows.length);
+                    if (!rows.length) { $cuerpo.html('<tr><td colspan="5" class="text-muted">Sin remisiones pendientes.</td></tr>'); return; }
+                    $cuerpo.html(rows.map(function (x) {
+                        return '<tr><td>' + escHtml(fecha(x.fecha)) + '</td><td>' + escHtml(x.estacion || '') + '</td><td>' + escHtml(x.bol || '') +
+                            '</td><td>' + escHtml(x.tipo === 'carta_porte_pemex' ? 'Carta porte' : 'Remisión') + '</td><td><a target="_blank" rel="noopener" href="' +
+                            escHtml(routeUrl('compras.remision_archivo', { id: x.id })) + '">' + escHtml(x.nombre || 'Abrir') + '</a></td></tr>';
+                    }).join(''));
+                })
+                .fail(function (xhr) {
+                    var msg = (xhr.responseJSON && xhr.responseJSON.error) || 'No se pudo consultar';
+                    $cuerpo.html('<tr><td colspan="5" class="text-danger">' + escHtml(msg) + '</td></tr>');
+                });
         });
 
         enlazarScrolls();

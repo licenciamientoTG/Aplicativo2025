@@ -398,6 +398,30 @@ las guarde en la NAS, lea su contenido (OCR) y las ligue a su factura, <b>con el
   <tr><td><b>3. Ligar</b></td><td>Cruza con la factura por BOL (<code>FacturasRecibidas.Remision</code>) y con la recepción de ControlGas (<code>referencia</code> = «factura / BOL») de la misma estación. Si no hay factura aún, la remisión queda esperando.</td></tr>
   <tr><td><b>4. Mostrar</b></td><td>El registro toma BOL, placas, transportista y fecha de descarga de la remisión y avisa «factura sin remisión», «remisión sin factura» y «BOL no coincide». Lo capturado a mano sigue ganando.</td></tr>
 </table>
+<h3>Cruce remisión ↔ factura (R3, medido el 1-dic-2026)</h3>
+<p>El cruce se calcula al abrir <code>/compras/registro</code> (clase <code>ComprasRemisionCruce</code> + <code>ComprasRegistroModel</code>), sin guardar el vínculo.
+La llave depende de qué trae cada proveedor (facturas de combustible del 21-nov en adelante, 518):</p>
+<table>
+  <tr><th>Proveedor</th><th class="n">Facturas</th><th>Llave en la factura</th><th>Regla</th></tr>
+  <tr><td>Tesoro</td><td class="n">172</td><td><code>Remision</code> = BOL limpio</td><td>BOL + misma estación (79 % ligan)</td></tr>
+  <tr><td>Premier</td><td class="n">63</td><td><code>Remision</code> = <code>RP-1270652</code></td><td>Solo dígitos del BOL + misma estación (70 %)</td></tr>
+  <tr><td>AEMSA</td><td class="n">34</td><td><code>Remision</code> = folio del BOL</td><td>BOL + misma estación (94 %); no se quita ningún prefijo</td></tr>
+  <tr><td><b>MGC</b></td><td class="n">178</td><td><code>Remision</code> vacía hasta ahora. <b>RP de Pemex</b> en el PDF (39 de 40) y pedido en la addenda del XML (96 %)</td>
+      <td>El extractor guarda el RP en <code>Remision</code> y el pedido en <code>NoPedido</code>. Cruce por RP (TAD + fecha + consecutivo, sin el segmento del medio) y, si no, pedido + misma estación</td></tr>
+  <tr><td>Petrotal</td><td class="n">71</td><td><code>Remision</code> = permiso <code>H/22730/COM/2019</code> (no es BOL)</td><td>No aplica hasta R2b (estación + fecha + litros)</td></tr>
+</table>
+<ul>
+  <li>La carta porte Pemex trae el <b>embarque</b> (= BOL del asunto), el <b>número de pedido</b> y, en Observaciones, el <b>RP</b>
+      (<code>RP-617-65750-30/11/2026-860042</code>); la factura MGC trae el mismo RP («No. ORDEN» del encabezado y bajo el importe en letra) y el pedido como «No. de Orden». El BOL no aparece en la factura MGC.</li>
+  <li>Un correo con dos BOL: manda el BOL primario exacto; los candidatos solo sirven de respaldo. Dos candidatas con BOL distinto = «varias», no se liga.</li>
+  <li>Solo cuentan carta porte y remisión de proveedor; la captura de ControlGas y la tira de la estación no son llave.</li>
+  <li>El OCR real leyó <code>68750</code> por <code>65750</code> y partió «1 1» en el mes: por eso el RP se compara sin el segmento del medio y se tolera el espacio.</li>
+  <li>Avisos: «sin remisión» (rojo) solo cuando la factura <b>sí trae llave</b>, no apareció remisión, pasaron 3 días naturales de la descarga (supuesto, por confirmar con Abastos) y la descarga es de noviembre 2026 en adelante (antes no se leían remisiones). Una factura sin llave (MGC sin RP ni pedido, sin estación, Remision ilegible) queda sin aviso. El botón «Remisiones sin factura» usa la misma regla del cruce (las entregas de Petrotal salen ahí hasta R2b).</li>
+  <li>Si una remisión solo se liga porque el correo <i>lista</i> ese BOL (dos pipas en un mismo archivo), se muestra el enlace pero <b>no</b> se copian BOL, placas ni transportista a la factura.</li>
+  <li>El importador de facturas, cuando a una factura MGC ya existente solo le falta <code>Remision</code>/<code>NoPedido</code>, hace un UPDATE de esos dos campos y no reescribe Total ni Folio.</li>
+  <li>Requiere <code>docs/sql/remisiones_r3_cruce_2026-12-01.sql</code> (<code>NoPedido</code>, <code>Pedido</code>, <code>RemisionRp</code>, sin índices); sin él funciona el cruce por BOL y MGC queda sin remisión.</li>
+</ul>
+
 <div class="nota">
 <b>Por definir antes de construir</b>: litros (lector por tipo y muestra etiquetada), cuántos días después de la descarga salta «factura sin remisión», y qué se hace con las estaciones que mandan solo capturas de pantalla. El buzón se leyó únicamente en modo lectura (27-nov-2026); no se descargó ningún adjunto a la NAS ni se escribió en la base.
 </div>
