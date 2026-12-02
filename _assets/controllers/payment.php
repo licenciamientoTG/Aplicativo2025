@@ -27,20 +27,14 @@ class Payment
         21 => '49460000000', // TSA
     ];
 
-    /** provider_cod de TESORO MEXICO SUPPLY & MARKETING. */
-    private const PROVIDER_COD_TESORO = 56;
-
     /**
      * Cuenta de cargo que manda sobre la elegida por empresa en "Layout desde texto":
-     * [emp_cod => [provider_cod => ['banco' => ..., 'cuenta' => ...]]].
-     * PETROTAL (102) paga con Santander 65506799486 a todos sus proveedores
-     * (es la cuenta de la empresa, sin override) excepto a Tesoro, que se paga
-     * con Banorte 1194703199. Sus otras cuentas propias no se usan aquí.
+     * [emp_cod => ['banco' => ..., 'cuenta' => ...]].
+     * PETROTAL (102) paga a TODOS sus proveedores con Banorte 1194703199;
+     * sus otras cuentas propias no se usan aquí.
      */
-    private const CUENTA_CARGO_POR_EMPRESA_PROVEEDOR = [
-        102 => [
-            self::PROVIDER_COD_TESORO => ['banco' => 'Banorte', 'cuenta' => '1194703199'],
-        ],
+    private const CUENTA_CARGO_POR_EMPRESA = [
+        102 => ['banco' => 'Banorte', 'cuenta' => '1194703199'],
     ];
 
     /**
@@ -3984,12 +3978,18 @@ class Payment
             } else {
                 $emp = $empresas[(int)$re['cod']];
                 $fila['empresa_nombre'] = trim((string)$emp['den']);
-                $banco = $this->banco_por_emp_cod($emp['cod']);
+                // Cuenta de cargo fija de la empresa (p. ej. Petrotal → Banorte 1194703199):
+                // manda sobre el banco y la cuenta propia del catálogo.
+                $ov = self::CUENTA_CARGO_POR_EMPRESA[(int)$emp['cod']] ?? null;
+                $banco = $ov !== null ? $ov['banco'] : $this->banco_por_emp_cod($emp['cod']);
                 if ($banco === 'Sin asignar') {
                     $motivos[] = "{$fila['empresa_nombre']} no tiene banco asignado para pagar";
                 } else {
                     $fila['banco'] = $banco;
-                    if ($banco === 'Santander') {
+                    if ($ov !== null) {
+                        $cuentaCargo = $ov['cuenta'];
+                        $valida = $banco === 'Santander' ? strlen($cuentaCargo) === 11 : strlen($cuentaCargo) === 10;
+                    } elseif ($banco === 'Santander') {
                         $cuentaCargo = trim((string)($emp['cuenta_santander'] ?? ''));
                         $valida = strlen($cuentaCargo) === 11;
                     } else {
@@ -3998,6 +3998,8 @@ class Payment
                     }
                     if ($valida) {
                         $fila['cuenta_cargo'] = $cuentaCargo;
+                    } elseif ($ov !== null) {
+                        $motivos[] = "La cuenta de cargo fija {$cuentaCargo} no es válida para {$banco}";
                     } else {
                         $motivos[] = "{$fila['empresa_nombre']} no tiene cuenta propia {$banco} válida en el catálogo";
                     }
@@ -4014,21 +4016,6 @@ class Payment
                 $prov = $proveedores[(int)$rp['cod']];
                 $provCod = (int)$prov['cod'];
                 $fila['proveedor_nombre'] = trim((string)$prov['den']);
-
-                // Cuenta de cargo fija para ciertos proveedores de ciertas empresas
-                // (p. ej. Tesoro pagado por Petrotal): cambia banco y cuenta de cargo.
-                $ov = $emp !== null
-                    ? (self::CUENTA_CARGO_POR_EMPRESA_PROVEEDOR[(int)$emp['cod']][$provCod] ?? null)
-                    : null;
-                if ($ov !== null) {
-                    $cuentaCargo = $ov['cuenta'];
-                    $valida = $ov['banco'] === 'Santander' ? strlen($cuentaCargo) === 11 : strlen($cuentaCargo) === 10;
-                    $fila['banco'] = $ov['banco'];
-                    $fila['cuenta_cargo'] = $valida ? $cuentaCargo : null;
-                    if (!$valida) {
-                        $motivos[] = "La cuenta de cargo fija {$cuentaCargo} no es válida para {$ov['banco']}";
-                    }
-                }
 
                 if (!array_key_exists($provCod, $cuentasProveedor)) {
                     $cuentasProveedor[$provCod] = $this->CuentasBancariasModel
