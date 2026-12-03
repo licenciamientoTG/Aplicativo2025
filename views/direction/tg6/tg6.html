@@ -122,6 +122,9 @@
 	<button type="button" class="btn btn-sm btn-outline-secondary" id="btn_assign_advisor">
 		<i class="fas fa-user-tag"></i> Asignar asesor
 	</button>
+	<button type="button" class="btn btn-sm btn-outline-secondary" id="btn_assign_razon" title="Asignar o reasignar la razón social de los clientes">
+		<i class="fas fa-building"></i> Asignar razón social
+	</button>
 	<button type="button" class="btn btn-sm btn-outline-secondary" id="btn_sync_consumption" title="Reemplaza los consumos guardados del mes elegido">
 		<i class="fas fa-sync-alt"></i> Sincronizar
 	</button>
@@ -543,6 +546,59 @@
 				<div>
 					<button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cerrar</button>
 					<button type="button" class="btn btn-primary" id="btn_assign_run" disabled>Asignar (<span id="advisor_selected_count">0</span>)</button>
+				</div>
+			</div>
+		</div>
+	</div>
+</div>
+
+<div class="modal fade" id="assign_razon_modal" tabindex="-1" aria-hidden="true">
+	<div class="modal-dialog modal-xl modal-dialog-scrollable">
+		<div class="modal-content">
+			<div class="modal-header">
+				<h5 class="modal-title">Asignar razón social</h5>
+				<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+			</div>
+			<div class="modal-body">
+				<div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+					<select class="form-select w-auto" id="razon_tipo">
+						<option value="28" selected>Crédito</option>
+						<option value="127">Débito (con consumo este año)</option>
+					</select>
+					<input type="search" class="form-control" id="razon_search" style="max-width:26rem" placeholder="Buscar por código, nombre o RFC..." autocomplete="off">
+					<div class="form-check mb-0">
+						<input class="form-check-input" type="checkbox" id="razon_solo_sin" checked>
+						<label class="form-check-label" for="razon_solo_sin">Solo sin razón social</label>
+					</div>
+				</div>
+				<div class="small text-muted mb-2" id="razon_search_info"></div>
+				<table class="table table-sm table-hover mb-0">
+					<thead>
+						<tr>
+							<th style="width:32px"><input type="checkbox" id="razon_check_all" title="Seleccionar todos"></th>
+							<th>Código</th>
+							<th>Nombre</th>
+							<th>RFC</th>
+							<th>Razón actual</th>
+							<th>Dónde consume (desde 2024)</th>
+						</tr>
+					</thead>
+					<tbody id="razon_results"></tbody>
+				</table>
+			</div>
+			<div class="modal-footer justify-content-between">
+				<div class="d-flex align-items-center gap-2">
+					<label for="razon_select" class="mb-0">Asignar a</label>
+					<select class="form-select form-select-sm w-auto" id="razon_select">
+						<option value="">Elige la razón social…</option>
+						{% for razon in razones_asignables %}
+							<option value="{{ razon.cod }}">{{ razon.den }}</option>
+						{% endfor %}
+					</select>
+				</div>
+				<div>
+					<button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cerrar</button>
+					<button type="button" class="btn btn-primary" id="btn_razon_run" disabled>Asignar (<span id="razon_selected_count">0</span>)</button>
 				</div>
 			</div>
 		</div>

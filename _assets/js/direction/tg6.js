@@ -1363,6 +1363,92 @@ $(document).on('click', '#btn_assign_run', function () {
     });
 });
 
+// ---- Asignar razón social (mismo patrón que "Asignar asesor") ----
+let razonSearchTimer = null;
+
+function razonUpdateSelection() {
+    const n = $('#razon_results .razon-check:checked').length;
+    $('#razon_selected_count').text(n);
+    $('#btn_razon_run').prop('disabled', n === 0 || !$('#razon_select').val());
+    const total = $('#razon_results .razon-check').length;
+    $('#razon_check_all').prop('checked', total > 0 && n === total);
+}
+
+function razonSearch() {
+    $('#razon_search_info').text('Buscando...');
+    $.ajax({
+        method: 'POST',
+        url: routeUrl('direction.search_clients_razon'),
+        data: { q: $('#razon_search').val().trim(), tipo: $('#razon_tipo').val(), solo_sin: $('#razon_solo_sin').prop('checked') ? 1 : 0 },
+        dataType: 'json'
+    }).done(function (res) {
+        const esc = (s) => $('<div>').text(s ?? '').html();
+        const rows = res.data || [];
+        $('#razon_results').html(rows.map(r =>
+            `<tr>
+                <td><input type="checkbox" class="razon-check" value="${esc(r.cod)}"></td>
+                <td>${esc(r.cod)}</td>
+                <td>${esc(r.den)}</td>
+                <td>${esc(r.rfc)}</td>
+                <td>${esc(r.razon_social) || '<span class="text-muted">Sin asignar</span>'}</td>
+                <td>${esc(r.donde) || '<span class="text-muted">Sin despachos desde 2024</span>'}</td>
+            </tr>`).join(''));
+        $('#razon_search_info').text(rows.length >= 100 ? 'Mostrando los primeros 100; afina la búsqueda.' : `${rows.length} cliente(s).`);
+        razonUpdateSelection();
+    }).fail(function () {
+        $('#razon_search_info').text('');
+        toastr.error('No se pudo buscar. Intenta nuevamente.');
+    });
+}
+
+$(document).on('click', '#btn_assign_razon', function () {
+    $('#razon_search').val('');
+    $('#razon_tipo').val('28');
+    $('#razon_solo_sin').prop('checked', true);
+    $('#razon_select').val('');
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('assign_razon_modal')).show();
+    razonSearch();
+});
+$(document).on('change', '#razon_tipo, #razon_solo_sin', razonSearch);
+$(document).on('input', '#razon_search', function () {
+    clearTimeout(razonSearchTimer);
+    razonSearchTimer = setTimeout(razonSearch, 300);
+});
+$(document).on('change', '#razon_check_all', function () {
+    $('#razon_results .razon-check').prop('checked', $(this).prop('checked'));
+    razonUpdateSelection();
+});
+$(document).on('change', '#razon_results .razon-check, #razon_select', razonUpdateSelection);
+
+$(document).on('click', '#btn_razon_run', function () {
+    const ids = $('#razon_results .razon-check:checked').map(function () { return this.value; }).get();
+    const razon = $('#razon_select').val();
+    if (!ids.length || !razon) return;
+    const nombre = $('#razon_select option:selected').text();
+    const $btn = $(this).prop('disabled', true);
+    $.ajax({
+        method: 'POST',
+        url: routeUrl('direction.assign_razon_social'),
+        data: { client_ids: ids, razon: razon, tipo: $('#razon_tipo').val() },
+        dataType: 'json'
+    }).done(function (res) {
+        if (res.success) {
+            toastr.success(`${res.updated} cliente(s) asignados a ${nombre}.`);
+            razonSearch();
+            // las 3 tablas se vuelven a cargar para que se vea la razón nueva
+            TG6_TABLES.forEach(function (sel) {
+                if ($.fn.DataTable.isDataTable(sel)) { $(sel).DataTable().ajax.reload(null, false); }
+            });
+        } else {
+            toastr.error(res.message || 'No se pudo asignar la razón social.');
+            $btn.prop('disabled', false);
+        }
+    }).fail(function () {
+        toastr.error('Error al asignar. Intenta nuevamente.');
+        $btn.prop('disabled', false);
+    });
+});
+
 // Histórico: muestra solo las columnas del año elegido (por defecto el año en curso)
 function tg6ApplyHistoricYear() {
     const year = String($('#historic_year').val());
