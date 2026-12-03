@@ -13,6 +13,7 @@ from email.message import EmailMessage
 from html import escape
 import os
 from pathlib import Path
+import re
 import smtplib
 import sys
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -24,6 +25,7 @@ import pyodbc
 SCRIPT_DIR = Path(__file__).resolve().parent
 LOCAL_TIMEZONE = ZoneInfo("America/Ojinaga")
 MONTHS = ("Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic")
+MONTH_NAMES = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre")
 CATEGORIES = (("internas", "Urovo / Verifone", "TERMINAL_EMAIL_TO_1"),
               ("valeras", "Valeras", "TERMINAL_EMAIL_TO_2"))
 
@@ -65,6 +67,14 @@ def report_period(today: date) -> tuple[date, date, list[date]]:
     end = date(year + 1, 1, 1) if today.month == 1 else date(year, today.month, 1)
     months = [date(year, month, 1) for month in range(1, 13 if today.month == 1 else today.month)]
     return start, end, months
+
+
+def station_display_name(name: object, code: int) -> str:
+    """Muestra solo el nombre de la estación, sin números ni código."""
+    display_name = "Independencia" if code == 3 else str(name or "—")
+    display_name = re.sub(r"\d+", "", display_name)
+    display_name = re.sub(r"\(\s*\)|\[\s*\]|\{\s*\}", "", display_name)
+    return re.sub(r"\s+", " ", display_name).strip(" -–—,;:") or "—"
 
 
 def fetch_stations_and_counts(connection: pyodbc.Connection, start: date, end: date):
@@ -123,46 +133,139 @@ def month_end(month: date) -> date:
 
 def render_bodies(stations, counts, months: list[date], category: str, title: str) -> tuple[str, str, int]:
     start, end = months[0], month_end(months[-1])
-    headers = "".join(f'<th style="padding:8px;background:#28587c;color:white">{MONTHS[m.month-1]}</th>' for m in months)
-    html_rows = []
+    station_rows = []
     text_rows = [f"{title} — incidencias registradas entre {start:%d/%m/%Y} y {end:%d/%m/%Y}",
-                 "Conteo por fecha de apertura, sin filtro de estado.",
-                 "Estación | " + " | ".join(MONTHS[m.month-1] for m in months) + " | Total"]
-    grand_total = 0
-    column_totals = [0] * len(months)
+                 "Conteo por fecha de apertura, sin filtro de estado."]
+    column_totals = [0 for _ in months]
     for code, name in stations:
-        display_name = "19 Independencia" if code == 3 else name
+        display_name = station_display_name(name, code)
         numbers = [counts.get((code, month.year, month.month, category), 0) for month in months]
         total = sum(numbers)
-        grand_total += total
         column_totals = [old + value for old, value in zip(column_totals, numbers)]
+        station_rows.append({"code": code, "name": display_name, "numbers": numbers, "total": total})
+
+    grand_total = sum(column_totals)
+    latest_month = months[-1]
+    latest_total = column_totals[-1] if column_totals else 0
+    previous_month = months[-2] if len(months) > 1 else None
+    previous_total = column_totals[-2] if len(column_totals) > 1 else 0
+    if previous_total:
+        change = (latest_total - previous_total) / previous_total * 100
+        change_label = f"{'+' if change > 0 else ''}{change:.1f}%"
+        change_note = f"vs. {MONTHS[previous_month.month - 1]}"
+        change_color = "#138a7a" if change >= 0 else "#c04b4b"
+    elif latest_total:
+        change_label, change_note, change_color = "Nuevo", f"vs. {MONTHS[previous_month.month - 1] if previous_month else 'mes anterior'}", "#138a7a"
+    else:
+        change_label, change_note, change_color = "0%", f"vs. {MONTHS[previous_month.month - 1] if previous_month else 'mes anterior'}", "#62788a"
+    with_incidents = sum(1 for row in station_rows if row["total"] > 0)
+    station_count = len(station_rows)
+    max_month = max([latest_total, previous_total, 1])
+    compared_total = latest_total + previous_total
+    top_rows = sorted((row for row in station_rows if row["total"] > 0), key=lambda row: (-row["total"], row["name"].casefold()))[:6]
+    ranking_rows = []
+    for place, row in enumerate(top_rows, 1):
+        bar_width = round(row["total"] / max((top_rows[0]["total"] if top_rows else 1), 1) * 100)
+        ranking_rows.append(
+            f'<tr><td style="padding:8px 9px;color:#6b8293;width:28px;border-bottom:1px solid #e6edf1">{place}</td>'
+            f'<td style="padding:8px 9px;border-bottom:1px solid #e6edf1">{escape(row["name"])}</td>'
+            f'<td style="padding:8px 9px;text-align:right;font-weight:bold;color:#174a68;border-bottom:1px solid #e6edf1">{row["total"]}</td>'
+            f'<td style="padding:8px 9px;width:38%;border-bottom:1px solid #e6edf1"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr>'
+            f'<td width="{bar_width}%" height="8" bgcolor="#4d91ad"></td><td bgcolor="#edf2f4"></td></tr></table></td></tr>'
+        )
+
+    headers = "".join(f'<th style="padding:8px 7px;background:#194b64;color:#fff;font-size:11px">{MONTHS[m.month-1]}</th>' for m in months)
+    html_rows = []
+    sorted_rows = sorted(station_rows, key=lambda row: (-row["total"], row["name"].casefold()))
+    for row in sorted_rows:
         cells = []
-        for month, value in zip(months, numbers):
-            url = escape(report_link(code, category, month, month_end(month)), quote=True)
-            label = f'<a href="{url}">{value}</a>'
-            cells.append(f'<td style="padding:7px;text-align:center;border-bottom:1px solid #ddd">{label}</td>')
-        url = escape(report_link(code, category, start, end), quote=True)
-        total_label = f'<a href="{url}">{total}</a>'
-        html_rows.append(f'<tr><td style="padding:7px;border-bottom:1px solid #ddd">{escape(display_name)} ({code})</td>'
-                         + "".join(cells) + f'<td style="padding:7px;text-align:center;font-weight:bold">{total_label}</td></tr>')
-        text_rows.append(f"{display_name} ({code}) | " + " | ".join(map(str, numbers)) + f" | {total}")
+        for month, value in zip(months, row["numbers"]):
+            url = escape(report_link(row["code"], category, month, month_end(month)), quote=True)
+            label = f'<a href="{url}" style="color:#176b92;text-decoration:underline">{value}</a>' if value else ""
+            cells.append(f'<td style="padding:6px 5px;text-align:center;border-bottom:1px solid #e5ecef">{label}</td>')
+        url = escape(report_link(row["code"], category, start, end), quote=True)
+        total_label = f'<a href="{url}" style="color:#174a68;text-decoration:none;font-weight:bold">{row["total"]}</a>'
+        html_rows.append(f'<tr><td style="padding:6px 9px;border-bottom:1px solid #e5ecef;font-weight:600">{escape(row["name"])}</td>'
+                         + "".join(cells) + f'<td style="padding:6px;text-align:center;background:#edf4f6;border-bottom:1px solid #dce6e9">{total_label}</td></tr>')
+        text_rows.append(f"{row['name']} | " + " | ".join(map(str, row["numbers"])) + f" | {row['total']}")
     total_cells = "".join(
-        f'<td style="padding:7px;text-align:center;font-weight:bold">'
+        f'<td style="padding:7px;text-align:center;font-weight:bold;background:#edf4f6">'
         f'<a href="{escape(report_link(0, category, month, month_end(month)), quote=True)}">{value}</a></td>'
         for month, value in zip(months, column_totals)
     )
     grand_total_url = escape(report_link(0, category, start, end), quote=True)
     html_rows.append(
-        f'<tr><th style="padding:7px;text-align:left">Total</th>{total_cells}'
-        f'<th><a href="{grand_total_url}">{grand_total}</a></th></tr>'
+        f'<tr><th style="padding:8px;text-align:left;background:#dcebf0;color:#174a68">Total</th>{total_cells}'
+        f'<th style="background:#dcebf0"><a style="color:#174a68" href="{grand_total_url}">{grand_total}</a></th></tr>'
     )
     text_rows.append("Total | " + " | ".join(map(str, column_totals)) + f" | {grand_total}")
-    html = (f'<!doctype html><html lang="es"><body style="font-family:Arial,sans-serif;color:#173b59">'
-            f'<h2>{escape(title)} — {start.year}</h2><p>Incidencias por fecha de apertura, sin filtro de estado. '
-            f'Periodo: {start:%d/%m/%Y} al {end:%d/%m/%Y}. Seleccione un conteo para ver sus incidencias.</p>'
-            f'<table style="border-collapse:collapse"><thead><tr><th style="padding:8px;background:#28587c;color:white">Estación</th>'
-            f'{headers}<th style="padding:8px;background:#28587c;color:white">Total</th></tr></thead>'
-            f'<tbody>{"".join(html_rows)}</tbody></table></body></html>')
+    recent_bars = []
+    for label, value, color in ((MONTHS[previous_month.month - 1] if previous_month else "Anterior", previous_total, "#347797"),
+                                (MONTHS[latest_month.month - 1], latest_total, "#138a7a")):
+        width = round(value / max_month * 100)
+        recent_bars.append(
+            f'<tr><td colspan="2" style="padding:5px 0 2px;font-size:12px;color:#425c6d">{label}<strong style="float:right">{value}</strong></td></tr>'
+            f'<tr><td colspan="2" style="padding-bottom:8px"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr>'
+            f'<td width="{width}%" height="11" bgcolor="{color}"></td><td bgcolor="#edf2f4"></td></tr></table></td></tr>'
+        )
+    distribution = []
+    for label, value, color in ((MONTHS[previous_month.month - 1] if previous_month else "Anterior", previous_total, "#347797"),
+                                (MONTHS[latest_month.month - 1], latest_total, "#138a7a")):
+        share = value / compared_total * 100 if compared_total else 0
+        width = round(share)
+        distribution.append(
+            f'<tr><td style="padding:6px 0;font-size:12px;color:#425c6d">{label}</td><td style="padding:6px 0;text-align:right;font-weight:bold">{share:.1f}%</td></tr>'
+            f'<tr><td colspan="2" style="padding-bottom:7px"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr>'
+            f'<td width="{width}%" height="10" bgcolor="{color}"></td><td bgcolor="#edf2f4"></td></tr></table></td></tr>'
+        )
+    older_total = max(0, grand_total - compared_total)
+    text_rows.insert(2, f"Resumen: {grand_total} incidencias acumuladas; {with_incidents} de {station_count} estaciones con incidencias; {latest_total} en {MONTHS[latest_month.month - 1]}; variación {change_label}.")
+    text_rows.insert(3, "Estación | " + " | ".join(MONTHS[m.month-1] for m in months) + " | Total")
+    cards = [
+        (str(grand_total), "Incidencias acumuladas", "#174a68"),
+        (f"{with_incidents} / {station_count}", "Estaciones con incidencias", "#174a68"),
+        (str(latest_total), f"Incidencias en {MONTHS[latest_month.month - 1]}", "#174a68"),
+        (change_label, f"Variación vs. {MONTHS[previous_month.month - 1] if previous_month else 'mes anterior'}", change_color),
+    ]
+    card_cells = "".join(
+        f'<td width="25%" valign="top" style="padding:12px 12px;background:#f1f6f7;border:1px solid #dce8eb;border-radius:7px">'
+        f'<div style="font-size:25px;line-height:30px;font-weight:700;color:{color}">{value}</div>'
+        f'<div style="padding-top:3px;font-size:11px;color:#62788a">{label}</div></td>'
+        for value, label, color in cards
+    )
+    older_note = f"Enero a {MONTHS[months[-3].month - 1]}: {older_total} incidencias." if len(months) > 2 else "No hay meses previos en el periodo."
+    html = (f'<!doctype html><html lang="es"><body style="margin:0;padding:20px 12px;background:#f4f7f8;font-family:Arial,sans-serif;color:#17445e">'
+            f'<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:1000px;margin:0 auto;background:#fff"><tr><td style="padding:17px 22px 11px">'
+            f'<table role="presentation" width="100%"><tr><td><img src="http://totalgasonline.net:400/_assets/images/logos/logo_TotalGas_hor.png" width="205" alt="TotalGas Gasolineras" style="display:block;width:205px;max-width:100%;height:auto;border:0"></td>'
+            f'<td align="right" style="font-size:10px;letter-spacing:.06em;color:#728391">CONTROL OPERATIVO<br>REPORTE AUTOMÁTICO</td></tr></table>'
+            f'<div style="height:3px;background:#174a68;margin:13px 0 15px"></div>'
+            f'<div style="font-size:11px;font-weight:bold;letter-spacing:.12em;text-transform:uppercase;color:#168b7b">Seguimiento de equipos</div>'
+            f'<h1 style="margin:6px 0 5px;font-size:23px;line-height:29px;color:#174a68">Incidencias {escape(title)} — {start.year}</h1>'
+            f'<div style="font-size:12px;line-height:19px;color:#62788a">Concentrado de incidencias por fecha de apertura, sin filtro de estado.<br>Periodo: <strong>{start:%d/%m/%Y} al {end:%d/%m/%Y}</strong></div>'
+            f'<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-top:19px"><tr><td style="padding-bottom:6px;border-bottom:1px solid #dce6e9"><strong style="font-size:16px">Resumen</strong></td>'
+            f'<td align="right" style="padding-bottom:6px;border-bottom:1px solid #dce6e9;font-size:11px;color:#728391">Corte al {end.day} de {MONTH_NAMES[end.month - 1]} de {end.year}</td></tr></table>'
+            f'<table role="presentation" width="100%" cellspacing="6" cellpadding="0" style="margin:5px -6px 0"><tr>{card_cells}</tr></table>'
+            f'<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-top:12px"><tr><td style="padding-bottom:6px;border-bottom:1px solid #dce6e9"><strong style="font-size:16px">Comportamiento mensual</strong></td>'
+            f'<td align="right" style="padding-bottom:6px;border-bottom:1px solid #dce6e9;font-size:11px;color:#728391">Incidencias registradas por mes</td></tr></table>'
+            f'<table role="presentation" width="100%" cellspacing="10" cellpadding="0" style="margin:0 -10px"><tr>'
+            f'<td width="50%" valign="top" style="padding:12px;border:1px solid #dce6e9;border-radius:7px"><strong style="font-size:13px">Comparativo {MONTHS[previous_month.month - 1] if previous_month else "anterior"} – {MONTHS[latest_month.month - 1]}</strong>'
+            f'<table role="presentation" width="100%" cellspacing="0" cellpadding="0">{"".join(recent_bars)}</table>'
+            f'<div style="padding:7px 9px;background:#edf6f4;border-radius:4px;font-size:11px;color:{change_color}"><strong>{change_label}</strong> incidencias {change_note}</div></td>'
+            f'<td width="50%" valign="top" style="padding:12px;border:1px solid #dce6e9;border-radius:7px"><strong style="font-size:13px">Distribución del acumulado</strong>'
+            f'<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-top:7px">{"".join(distribution)}</table>'
+            f'<div style="padding:7px 9px;background:#f1f6f7;border-radius:4px;font-size:11px;color:#62788a">{escape(older_note)}</div></td>'
+            f'</tr></table>'
+            f'<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-top:10px"><tr><td style="padding-bottom:6px;border-bottom:1px solid #dce6e9"><strong style="font-size:16px">Estaciones con más incidencias</strong></td>'
+            f'<td align="right" style="padding-bottom:6px;border-bottom:1px solid #dce6e9;font-size:11px;color:#728391">Ranking acumulado del periodo</td></tr></table>'
+            f'<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-top:5px;border:1px solid #dce6e9;border-radius:7px"><tbody>{"".join(ranking_rows) or "<tr><td style=\"padding:12px\">Sin incidencias en el periodo.</td></tr>"}'
+            f'<tr><td colspan="4" style="padding:8px;background:#f1f6f7;font-size:11px;color:#62788a">{sum(row["total"] for row in top_rows)} de {grand_total} incidencias están en las estaciones mostradas.</td></tr></tbody></table>'
+            f'<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-top:17px"><tr><td style="padding-bottom:6px;border-bottom:1px solid #dce6e9"><strong style="font-size:16px">Histórico mensual por estación</strong></td>'
+            f'<td align="right" style="padding-bottom:6px;border-bottom:1px solid #dce6e9;font-size:11px;color:#728391">{station_count} estaciones · Ene–{MONTHS[latest_month.month - 1]} · {start.year}</td></tr></table>'
+            f'<p style="margin:7px 0;font-size:11px;color:#62788a">Las celdas vacías indican que no se registraron incidencias; seleccione una cantidad para consultar su detalle.</p>'
+            f'<table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;font-size:11px"><thead><tr><th align="left" style="padding:8px;background:#194b64;color:#fff">Estación</th>{headers}'
+            f'<th style="padding:8px;background:#194b64;color:#fff">Total</th></tr></thead><tbody>{"".join(html_rows)}</tbody></table>'
+            f'<p style="margin:8px 0 0;font-size:10px;color:#728391">Los conteos enlazados abren las incidencias de la estación y periodo seleccionados.</p>'
+            f'</td></tr></table></body></html>')
     return html, "\n".join(text_rows), grand_total
 
 

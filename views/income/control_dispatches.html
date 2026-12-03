@@ -66,6 +66,9 @@
         <button class="nav-link " id="daily_distpaches_est-tab" data-bs-toggle="tab" data-bs-target="#daily_distpaches_est" type="button" role="tab" aria-controls="daily_distpaches_est" aria-selected="true">Diario - Estaciones</button>
     </li>
     <li class="nav-item" role="presentation">
+        <button class="nav-link" id="comparativo-tab" data-bs-toggle="tab" data-bs-target="#comparativo" type="button" role="tab" aria-controls="comparativo" aria-selected="false">Comparativo</button>
+    </li>
+    <li class="nav-item" role="presentation">
         <button class="nav-link" id="dailypivot_distpaches-tab" data-bs-toggle="tab" data-bs-target="#dailypivot_distpaches" type="button" role="tab" aria-controls="dailypivot_distpaches" aria-selected="true">Resumen Diario</button>
     </li>
     <li class="nav-item" role="presentation">
@@ -429,6 +432,72 @@
             </div>
         </div>
     </div>
+    <div class="tab-pane " id="comparativo" role="tabpanel" aria-labelledby="comparativo-tab">
+        <div class="card col-12">
+            <div class="card-body">
+                <div class="card-body">
+                    <div class="row">
+                        <div class="col-2">
+                            <label for="cmp_from" class="col-form-label col-form-label-sm">Fecha inicio: </label>
+                            <input type="date" class="form-control" id="cmp_from" value="{{ from == false ? ('now' | date('Y-m-d')) : from }}">
+                        </div>
+                        <div class="col-2">
+                            <label for="cmp_until" class="col-form-label col-form-label-sm">Fecha final: </label>
+                            <input type="date" class="form-control" id="cmp_until" value="{{ until == false ? ('now' | date('Y-m-d')) : until }}">
+                        </div>
+                        <div class="col-3">
+                            <label for="cmp_codgas" class="col-form-label col-form-label-sm">Estación: </label>
+                            <select class="selectpicker form-control" data-live-search="true" id="cmp_codgas">
+                                <option value="0" selected>Todas</option>
+                                {% for station in stations %}
+                                <option value="{{ station.cod }}">{{ station.abr }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="col-3">
+                            <label for="cmp_modo" class="col-form-label col-form-label-sm">Qué comparar: </label>
+                            <select class="selectpicker form-control" id="cmp_modo">
+                                <option value="todo" selected>Todo</option>
+                                <option value="facturado">Facturado</option>
+                                <option value="no_facturado">No facturado</option>
+                            </select>
+                        </div>
+                        <div class="col-2 d-flex flex-column justify-content-between">
+                            <div></div>
+                            <button type="button" id="cmp_generar" class="btn btn-primary btn-block w-100"><i data-feather="file-text"></i> Generar</button>
+                        </div>
+                    </div>
+                    <p class="text-muted small mt-2 mb-0">Compara cada despacho del corporativo contra el de la estación (máximo 92 días). Se genera en segundo plano y al terminar se descarga un Excel con UUID, folio y cliente de ambos lados.</p>
+                </div>
+            </div>
+        </div>
+        <div class="card flex-fill">
+            <div class="card-header">
+                <h5 class="card-title mb-0">Comparativo de facturación - Corporativo vs Estación</h5>
+            </div>
+            <div class="card-body">
+                <div id="cmp_mensaje" class="text-muted">Elige el rango y pulsa Generar.</div>
+                <div id="cmp_avance" class="mt-2" hidden>
+                    <div class="progress" style="height: 10px;">
+                        <div id="cmp_barra" class="progress-bar" role="progressbar" style="width: 0%" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div>
+                    </div>
+                </div>
+                <div class="mt-3" id="cmp_descarga" hidden>
+                    <a id="cmp_descargar" class="btn btn-success" href="#"><i data-feather="download"></i> Descargar Excel</a>
+                </div>
+                <div class="table-responsive mt-3" id="cmp_resumen_caja" hidden>
+                    <table class="table table-sm table-striped w-auto">
+                        <thead><tr><th>Estado</th><th class="text-end">Despachos</th><th class="text-end">Importe</th></tr></thead>
+                        <tbody id="cmp_resumen"></tbody>
+                    </table>
+                </div>
+                <div class="alert alert-warning mt-3" id="cmp_errores_caja" hidden>
+                    <strong>Estaciones con problemas (no están en el Excel):</strong>
+                    <ul class="mb-0" id="cmp_errores"></ul>
+                </div>
+            </div>
+        </div>
+    </div>
     <div class="tab-pane " id="dailypivot_distpaches" role="tabpanel" aria-labelledby="dailypivot_distpaches-tab">
         <div class="card col-12">
             <div class="card-body">
@@ -669,6 +738,7 @@
 
 <!-- <script src="{{ js_v('income.js') }}"></script> -->
 <script src="{{ js_v('income/ControlDispaches.js') }}"></script>
+<script src="{{ js_v('income/ComparativoDespachos.js') }}"></script>
 <script>
 $('#buscar').on('click', function() {
     actualizarDataTable();

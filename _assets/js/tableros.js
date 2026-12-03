@@ -6224,12 +6224,56 @@
   }
 
   function updateItemCount(visibleCount) {
+    const exportBoard = document.getElementById('exportWholeBoard');
+    if (exportBoard) exportBoard.disabled = !state.board || state.items.length === 0 || exportBoard.dataset.exporting === '1';
     const hasConditions = Boolean(boardSearchValue().trim()) || state.filters.length > 0;
     els.boardItemCount.textContent = hasConditions
       ? `${visibleCount} de ${state.items.length} elementos`
       : `${state.items.length} ${state.items.length === 1 ? 'elemento' : 'elementos'}`;
     els.boardFilterCount.textContent = state.filters.length ? String(state.filters.length) : '';
     els.boardFilterCount.hidden = state.filters.length === 0;
+  }
+
+  async function exportWholeBoardToExcel() {
+    if (!state.board || !state.items.length) return;
+    const boardId = state.board.id;
+    const boardName = state.board.name || 'Tablero';
+    const button = document.getElementById('exportWholeBoard');
+    if (button) {
+      button.dataset.exporting = '1';
+      button.disabled = true;
+    }
+    try {
+      const response = await fetch(apiUrl('export_board'), {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken, Accept: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/json' },
+        body: JSON.stringify({ board_id: boardId, csrf_token: csrfToken })
+      });
+      const blob = await response.blob();
+      if (!response.ok || !String(response.headers.get('content-type') || '').includes('spreadsheetml')) {
+        let message = `Error del servidor (HTTP ${response.status}).`;
+        try { const payload = JSON.parse(await blob.text()); message = payload.message || payload.error?.message || message; } catch (error) {}
+        throw new Error(message);
+      }
+      const safeName = String(boardName || 'tablero').replace(/[\\/:*?"<>|]+/g, '-').trim() || 'tablero';
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${safeName}-completo.xlsx`;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setNotice('Archivo de Excel descargado.', 'success');
+    } catch (error) {
+      setNotice(errorMessage(error), 'error');
+    } finally {
+      if (button) {
+        delete button.dataset.exporting;
+        button.disabled = !state.board || state.items.length === 0;
+      }
+    }
   }
 
   function updateSelectionBar() {
@@ -6284,15 +6328,6 @@
     });
   }
 
-  function selectedCellData(item, column) {
-    const value = getCellValue(item, column);
-    if (['status', 'dropdown'].includes(columnType(column))) {
-      const option = parseOptions(column.options).find((entry) => entry.value === String(value ?? ''));
-      if (option) return option.label;
-    }
-    return displayColumnValue(column, value);
-  }
-
   async function exportSelectedItemsToExcel() {
     if (!state.board || !state.selectedItemIds.size) return;
     const boardName = state.board.name || 'Tablero';
@@ -6306,31 +6341,30 @@
     if (!selected.length) return;
     const columns = state.columns.filter((column) => !['subtasks', 'dependency'].includes(columnType(column)));
     const exportColumns = [
-      { kind: 'name', name: 'Elemento' },
-      { kind: 'group', name: 'Grupo' },
-      { kind: 'parent', name: 'Elemento principal' },
+      { kind: 'name', name: 'Elemento', type: 'name', options: {} },
       ...columns.flatMap((column) => {
         const maxFiles = columnType(column) === 'file'
           ? Math.max(0, ...selected.map((item) => filesForItem(item).filter((file) => String(file.column_id || '') === String(column.id)).length))
           : 0;
-        if (maxFiles <= 1) return [{ kind: 'column', column, fileIndex: 0, name: column.name || 'Columna sin nombre' }];
-        return Array.from({ length: maxFiles }, (_, index) => ({ kind: 'column', column, fileIndex: index, name: `${column.name || 'Archivo'} ${index + 1}` }));
+        const metadata = { type: columnType(column), options: parseOptions(column.options) };
+        if (maxFiles <= 1) return [{ kind: 'column', column, fileIndex: 0, name: column.name || 'Columna sin nombre', ...metadata }];
+        return Array.from({ length: maxFiles }, (_, index) => ({ kind: 'column', column, fileIndex: index, name: `${column.name || 'Archivo'} ${index + 1}`, ...metadata }));
       })
     ];
     const headers = exportColumns.map((column) => column.name);
-    const rows = selected.map((item) => {
+    const rowGroups = selected.map((item) => {
       const group = state.groups.find((candidate) => String(candidate.id) === String(item.group_id));
-      const parent = item.parent_item_id == null ? null : state.items.find((candidate) => String(candidate.id) === String(item.parent_item_id));
+      return { name: group?.name || 'Sin grupo', color: safeGroupColor(group?.color) };
+    });
+    const rows = selected.map((item) => {
       return exportColumns.map((exportColumn) => {
         if (exportColumn.kind === 'name') return item.name || 'Elemento sin nombre';
-        if (exportColumn.kind === 'group') return group?.name || 'Sin grupo';
-        if (exportColumn.kind === 'parent') return parent?.name || '';
         if (columnType(exportColumn.column) === 'file') {
           const file = filesForItem(item).filter((entry) => String(entry.column_id || '') === String(exportColumn.column.id))[exportColumn.fileIndex];
           if (!file) return '';
           return { text: file.name || file.original_name || `Archivo ${file.file_id}`, url: new URL(fileEndpoint(file), window.location.href).href };
         }
-        return selectedCellData(item, exportColumn.column);
+        return getCellValue(item, exportColumn.column);
       });
     });
     const button = document.getElementById('exportSelectedItems');
@@ -6340,7 +6374,14 @@
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken, Accept: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/json' },
-        body: JSON.stringify({ board_id: state.board.id, board_name: boardName, columns: headers, rows })
+        body: JSON.stringify({
+          board_id: state.board.id,
+          board_name: boardName,
+          columns: headers,
+          column_meta: exportColumns.map(({ type, options }) => ({ type, options })),
+          rows,
+          row_groups: rowGroups
+        })
       });
       const blob = await response.blob();
       if (!response.ok || !String(response.headers.get('content-type') || '').includes('spreadsheetml')) {
@@ -9054,6 +9095,7 @@
     document.getElementById('bulkMoveItems')?.addEventListener('click', moveSelectedItems);
     document.getElementById('bulkTrashItems')?.addEventListener('click', trashSelectedItems);
     document.getElementById('exportSelectedItems')?.addEventListener('click', exportSelectedItemsToExcel);
+    document.getElementById('exportWholeBoard')?.addEventListener('click', exportWholeBoardToExcel);
     document.getElementById('clearSelection')?.addEventListener('click', () => {
       state.selectedItemIds.clear();
       els.boardTableContainer.querySelectorAll('[data-select-item]').forEach((checkbox) => { checkbox.checked = false; });
