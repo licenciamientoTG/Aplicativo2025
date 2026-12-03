@@ -1,5 +1,7 @@
 <?php
 
+require_once __DIR__ . '/../classes/Tg6RazonSocial.class.php';
+
 class CreDebMensualModel extends Model{
     public $id;
     public $cliente_id;
@@ -132,6 +134,95 @@ class CreDebMensualModel extends Model{
     }
 
     // Asigna el asesor a los clientes indicados (del tipo dado); devuelve cuántos clientes se actualizaron
+    // Razones sociales que se pueden asignar a mano: las que tienen estaciones (SG12.Empresas ↔ TG.Estaciones)
+    function razones_asignables(): array {
+        return $this->sql->select(
+            "SELECT e.cod, e.den
+             FROM [SG12].[dbo].[Empresas] e
+             WHERE EXISTS (SELECT 1 FROM [TG].[dbo].[Estaciones] s WHERE s.codemp = e.cod AND s.Codigo <> 0)
+             ORDER BY e.den", []) ?: [];
+    }
+
+    // Clientes de un tipo (28 crédito, 127 débito) con su razón actual y dónde consumen (para asignar a mano). Máx. 100
+    function search_clients_razon(string $q, int $tipo = 28, bool $soloSin = true): array {
+        $like = '%' . $q . '%';
+        $filter = $this->clients_filter($tipo);
+        $sin = $soloSin ? ' AND t.razon_social_cod IS NULL' : '';
+        $rows = $this->sql->select(
+            "SELECT TOP 100 c.cod, LTRIM(RTRIM(c.den)) AS den, LTRIM(RTRIM(c.rfc)) AS rfc,
+                    t.razon_social_cod AS razon_cod, e.den AS razon_den
+             FROM [SG12].[dbo].[Clientes] c
+             LEFT JOIN [TGV2].[dbo].[ClientesTG6] t ON t.cod = c.cod
+             LEFT JOIN [SG12].[dbo].[Empresas] e ON e.cod = t.razon_social_cod
+             WHERE c.{$filter}{$sin}
+               AND (? = '' OR c.den LIKE ? OR c.rfc LIKE ? OR CAST(c.cod AS VARCHAR(20)) LIKE ?)
+             ORDER BY c.den", [$q, $like, $like, $like]) ?: [];
+        if (!$rows) {
+            return [];
+        }
+        // Dónde consume cada uno: litros por razón social desde la fecha de la regla (solo para los devueltos)
+        $ids = array_map('intval', array_column($rows, 'cod'));
+        $in = implode(',', array_fill(0, count($ids), '?'));
+        $consumo = $this->sql->select(
+            "SELECT d.codcli, s.codemp AS emp, m.den, SUM(d.can) AS litros
+             FROM [SG12].[dbo].[Despachos] d (NOLOCK)
+             JOIN [TG].[dbo].[Estaciones] s ON s.Codigo = d.codgas
+             LEFT JOIN [SG12].[dbo].[Empresas] m ON m.cod = s.codemp
+             WHERE d.fchtrn >= ? AND d.codcli IN ($in) AND s.codemp IS NOT NULL
+             GROUP BY d.codcli, s.codemp, m.den",
+            array_merge([$this->razon_social_desde()], $ids)) ?: [];
+        $porCliente = [];
+        foreach ($consumo as $c) {
+            $porCliente[(int)$c['codcli']][] = ['emp' => (int)$c['emp'], 'den' => (string)$c['den'], 'litros' => (float)$c['litros']];
+        }
+        foreach ($rows as &$r) {
+            $r['razon_cod'] = $r['razon_cod'] !== null ? (int)$r['razon_cod'] : null;
+            $r['razon_social'] = Tg6RazonSocial::nombreCorto($r['razon_cod'], $r['razon_den']);
+            $r['donde'] = Tg6RazonSocial::dondeConsume($porCliente[(int)$r['cod']] ?? []);
+            unset($r['razon_den']);
+        }
+        unset($r);
+        return $rows;
+    }
+
+    // Asigna (o reasigna) a mano la razón social de varios clientes. Devuelve cuántos clientes válidos eran
+    function assign_razon_social(array $clientIds, int $razonCod, int $tipo = 28): int {
+        $validas = array_map('intval', array_column($this->razones_asignables(), 'cod'));
+        if (!in_array($razonCod, $validas, true)) {
+            throw new Exception('Razón social no permitida');
+        }
+        $clientIds = array_values(array_unique(array_filter(array_map('intval', $clientIds))));
+        if (!$clientIds) {
+            return 0;
+        }
+        $in = implode(',', array_fill(0, count($clientIds), '?'));
+        $filter = $this->clients_filter($tipo);
+        $valid = (int)$this->sql->select(
+            "SELECT COUNT(*) AS n FROM [SG12].[dbo].[Clientes] WHERE cod IN ($in) AND $filter",
+            $clientIds
+        )[0]['n'];
+        $this->sql->beginTransaction();
+        try {
+            // Alta en ClientesTG6 de los que todavía no tienen fila, y después se asigna la razón
+            $this->sql->query(
+                "INSERT INTO [TGV2].[dbo].[ClientesTG6] (cod)
+                 SELECT s.cod FROM [SG12].[dbo].[Clientes] s
+                 WHERE s.cod IN ($in) AND s.$filter
+                   AND NOT EXISTS (SELECT 1 FROM [TGV2].[dbo].[ClientesTG6] t WHERE t.cod = s.cod)",
+                $clientIds
+            );
+            $this->sql->query(
+                "UPDATE [TGV2].[dbo].[ClientesTG6] SET razon_social_cod = ? WHERE cod IN ($in) AND $filter",
+                array_merge([$razonCod], $clientIds)
+            );
+            $this->sql->commit();
+        } catch (Exception $e) {
+            $this->sql->rollBack();
+            throw $e;
+        }
+        return $valid;
+    }
+
     function assign_advisor(array $clientIds, string $firstName, int $tipo = 28): int {
         if (!in_array($firstName, self::ASESORES_ASIGNABLES, true)) {
             throw new Exception('Asesor no permitido');
@@ -182,8 +273,45 @@ class CreDebMensualModel extends Model{
     /**
      * Recalcula crédito (28) y débito (127) de un mes con los despachos de $fromInt a $untilInt
      * (seriales de Excel, ver dateToInt()). Reemplaza lo que hubiera en ese año/mes.
-     * Para el mes en curso el rango suele ser del día 1 a hoy.
+     * Para el mes en curso el rango suele ser del día 1 a ayer.
      */
+    // Fecha (entero ControlGas) desde la que cuentan los despachos para la razón social
+    private function razon_social_desde(): int {
+        return (int)dateToInt(Tg6RazonSocial::DESDE);
+    }
+
+    // Clientes que fill_razon_social() llenaría (no escribe). $clientesSql: SELECT de una columna cod, o null = todos
+    function preview_razon_social(?string $clientesSql = null): int {
+        $rows = $this->sql->select(Tg6RazonSocial::previewSql($this->razon_social_desde(), $clientesSql ?? ''), []);
+        return (int)($rows[0]['por_llenar'] ?? 0);
+    }
+
+    // Llena ClientesTG6.razon_social_cod donde está NULL y el cliente consume en una sola razón social.
+    // $clientesSql es SQL armado por el código (nunca datos del usuario). Lanza Exception si falla
+    function fill_razon_social(?string $clientesSql = null): void {
+        $this->sql->query(Tg6RazonSocial::updateSql($this->razon_social_desde(), $clientesSql ?? ''));
+    }
+
+    // Clientes que fill_principal_razon_social() llenaría: sin razón y con consumo en 2+ razones (no escribe)
+    function preview_principal_razon_social(?string $clientesSql = null): int {
+        $rows = $this->sql->select(Tg6RazonSocial::previewPrincipalSql($this->razon_social_desde(), $clientesSql ?? ''), []);
+        return (int)($rows[0]['por_llenar'] ?? 0);
+    }
+
+    // Da a los clientes sin razón la de más litros desde 2024 (los mixtos). Solo llena NULL. Lanza Exception si falla
+    function fill_principal_razon_social(?string $clientesSql = null): void {
+        $this->sql->query(Tg6RazonSocial::updatePrincipalSql($this->razon_social_desde(), $clientesSql ?? ''));
+    }
+
+    // Razones sociales con al menos un cliente asignado, para el filtro de TG6
+    function razones_sociales(): array {
+        return $this->sql->select(
+            "SELECT DISTINCT e.cod, e.den
+             FROM [TGV2].[dbo].[ClientesTG6] t
+             JOIN [SG12].[dbo].[Empresas] e ON e.cod = t.razon_social_cod
+             ORDER BY e.den", []) ?: [];
+    }
+
     function sync_month(int $fromInt, int $untilInt, int $year, int $month): int {
         $delete = "DELETE FROM [TGV2].[dbo].[ConsumoCreditoDebitoMensual]
                    WHERE [año] = {$year} AND [mes] = {$month} AND [tipo_id] IN (28, 127)";
@@ -245,6 +373,13 @@ class CreDebMensualModel extends Model{
             $this->sql->rollBack();
             throw $e;
         }
+        // Razón social de los clientes nuevos: fuera de la transacción (recorre Despachos, es lenta) y sin
+        // tirar la sincronización si falla; es idempotente (solo llena NULL), se reintenta en la siguiente
+        try {
+            $this->fill_razon_social($monthClients);
+        } catch (Exception $e) {
+            error_log('TG6 razon_social tras sync_month ' . $year . '-' . $month . ': ' . $e->getMessage());
+        }
         return (int)($count[0]['n'] ?? 0);
     }
 
@@ -294,6 +429,8 @@ class CreDebMensualModel extends Model{
                 "Cliente",
                 "lognew",
                 "nombre_asesor",
+                "razon_social_cod",
+                "razon_social",
                 "nombre_zona"
             ],
             $columnData['columns2']
@@ -367,6 +504,8 @@ class CreDebMensualModel extends Model{
                 nombre as Cliente,
                 lognew,
                 nombre_asesor,
+                razon_social_cod,
+                razon_social,
                 nombre_zona,
                   {$columnData['columns']}
             FROM (
@@ -377,11 +516,14 @@ class CreDebMensualModel extends Model{
                     t1.litros,
                     ISNULL(t2.fecha_ingreso, s.lognew) AS lognew,
 					t3.[nombre_asesor],
+					t2.[razon_social_cod],
+					emp.[den] AS razon_social,
 					t4.[nombre_zona]
                 FROM [TGV2].[dbo].[ConsumoCreditoDebitoMensual] t1
                 LEFT JOIN [TGV2].[dbo].[ClientesTG6] t2 on t1.cliente_id = t2.cod
                 LEFT JOIN [SG12].[dbo].[Clientes] s on t1.cliente_id = s.cod
 				LEFT JOIN [TGV2].[dbo].[Asesores] t3 on t2.asesor_id = t3.asesor_id
+				LEFT JOIN [SG12].[dbo].[Empresas] emp on emp.cod = t2.[razon_social_cod]
 				LEFT JOIN [TGV2].[dbo].[Zonas] t4 on t2.[zona_id] = t4.[zona_id]
                 WHERE
                     (t1.año = ".$columnData['currentYear']."  OR t1.año = ".$columnData['previousYear'].")  -- Incluye el año actual y el anterior
@@ -408,7 +550,9 @@ class CreDebMensualModel extends Model{
             [
                 "tc.nombre as Cliente",
 			    "tp.rfc",
-                "tc.ingreso"
+                "tc.ingreso",
+                "tc.razon_social_cod",
+                "emp.den AS razon_social"
 
             ],
             $columnData['columns2']
@@ -455,6 +599,8 @@ class CreDebMensualModel extends Model{
                 END AS MaxValue
             ";
         }
+        $razonRfc = Tg6RazonSocial::razonRfcSql();
+        $joinTipo = Tg6RazonSocial::joinClientesDelTipo((int)$type, 's.cod');
         $query = "
         
         WITH PivotedData AS (
@@ -486,12 +632,16 @@ class CreDebMensualModel extends Model{
         SELECT
 			max(s.den) as nombre,
 			min(ISNULL(t.fecha_ingreso, s.lognew)) as ingreso,
+			-- razón del RFC: la de sus cuentas de este tipo si las asignadas son todas la misma; si difieren, sin asignar
+			{$razonRfc} as razon_social_cod,
 			s.rfc
 			FROM [SG12].[dbo].[Clientes] s
 			LEFT JOIN [TGV2].[dbo].[ClientesTG6] t ON t.cod = s.cod
+			{$joinTipo}
 			WHERE s.cod IN (SELECT cliente_id FROM [TGV2].[dbo].[ConsumoCreditoDebitoMensual])
 			Group by s.rfc
         ) tc on tp.rfc = tc.rfc
+        LEFT JOIN [SG12].[dbo].[Empresas] emp ON emp.cod = tc.razon_social_cod
         order by rfc
         ";
         $params = [];
