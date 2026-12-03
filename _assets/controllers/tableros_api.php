@@ -415,6 +415,22 @@ class tableros_api {
             foreach ($columns as $column) {
                 if (!is_string($column) || mb_strlen($column) > 200) throw new TablerosApiException('validation', 'El nombre de una columna no es válido.', 422);
             }
+            $columnMeta = is_array($input['column_meta'] ?? null) ? array_slice($input['column_meta'], 0, count($columns)) : [];
+            $rowGroups = is_array($input['row_groups'] ?? null) ? $input['row_groups'] : [];
+            $safeMeta = [];
+            foreach ($columns as $index => $_column) {
+                $meta = is_array($columnMeta[$index] ?? null) ? $columnMeta[$index] : [];
+                $options = is_array($meta['options'] ?? null) ? $meta['options'] : [];
+                $safeOptions = [];
+                foreach (array_slice($options, 0, 100) as $option) {
+                    if (!is_array($option)) continue;
+                    $value = $option['value'] ?? $option['id'] ?? $option['name'] ?? $option['label'] ?? null;
+                    $label = $option['label'] ?? $option['name'] ?? $option['value'] ?? $option['id'] ?? null;
+                    if (!is_scalar($value) || !is_scalar($label)) continue;
+                    $safeOptions[] = ['value' => mb_substr((string)$value, 0, 200), 'label' => mb_substr((string)$label, 0, 200), 'color' => $this->exportSafeColor($option['color'] ?? null)];
+                }
+                $safeMeta[] = ['type' => mb_substr((string)($meta['type'] ?? ''), 0, 40), 'options' => $safeOptions];
+            }
             $spreadsheet = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
             $sheet = $spreadsheet->getActiveSheet();
             $sheet->setTitle('Seleccionados');
@@ -430,22 +446,44 @@ class tableros_api {
             $sheet->mergeCells("A2:{$lastColumn}2");
             $sheet->setCellValue('A2', count($rows) . ' elementos seleccionados · Exportado ' . date('d/m/Y'));
             $sheet->getStyle('A2')->getFont()->getColor()->setARGB('FF607789');
-            $headerRow = 4;
-            foreach ($columns as $index => $column) {
-                $columnLetter = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($index + 1);
-                $sheet->setCellValue($columnLetter . $headerRow, $column);
-                $sheet->getColumnDimensionByColumn($index + 1)->setWidth(min(38, max(16, mb_strlen($column) + 3)));
-            }
-            $sheet->getStyle("A{$headerRow}:{$lastColumn}{$headerRow}")->applyFromArray([
-                'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
-                'fill' => ['fillType' => \PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID, 'startColor' => ['rgb' => '174A70']],
-                'alignment' => ['vertical' => \PhpOffice\PhpSpreadsheet\Style\Alignment::VERTICAL_CENTER, 'wrapText' => true],
-                'borders' => ['allBorders' => ['borderStyle' => \PhpOffice\PhpSpreadsheet\Style\Border::BORDER_THIN, 'color' => ['rgb' => 'C9D7E2']]],
-            ]);
-            $sheet->getRowDimension($headerRow)->setRowHeight(30);
+            $writeHeader = function (int $row) use ($columns, $lastColumn, $sheet): void {
+                foreach ($columns as $index => $column) {
+                    $columnLetter = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($index + 1);
+                    $sheet->setCellValue($columnLetter . $row, $column);
+                    $sheet->getColumnDimensionByColumn($index + 1)->setWidth(min(38, max(16, mb_strlen($column) + 3)));
+                }
+                $sheet->getStyle("A{$row}:{$lastColumn}{$row}")->applyFromArray([
+                    'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
+                    'fill' => ['fillType' => \PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID, 'startColor' => ['rgb' => '174A70']],
+                    'alignment' => ['vertical' => \PhpOffice\PhpSpreadsheet\Style\Alignment::VERTICAL_CENTER, 'wrapText' => true],
+                    'borders' => ['allBorders' => ['borderStyle' => \PhpOffice\PhpSpreadsheet\Style\Border::BORDER_THIN, 'color' => ['rgb' => 'C9D7E2']]],
+                ]);
+                $sheet->getRowDimension($row)->setRowHeight(30);
+            };
+            $excelRow = 4;
+            $lastWrittenDataRow = 3;
+            $headerRow = 3;
+            $previousGroup = "\0";
             foreach ($rows as $rowIndex => $row) {
                 if (!is_array($row) || count($row) !== count($columns)) throw new TablerosApiException('validation', 'Los datos de la selección no coinciden con sus columnas.', 422);
-                $excelRow = $headerRow + 1 + $rowIndex;
+                $groupEntry = $rowGroups[$rowIndex] ?? '';
+                $groupName = is_array($groupEntry) ? (string)($groupEntry['name'] ?? '') : (is_scalar($groupEntry) ? (string)$groupEntry : '');
+                if ($groupName !== $previousGroup) {
+                    $sheet->mergeCells("A{$excelRow}:{$lastColumn}{$excelRow}");
+                    $sheet->setCellValueExplicit("A{$excelRow}", mb_substr($groupName !== '' ? $groupName : 'Sin grupo', 0, 200), \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
+                    $groupColor = is_array($groupEntry) ? $this->exportSafeColor($groupEntry['color'] ?? null) : null;
+                    $sheet->getStyle("A{$excelRow}:{$lastColumn}{$excelRow}")->applyFromArray([
+                        'font' => ['bold' => true, 'color' => ['rgb' => '174A70']],
+                        'fill' => ['fillType' => \PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID, 'startColor' => ['rgb' => $groupColor ?? 'E8F1F7']],
+                        'alignment' => ['vertical' => \PhpOffice\PhpSpreadsheet\Style\Alignment::VERTICAL_CENTER],
+                    ]);
+                    $sheet->getRowDimension($excelRow)->setRowHeight(22);
+                    $excelRow++;
+                    $writeHeader($excelRow);
+                    $headerRow = $excelRow;
+                    $excelRow++;
+                    $previousGroup = $groupName;
+                }
                 foreach (array_values($row) as $columnIndex => $cell) {
                     $cellRef = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($columnIndex + 1) . $excelRow;
                     if (is_array($cell) && isset($cell['url'], $cell['text']) && is_string($cell['url']) && is_string($cell['text'])) {
@@ -461,24 +499,23 @@ class tableros_api {
                         $sheet->getCell($cellRef)->getHyperlink()->setUrl($url);
                         $sheet->getStyle($cellRef)->getFont()->applyFromArray(['color' => ['rgb' => '1769AA'], 'underline' => true]);
                     } else {
-                        $value = is_scalar($cell) ? (string)$cell : '';
+                        $meta = $safeMeta[$columnIndex] ?? ['type' => '', 'options' => []];
+                        $value = $this->exportBoardCellValue($cell, $meta['type'], ['options' => $meta['options']]);
                         $sheet->setCellValueExplicit($cellRef, mb_substr($value, 0, 32000), \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
+                        $option = $this->exportBoardOptionForValue($cell, $meta['options']);
+                        if ($option !== null && $option['color'] !== null) {
+                            $sheet->getStyle($cellRef)->getFill()->setFillType(\PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID)->getStartColor()->setRGB($option['color']);
+                        }
                     }
                 }
+                $sheet->getStyle("A{$excelRow}:{$lastColumn}{$excelRow}")->applyFromArray([
+                    'alignment' => ['vertical' => \PhpOffice\PhpSpreadsheet\Style\Alignment::VERTICAL_TOP, 'wrapText' => true],
+                    'borders' => ['allBorders' => ['borderStyle' => \PhpOffice\PhpSpreadsheet\Style\Border::BORDER_THIN, 'color' => ['rgb' => 'C9D7E2']]],
+                ]);
+                $lastWrittenDataRow = $excelRow;
+                $excelRow++;
             }
-            $lastDataRow = $headerRow + count($rows);
-            $dataRange = "A" . ($headerRow + 1) . ":{$lastColumn}{$lastDataRow}";
-            $sheet->getStyle($dataRange)->applyFromArray([
-                'alignment' => ['vertical' => \PhpOffice\PhpSpreadsheet\Style\Alignment::VERTICAL_TOP, 'wrapText' => true],
-                'borders' => ['allBorders' => ['borderStyle' => \PhpOffice\PhpSpreadsheet\Style\Border::BORDER_THIN, 'color' => ['rgb' => 'C9D7E2']]],
-            ]);
-            for ($rowIndex = 1; $rowIndex < count($rows); $rowIndex += 2) {
-                $stripeRow = $headerRow + 1 + $rowIndex;
-                $sheet->getStyle("A{$stripeRow}:{$lastColumn}{$stripeRow}")->getFill()
-                    ->setFillType(\PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID)->getStartColor()->setRGB('F1F6FA');
-            }
-            $sheet->freezePane('A5');
-            $sheet->setAutoFilter("A{$headerRow}:{$lastColumn}{$lastDataRow}");
+            $sheet->freezePane('A6');
             $safeName = preg_replace('/[^A-Za-z0-9._-]+/', '-', $boardName) ?: 'tablero';
             if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
             header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
@@ -494,6 +531,272 @@ class tableros_api {
             error_log('Tableros Excel export error: ' . $e->getMessage());
             $this->sendJson(500, ['success' => false, 'code' => 'server', 'message' => 'Ocurrió un error al generar el archivo de Excel.']);
         }
+    }
+
+    public function export_board(): void {
+        try {
+            $userId = $this->currentUserId();
+            if (strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
+                throw new TablerosApiException('validation', 'Método HTTP no permitido para esta operación.', 422);
+            }
+            $this->initializeServices();
+            $input = $this->readInput();
+            if (!isset($input['csrf_token']) && isset($input['_csrf']) && is_string($input['_csrf'])) {
+                $input['csrf_token'] = $input['_csrf'];
+            }
+            $this->verifyCsrf($input);
+            if (!$this->access->userIsActive($userId) || !$this->access->hasGlobalPermission('access')) {
+                throw new TablerosApiException('forbidden', 'No tienes permiso para esta operación.', 403);
+            }
+            $boardId = $this->positiveInt($input['board_id'] ?? null, 'board_id');
+            $this->requireBoardRole($boardId, ['owner', 'designer', 'editor', 'contributor', 'viewer']);
+            $data = $this->model->getBoardData($boardId, $userId);
+            $boardName = (string)($data['board']['name'] ?? 'Tablero');
+            $columns = array_values(array_filter(
+                $data['columns'] ?? [],
+                static fn(array $column): bool => !in_array((string)($column['type'] ?? ''), ['subtasks', 'dependency'], true)
+            ));
+            $items = array_values($data['items'] ?? []);
+            $exportColumns = ['Elemento'];
+            foreach ($columns as $column) $exportColumns[] = (string)($column['name'] ?? 'Columna');
+            $itemCount = count($items);
+            $columnCount = count($exportColumns);
+            $activeGroupIds = [];
+            foreach ($data['groups'] ?? [] as $group) $activeGroupIds[(string)($group['id'] ?? '')] = true;
+            $hasOrphanItems = false;
+            foreach ($items as $item) {
+                if (!isset($activeGroupIds[(string)($item['group_id'] ?? '')])) { $hasOrphanItems = true; break; }
+            }
+            $sectionCount = count($data['groups'] ?? []) + ($hasOrphanItems ? 1 : 0);
+            if ($columnCount > 16384 || $itemCount + ($sectionCount * 2) + 4 > 1048576) {
+                throw new TablerosApiException('validation', 'El tablero supera el máximo de filas o columnas admitido por Excel.', 422);
+            }
+
+            $groupsById = [];
+            foreach ($data['groups'] ?? [] as $group) $groupsById[(string)$group['id']] = ['name' => (string)($group['name'] ?? ''), 'color' => $this->exportSafeColor($group['color'] ?? null)];
+            $peopleColumnIds = [];
+            foreach ($columns as $column) {
+                if (in_array((string)($column['type'] ?? ''), ['people', 'person'], true)) $peopleColumnIds[(string)$column['id']] = true;
+            }
+            $assignedUserIds = [];
+            foreach ($items as $item) {
+                foreach ($peopleColumnIds as $columnId => $_) {
+                    $this->collectExportUserIds($item['cells'][$columnId] ?? null, $assignedUserIds);
+                }
+            }
+            $peopleNames = [];
+            foreach (array_chunk(array_map('intval', array_keys($assignedUserIds)), 100) as $userIdChunk) {
+                foreach ($this->access->activeUsersForBoard($boardId, '', $userIdChunk) as $user) {
+                    $peopleNames[(string)$user['id']] = (string)$user['name'];
+                }
+            }
+            $groupOrder = [];
+            foreach ($data['groups'] ?? [] as $index => $group) $groupOrder[(string)$group['id']] = $index;
+            usort($items, static function (array $left, array $right) use ($groupOrder): int {
+                $groupCompare = ($groupOrder[(string)($left['group_id'] ?? '')] ?? PHP_INT_MAX) <=> ($groupOrder[(string)($right['group_id'] ?? '')] ?? PHP_INT_MAX);
+                if ($groupCompare !== 0) return $groupCompare;
+                $sortCompare = (int)($left['sort_order'] ?? 0) <=> (int)($right['sort_order'] ?? 0);
+                return $sortCompare !== 0 ? $sortCompare : ((int)$left['id'] <=> (int)$right['id']);
+            });
+
+            $spreadsheet = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
+            $sheet = $spreadsheet->getActiveSheet();
+            $sheet->setTitle('Tablero completo');
+            $lastColumn = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($columnCount);
+            $sheet->mergeCells("A1:{$lastColumn}1");
+            $sheet->setCellValue('A1', $boardName);
+            $sheet->getStyle('A1')->applyFromArray([
+                'font' => ['bold' => true, 'size' => 18, 'color' => ['rgb' => '174A70']],
+                'alignment' => ['vertical' => \PhpOffice\PhpSpreadsheet\Style\Alignment::VERTICAL_CENTER],
+            ]);
+            $sheet->getRowDimension(1)->setRowHeight(32);
+            $sheet->mergeCells("A2:{$lastColumn}2");
+            $sheet->setCellValue('A2', $itemCount . ' elementos · Exportado ' . date('d/m/Y'));
+            $sheet->getStyle('A2')->getFont()->getColor()->setARGB('FF607789');
+            $writeHeader = function (int $row) use ($exportColumns, $lastColumn, $sheet): void {
+                foreach ($exportColumns as $index => $columnName) {
+                    $columnLetter = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($index + 1);
+                    $sheet->setCellValue($columnLetter . $row, $columnName);
+                    $sheet->getColumnDimensionByColumn($index + 1)->setWidth(min(38, max(16, mb_strlen($columnName) + 3)));
+                }
+                $sheet->getStyle("A{$row}:{$lastColumn}{$row}")->applyFromArray([
+                    'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
+                    'fill' => ['fillType' => \PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID, 'startColor' => ['rgb' => '174A70']],
+                    'alignment' => ['vertical' => \PhpOffice\PhpSpreadsheet\Style\Alignment::VERTICAL_CENTER, 'wrapText' => true],
+                    'borders' => ['allBorders' => ['borderStyle' => \PhpOffice\PhpSpreadsheet\Style\Border::BORDER_THIN, 'color' => ['rgb' => 'C9D7E2']]],
+                ]);
+                $sheet->getRowDimension($row)->setRowHeight(30);
+            };
+            $itemsByGroup = [];
+            foreach ($items as $item) $itemsByGroup[(string)($item['group_id'] ?? '')][] = $item;
+            $knownGroupIds = array_fill_keys(array_keys($groupsById), true);
+            $unassignedItems = [];
+            foreach ($itemsByGroup as $groupId => $groupItems) {
+                if (!isset($knownGroupIds[$groupId])) array_push($unassignedItems, ...$groupItems);
+            }
+            $exportGroups = array_values($data['groups'] ?? []);
+            if ($unassignedItems) {
+                $exportGroups[] = ['id' => '__export_unassigned__', 'name' => 'Sin grupo', 'color' => null];
+                $itemsByGroup['__export_unassigned__'] = $unassignedItems;
+            }
+            $excelRow = 4;
+            $headerRow = 3;
+            foreach ($exportGroups as $group) {
+                $groupId = (string)($group['id'] ?? '');
+                $groupInfo = $groupsById[$groupId] ?? ['name' => 'Sin grupo', 'color' => null];
+                $sheet->mergeCells("A{$excelRow}:{$lastColumn}{$excelRow}");
+                $sheet->setCellValueExplicit("A{$excelRow}", mb_substr($groupInfo['name'] !== '' ? $groupInfo['name'] : 'Sin grupo', 0, 200), \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
+                $sheet->getStyle("A{$excelRow}:{$lastColumn}{$excelRow}")->applyFromArray([
+                    'font' => ['bold' => true, 'color' => ['rgb' => '174A70']],
+                    'fill' => ['fillType' => \PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID, 'startColor' => ['rgb' => $groupInfo['color'] ?? 'E8F1F7']],
+                    'alignment' => ['vertical' => \PhpOffice\PhpSpreadsheet\Style\Alignment::VERTICAL_CENTER],
+                ]);
+                $sheet->getRowDimension($excelRow)->setRowHeight(22);
+                $excelRow++;
+                $writeHeader($excelRow);
+                $headerRow = $excelRow;
+                $excelRow++;
+                foreach ($itemsByGroup[$groupId] ?? [] as $item) {
+                    $rowValues = [(string)($item['name'] ?? '')];
+                    foreach ($columns as $column) {
+                        $value = $item['cells'][(string)$column['id']] ?? null;
+                        $rowValues[] = $this->exportBoardCellValue($value, (string)($column['type'] ?? ''), $column['options'] ?? [], $peopleNames);
+                    }
+                    foreach ($rowValues as $columnIndex => $value) {
+                        $cellRef = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($columnIndex + 1) . $excelRow;
+                        $sheet->setCellValueExplicit($cellRef, mb_substr((string)$value, 0, 32000), \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
+                        $option = $this->exportBoardOptionForValue($item['cells'][(string)($columns[$columnIndex - 1]['id'] ?? '')] ?? null, $columnIndex > 0 ? ($columns[$columnIndex - 1]['options']['options'] ?? $columns[$columnIndex - 1]['options'] ?? []) : []);
+                        if ($columnIndex > 0 && $option !== null && $option['color'] !== null) $sheet->getStyle($cellRef)->getFill()->setFillType(\PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID)->getStartColor()->setRGB($option['color']);
+                    }
+                    $sheet->getStyle("A{$excelRow}:{$lastColumn}{$excelRow}")->applyFromArray([
+                        'alignment' => ['vertical' => \PhpOffice\PhpSpreadsheet\Style\Alignment::VERTICAL_TOP, 'wrapText' => true],
+                        'borders' => ['allBorders' => ['borderStyle' => \PhpOffice\PhpSpreadsheet\Style\Border::BORDER_THIN, 'color' => ['rgb' => 'C9D7E2']]],
+                    ]);
+                    $excelRow++;
+                }
+            }
+            $lastDataRow = max($headerRow, $excelRow - 1);
+            $sheet->freezePane('A6');
+            $safeName = preg_replace('/[^A-Za-z0-9._-]+/', '-', $boardName) ?: 'tablero';
+            if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
+            header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+            header('Content-Disposition: ' . $this->contentDisposition($safeName . '-completo.xlsx'));
+            header('X-Content-Type-Options: nosniff');
+            header('Cache-Control: private, no-store, max-age=0');
+            (new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($spreadsheet))->save('php://output');
+            $spreadsheet->disconnectWorksheets();
+            exit;
+        } catch (TablerosApiException $e) {
+            $this->sendJson($e->httpStatus, ['success' => false, 'code' => $e->apiCode, 'message' => $e->getMessage()]);
+        } catch (Throwable $e) {
+            error_log('Tableros full-board Excel export error: ' . $e->getMessage());
+            $this->sendJson(500, ['success' => false, 'code' => 'server', 'message' => 'Ocurrió un error al generar el archivo de Excel.']);
+        }
+    }
+
+    private function collectExportUserIds($value, array &$ids): void {
+        if (is_array($value)) {
+            foreach ($value as $entry) $this->collectExportUserIds($entry, $ids);
+            return;
+        }
+        if ((is_int($value) || (is_string($value) && ctype_digit($value))) && (int)$value > 0) $ids[(string)(int)$value] = true;
+    }
+
+    private function exportBoardCellValue($value, string $type, array $options = [], array $peopleNames = []): string {
+        if ($value === null) return '';
+        if (is_string($value)) {
+            $decoded = json_decode($value, true);
+            if (json_last_error() === JSON_ERROR_NONE && is_array($decoded)) $value = $decoded;
+        }
+        if (in_array($type, ['status', 'dropdown', 'tags', 'tag'], true)) {
+            $storedValues = is_array($value) ? array_map('strval', array_values($value)) : (is_scalar($value) ? [(string)$value] : []);
+            $labels = [];
+            foreach (['options', 'values', 'statuses', 'choices', 'labels'] as $optionKey) {
+                if (!isset($options[$optionKey]) || !is_array($options[$optionKey])) continue;
+                foreach ($storedValues as $stored) {
+                    foreach ($options[$optionKey] as $option) {
+                        $optionValue = is_array($option) ? ($option['value'] ?? $option['id'] ?? $option['name'] ?? $option['label'] ?? null) : $option;
+                        $optionLabel = is_array($option) ? ($option['label'] ?? $option['name'] ?? $option['value'] ?? $option['id'] ?? null) : $option;
+                        if (is_scalar($optionValue) && is_scalar($optionLabel) && (string)$optionValue === $stored) { $labels[] = (string)$optionLabel; break; }
+                    }
+                }
+                break;
+            }
+            if ($labels) return implode(', ', array_unique($labels));
+        }
+        if ($type === 'file') {
+            $entries = is_array($value) ? ($value['files'] ?? (array_is_list($value) ? $value : [$value])) : [];
+            $names = [];
+            foreach ($entries as $entry) {
+                if (!is_array($entry)) continue;
+                $name = $entry['original_name'] ?? $entry['name'] ?? $entry['file_name'] ?? $entry['filename'] ?? null;
+                if (is_string($name) && $name !== '') $names[] = $name;
+            }
+            return implode(', ', $names);
+        }
+        if (is_scalar($value)) {
+            if (in_array($type, ['people', 'person'], true) && (is_int($value) || (is_string($value) && ctype_digit($value)))) {
+                $userKey = (string)(int)$value;
+                return $peopleNames[$userKey] ?? ('Usuario #' . $userKey);
+            }
+            return is_bool($value) ? ($value ? 'Sí' : 'No') : (string)$value;
+        }
+        if (!is_array($value)) return '';
+        if (array_is_list($value)) {
+            $parts = [];
+            foreach ($value as $entry) $parts[] = $this->exportBoardCellValue($entry, $type, $options, $peopleNames);
+            return implode(', ', array_filter($parts, static fn(string $part): bool => $part !== ''));
+        }
+        if (in_array($type, ['people', 'person'], true)) {
+            $userId = $value['user_id'] ?? $value['userId'] ?? $value['id'] ?? null;
+            if (is_int($userId) || (is_string($userId) && ctype_digit($userId))) {
+                $userKey = (string)(int)$userId;
+                return $peopleNames[$userKey] ?? ('Usuario #' . $userKey);
+            }
+        }
+        foreach (['label', 'name', 'text', 'value', 'email', 'title'] as $key) {
+            if (isset($value[$key]) && is_scalar($value[$key])) return (string)$value[$key];
+        }
+        $parts = [];
+        foreach ($value as $entry) {
+            $part = $this->exportBoardCellValue($entry, $type, $options, $peopleNames);
+            if ($part !== '') $parts[] = $part;
+        }
+        return implode(', ', array_unique($parts));
+    }
+
+    private function exportSafeColor($color): ?string {
+        if (!is_string($color)) return null;
+        $color = ltrim(trim($color), '#');
+        return preg_match('/^[0-9A-Fa-f]{6}$/', $color) ? strtoupper($color) : null;
+    }
+
+    private function exportBoardOptionForValue($value, array $options): ?array {
+        if (is_string($value)) {
+            $decoded = json_decode($value, true);
+            if (json_last_error() === JSON_ERROR_NONE && is_array($decoded)) $value = $decoded;
+        }
+        $values = [];
+        $collect = static function ($entry) use (&$collect, &$values): void {
+            if (is_array($entry)) { foreach ($entry as $nested) $collect($nested); }
+            elseif (is_scalar($entry)) $values[] = (string)$entry;
+        };
+        $collect($value);
+        $optionLists = [];
+        foreach (['options', 'values', 'statuses', 'choices', 'labels'] as $key) {
+            if (isset($options[$key]) && is_array($options[$key])) $optionLists[] = $options[$key];
+        }
+        if (!$optionLists && array_is_list($options)) $optionLists[] = $options;
+        foreach ($optionLists as $optionList) {
+            foreach ($values as $stored) foreach ($optionList as $option) {
+                if (!is_array($option)) continue;
+                $candidate = $option['value'] ?? $option['id'] ?? $option['name'] ?? $option['label'] ?? null;
+                if (is_scalar($candidate) && (string)$candidate === $stored) {
+                    return ['color' => $this->exportSafeColor($option['color'] ?? null)];
+                }
+            }
+        }
+        return null;
     }
 
     public function thumbnail_file($id): void {

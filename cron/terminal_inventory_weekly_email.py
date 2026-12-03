@@ -23,6 +23,7 @@ from email.message import EmailMessage
 from html import escape
 import os
 from pathlib import Path
+import re
 import smtplib
 import sys
 from zoneinfo import ZoneInfo
@@ -40,8 +41,11 @@ LOCAL_TIMEZONE = ZoneInfo("America/Ojinaga")
 
 
 def station_display_name(name: object, code: object = None) -> str:
-    """Devuelve el alias de presentación sin cambiar el nombre almacenado."""
-    return "19 Independencia" if str(code) == "3" else str(name or "—")
+    """Devuelve el nombre de estación sin dígitos ni códigos numéricos."""
+    display_name = "Independencia" if str(code) == "3" else str(name or "—")
+    display_name = re.sub(r"\d+", "", display_name)
+    display_name = re.sub(r"\(\s*\)|\[\s*\]|\{\s*\}", "", display_name)
+    return re.sub(r"\s+", " ", display_name).strip(" -–—,;:") or "—"
 
 
 def load_env_file() -> None:
@@ -383,7 +387,7 @@ def render_internal_html(summary: list[dict[str, object]], rows: list[dict[str, 
 
     summary.sort(key=coverage_sort_key)
     summary_rows = []
-    total_stock = total_damaged = total_working = total_missing = 0
+    total_stock = total_damaged = total_working = 0
     incidents_by_station: dict[str, list[dict[str, object]]] = {}
     for incident in rows:
         incidents_by_station.setdefault(station_display_name(incident.get("estacion_nombre"), incident.get("estacion_codigo")), []).append(incident)
@@ -391,7 +395,6 @@ def render_internal_html(summary: list[dict[str, object]], rows: list[dict[str, 
         stock = int(row.get("stock") or 0)
         damaged = int(row.get("danadas") or 0)
         working = max(0, stock - damaged)
-        missing = max(0, damaged - int(row.get("open_count") or 0))
         coverage_value = working / stock * 100 if stock else None
         coverage = f"{coverage_value:.0f}%" if coverage_value is not None else "—"
         if coverage_value is None:
@@ -404,7 +407,7 @@ def render_internal_html(summary: list[dict[str, object]], rows: list[dict[str, 
             coverage_color, coverage_text = "#f4b183", "#7f3f00"
         else:
             coverage_color, coverage_text = "#ffc7ce", "#9c0006"
-        total_stock += stock; total_damaged += damaged; total_working += working; total_missing += missing
+        total_stock += stock; total_damaged += damaged; total_working += working
         background = "#ffffff" if index % 2 == 0 else "#dff3fb"
         station = station_display_name(row.get("estacion_nombre"), row.get("estacion_codigo"))
         station_label = escape(station)
@@ -421,11 +424,11 @@ def render_internal_html(summary: list[dict[str, object]], rows: list[dict[str, 
             f'<tr style="background:{background};border-bottom:1px solid #9bd5e8">'
             f'<td style="padding:5px 8px;color:#123f66">{station_label}</td>'
             f'<td style="padding:5px 8px;text-align:center">{stock}</td><td style="padding:5px 8px;text-align:center">{damaged}</td>'
-            f'<td style="padding:5px 8px;text-align:center">{working}</td><td style="padding:5px 8px;text-align:center;color:#d71920;font-weight:700">{missing}</td>'
+            f'<td style="padding:5px 8px;text-align:center">{working}</td>'
             f'<td style="padding:5px 8px;text-align:center;background:{coverage_color};color:{coverage_text};font-weight:700">{coverage}</td></tr>'
         )
     total_coverage = f"{(total_working / total_stock * 100):.0f}%" if total_stock else "—"
-    summary_rows.append(f'<tr style="background:#ffffff;font-weight:700;border-top:2px solid #1583bd"><td style="padding:5px 8px">Total</td><td style="padding:5px 8px;text-align:center">{total_stock}</td><td style="padding:5px 8px;text-align:center">{total_damaged}</td><td style="padding:5px 8px;text-align:center">{total_working}</td><td style="padding:5px 8px;text-align:center;color:#d71920">{total_missing}</td><td style="padding:5px 8px;text-align:center">{total_coverage}</td></tr>')
+    summary_rows.append(f'<tr style="background:#ffffff;font-weight:700;border-top:2px solid #1583bd"><td style="padding:5px 8px">Total</td><td style="padding:5px 8px;text-align:center">{total_stock}</td><td style="padding:5px 8px;text-align:center">{total_damaged}</td><td style="padding:5px 8px;text-align:center">{total_working}</td><td style="padding:5px 8px;text-align:center">{total_coverage}</td></tr>')
 
     grouped: dict[str, list[dict[str, object]]] = {}
     for row in rows:
@@ -444,7 +447,7 @@ def render_internal_html(summary: list[dict[str, object]], rows: list[dict[str, 
         color = "#d71920" if critical else "#a56a00"
         assigned_table.append(f'<tr style="background:{background};color:{color}"><td style="padding:11px 10px">{escape(responsable)}</td><td style="padding:11px 10px;text-align:center">{between_7_14}</td><td style="padding:11px 10px;text-align:center">{over_two_weeks}</td><td style="padding:11px 10px;text-align:center">{urgency:.2f}%</td></tr>')
     sent = sent_at.strftime("%d/%m/%Y %H:%M")
-    return f'''<!doctype html><html lang="es"><body style="margin:0;padding:18px;background:#ffffff;font-family:Arial,sans-serif;color:#173b59"><div style="max-width:900px;margin:0 auto"><div style="background:#28587c;color:#fff;text-align:center;padding:4px 8px;font-size:19px;font-weight:700">UROVO — Control de Inventario de Terminales</div><p style="font-size:12px;color:#687887">Reporte enviado el {sent}. El stock corresponde a la configuración vigente; funcionando = stock menos dañadas. Haz clic en el nombre de una estación para abrir directamente su reporte y consultar UROVO/Verifone.</p><table style="border-collapse:collapse;width:100%;font-size:12px;border:1px solid #9bd5e8"><thead><tr style="background:#377dc5;color:#fff"><th style="padding:7px 8px;text-align:left">Estación</th><th style="padding:7px 8px">Stock</th><th style="padding:7px 8px">Dañadas</th><th style="padding:7px 8px">Funcionando</th><th style="padding:7px 8px">Faltante</th><th style="padding:7px 8px">Cobertura</th></tr></thead><tbody>{"".join(summary_rows)}</tbody></table><h2 style="margin:24px 0 8px;color:#28587c;font-size:18px">Estadísticas por Técnico TI</h2><table style="border-collapse:collapse;width:100%;font-size:12px"><thead><tr style="border-bottom:1px solid #d8d8d8"><th style="padding:9px 10px;text-align:left">Técnico TI</th><th style="padding:9px 10px">Tickets Sin Atención Entre 7 y 14 Días</th><th style="padding:9px 10px">Tickets Sin Atención Con Mas De Dos Semanas</th><th style="padding:9px 10px">% Urgencia</th></tr></thead><tbody>{"".join(assigned_table) or '<tr><td colspan="4" style="padding:16px;text-align:center">No hay tickets abiertos.</td></tr>'}</tbody></table></div></body></html>'''
+    return f'''<!doctype html><html lang="es"><body style="margin:0;padding:18px;background:#ffffff;font-family:Arial,sans-serif;color:#173b59"><div style="max-width:900px;margin:0 auto"><div style="background:#28587c;color:#fff;text-align:center;padding:4px 8px;font-size:19px;font-weight:700">UROVO — Control de Inventario de Terminales</div><p style="font-size:12px;color:#687887">Reporte enviado el {sent}. El stock corresponde a la configuración vigente; funcionando = stock menos dañadas. Haz clic en el nombre de una estación para abrir directamente su reporte y consultar UROVO/Verifone.</p><table style="border-collapse:collapse;width:100%;font-size:12px;border:1px solid #9bd5e8"><thead><tr style="background:#377dc5;color:#fff"><th style="padding:7px 8px;text-align:left">Estación</th><th style="padding:7px 8px">Stock</th><th style="padding:7px 8px">Dañadas</th><th style="padding:7px 8px">Funcionando</th><th style="padding:7px 8px">Cobertura</th></tr></thead><tbody>{"".join(summary_rows)}</tbody></table><h2 style="margin:24px 0 8px;color:#28587c;font-size:18px">Estadísticas por Técnico TI</h2><table style="border-collapse:collapse;width:100%;font-size:12px"><thead><tr style="border-bottom:1px solid #d8d8d8"><th style="padding:9px 10px;text-align:left">Técnico TI</th><th style="padding:9px 10px">Tickets Sin Atención Entre 7 y 14 Días</th><th style="padding:9px 10px">Tickets Sin Atención Con Mas De Dos Semanas</th><th style="padding:9px 10px">% Urgencia</th></tr></thead><tbody>{"".join(assigned_table) or '<tr><td colspan="4" style="padding:16px;text-align:center">No hay tickets abiertos.</td></tr>'}</tbody></table></div></body></html>'''
 
 
 def send_internal_email(to: list[str], summary: list[dict[str, object]], rows: list[dict[str, object]], sent_at: datetime, dry_run: bool) -> None:
