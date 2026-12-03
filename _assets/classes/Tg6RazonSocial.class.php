@@ -16,7 +16,10 @@ final class Tg6RazonSocial
 
     /** Nombres cortos para mostrar en pantalla (cod de SG12.dbo.Empresas => nombre). La BD conserva el nombre completo. */
     private const NOMBRES_CORTOS = [
+        10 => 'Custodia',        // ESTACION CUSTODIA
+        11 => 'SYC',             // Servicio SYC S.A. de C.V.
         14 => 'Clara',           // DISTRIBUIDORA CLARA
+        15 => 'Jarudo',          // SERVICIO EL JARUDO
         16 => 'Gasomex',         // DISTRIBUIDORA GASO MEX
         17 => 'VILLA AHUMADA',   // GASOLINERA VILLA AHUMADA
         18 => 'El Castaño',      // SERVICIOS GASOLINEROS EL CASTAÑO

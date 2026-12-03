@@ -51,6 +51,9 @@ check('VILLA AHUMADA (cod 17)', Tg6RazonSocial::nombreCorto(17, 'GASOLINERA VILL
 check('El Castaño (cod 18)', Tg6RazonSocial::nombreCorto(18, 'SERVICIOS GASOLINEROS EL CASTAÑO') === 'El Castaño');
 check('Gasomex (cod 16)', Tg6RazonSocial::nombreCorto(16, 'DISTRIBUIDORA GASO MEX') === 'Gasomex');
 check('Clara (cod 14)', Tg6RazonSocial::nombreCorto(14, 'DISTRIBUIDORA CLARA') === 'Clara');
+check('Jarudo (cod 15)', Tg6RazonSocial::nombreCorto(15, 'SERVICIO EL JARUDO') === 'Jarudo');
+check('SYC (cod 11)', Tg6RazonSocial::nombreCorto(11, 'Servicio SYC S.A. de C.V.') === 'SYC');
+check('Custodia (cod 10)', Tg6RazonSocial::nombreCorto(10, 'ESTACION CUSTODIA') === 'Custodia');
 check('sin nombre corto devuelve el de la BD', Tg6RazonSocial::nombreCorto(1, 'DIAZ GAS') === 'DIAZ GAS');
 check('código como texto también (llega así de la BD)', Tg6RazonSocial::nombreCorto('21', 'x') === 'TSA');
 check('sin razón devuelve vacío', Tg6RazonSocial::nombreCorto(null, null) === '');
