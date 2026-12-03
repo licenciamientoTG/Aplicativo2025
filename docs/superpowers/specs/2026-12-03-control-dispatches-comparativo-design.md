@@ -1,7 +1,8 @@
-# Pestaña "Comparativo" en /income/control_dispatches — diseño (v2)
+# Pestaña "Comparativo" en /income/control_dispatches — diseño (v3)
 
 Fecha: 2026-12-03 · Estado: para aprobación · Tamaño: proyecto
 v2: rehecho tras revisar el ApiER (código y servidor 192.168.0.109) y probar la consulta real.
+v3: decisión del usuario (2026-12-03): **se construye en el ApiER del 109**; esta noche se amplían sus características (RAM a 16 GB; disco por revisar). Se estudió montar una API nueva en el 192.168.0.3 (Windows/IIS); queda como alternativa futura, ver "Alternativas".
 
 ## Intención
 
@@ -58,11 +59,17 @@ Que corporativo y estación calculen "facturado" con reglas distintas a las de l
 
 La consulta de la estación **vía `OPENQUERY` desde `192.168.0.6`**, para Gemela Grande del 1 al 7 de nov, devolvió **6,950 filas en 0.2 s** (la conexión directa tardó 2.6 s) y la clasificación coincide exactamente con la tabla de arriba. La consulta interna mide ~520 caracteres (límite de `OPENQUERY`: 8,000), así que hay margen; los campos con formato (folio, fecha) se resuelven en Python para no inflarla.
 
-## Restricciones del servidor 109
+## Restricciones del servidor 109 (hoy y tras la mejora de esta noche)
 
 - 4 CPU y 3.9 GB de RAM con ~1.7 GB libres; un proceso de Apache ya usa ~700 MB.
-- `apire_app` (mod_wsgi, puerto 82) corre con **un proceso de daemon** y los hilos por defecto: un trabajo largo dentro de la petición ocuparía el único daemon y moriría con cada `reload` del deploy.
+- `apire_app` (mod_wsgi, puerto 82) corre con **un proceso de daemon** y los hilos por defecto. Como el trabajo corre en un proceso aparte, el daemon solo atiende las llamadas cortas (iniciar, estado, descargar) y **no hace falta tocar la configuración de Apache**.
+- **Mejora acordada:** RAM a 16 GB esta noche (la VM se reinicia). El disco (`/` al 84 %, 10 GB libres) se revisa aparte; la limpieza a 7 días y los Excel pequeños lo cuidan mientras tanto. Con 16 GB el tope de hilos pasa a ser configurable (por defecto 8) y se permite 1 trabajo a la vez (configurable).
 - `/var/www/html/ApiER` pertenece a `desarrollador` y `www-data` **no puede escribir** ahí; la carpeta `media/` no existe; Apache tiene **`PrivateTmp=yes`**, así que `/tmp` es privado del servicio. `/var/log/apier` sí es escribible por `www-data`.
+
+## Dónde se construye (decisión) y alternativas
+
+- **Elegido: ApiER en el 109**, como app Django aislada (`api/comparativo_facturacion/`) con su propio comando y su lógica separada de las vistas existentes. Motivo: el deploy y el acceso ya están probados (`deploy.sh`, SSH), los patrones de `OPENQUERY`/`flock`/`manage.py` ya existen y es lo más rápido de entregar. Al aislarla, moverla a otro servidor después es copiar la carpeta.
+- **Alternativa futura:** API propia (`ApiTareas`) en el 192.168.0.3 (Windows, 16 CPU, Python 3.12 y waitress ya instalados, escuchando en `127.0.0.1` y llamada por PHP; IIS delante solo con ARR). Descartada por ahora por costo de montar infraestructura nueva.
 
 ## Enfoque elegido y alternativas
 

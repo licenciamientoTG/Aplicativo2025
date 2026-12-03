@@ -107,6 +107,13 @@ if ($routeMatch !== null) {
         'efc_conc_tipo_cambio_turnos',
         'get_cash_banorte_deposits',
         'corte_t4_estacion',
+        // Consumos / conciliación de clientes (/income/clients-credit): 3 o 4 POST de solo lectura
+        // en paralelo. Si uno se atora en SQL (timeout 120 s), los demás esperaban el candado de
+        // sesión ocupando procesos FastCGI y el servidor entero quedaba en cola (2026-12-03).
+        'clients_dispatches_invoice',
+        'clients_dispatches_vs_cuts',
+        'conciliation_client_dispatches',
+        'conciliation_client_cuts',
     ];
     if (in_array($_SERVER['REQUEST_METHOD'], ['GET', 'POST'], true)
         && in_array($def['handler'][1], $parallelReadMethods, true)
@@ -177,6 +184,14 @@ if (file_exists(CONTROLLERS . $controller . '.php')) {
     $controllerInstance = new $controller($twig);
 
     if (method_exists($controllerInstance, $method)) {
+        // Mismos endpoints de solo lectura que arriba pero aún sin ruta explícita (fallback legacy):
+        // soltar el candado de sesión para que no se encolen entre sí (ver $parallelReadMethods).
+        $parallelReadLegacy = ['income' => ['clients_cortes_diff', 'clients_dispatches_table']];
+        if (in_array($method, $parallelReadLegacy[$controller] ?? [], true)
+            && in_array($_SERVER['REQUEST_METHOD'], ['GET', 'POST'], true)
+            && session_status() === PHP_SESSION_ACTIVE) {
+            session_write_close();
+        }
         $params = array_values($url);
         call_user_func_array([$controllerInstance, $method], $params);
     } else {
