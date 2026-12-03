@@ -2953,6 +2953,7 @@ function cc_pintar_vales() {
 $(document).on('change', '#cc_solo_mal', cc_pintar_vales);
 
 var ccDesp = [];
+var ccCorrida = 0; // id de la última apertura del modal "Cortes que no cuadran" (descarta cadenas viejas)
 function cc_pintar_desp() {
     var solo = $('#cc_solo_mal_desp').is(':checked');
     var rows = solo ? ccDesp.filter(function (r) { return !CC_OK[r.estado]; }) : ccDesp;
@@ -3012,8 +3013,43 @@ function cortes_diff_modal(tipo, codcli, cliente) {
         $(sel).text(n.toLocaleString('es-MX')).removeClass('bg-secondary bg-danger bg-success').addClass(malos ? 'bg-danger' : 'bg-success');
     };
 
+    // Las 3 pestañas se piden EN CADENA (una termina y arranca la siguiente), no a la vez:
+    // 3 consultas pesadas en paralelo ocupaban 3 procesos php-cgi del servidor (solo hay 12) y
+    // una lenta dejaba en cola a todos los usuarios (2026-12-03). Si se abre otro cliente
+    // mientras tanto, la cadena anterior se corta.
+    var corrida = ++ccCorrida;
+    var vigente = function () { return corrida === ccCorrida; };
+
+    // Tab 3: cada despacho contra su vale del corte (la más pesada: va al final)
+    var cargarVales = function () {
+        if (!vigente()) return;
+        $.post(routeUrl('income.clients_dispatches_vs_cuts'), datos, function (json) {
+            if (!vigente()) return;
+            ccVales = (json && json.data) || [];
+            var malos = ccVales.filter(function (r) { return !CC_OK[r.estado]; }).length;
+            contador('#cc_cnt_vales', malos, malos > 0);
+            cc_chips('#cc_chips_vales', ccVales, 'diferencia');
+            cc_pintar_vales();
+        }, 'json').fail(function () { if (vigente()) cc_msg('#cc_tabla_vales', 13, error); });
+    };
+
+    // Tab 2: despachos y su factura (por default solo los que tienen algo mal)
+    var cargarDespachos = function () {
+        if (!vigente()) return;
+        $.post(routeUrl('income.clients_dispatches_invoice'), datos, function (json) {
+            if (!vigente()) return;
+            ccDesp = (json && json.data) || [];
+            var malos = ccDesp.filter(function (r) { return !CC_OK[r.estado]; }).length;
+            contador('#cc_cnt_desp', malos, malos > 0);
+            cc_chips('#cc_chips_desp', ccDesp, 'monto');
+            cc_pintar_desp();
+        }, 'json').fail(function () { if (vigente()) cc_msg('#cc_tabla_desp', 13, error); })
+          .always(cargarVales);
+    };
+
     // Tab 1: cortes con diferencia
     $.post('/income/clients_cortes_diff', datos, function (json) {
+        if (!vigente()) return;
         var rows = (json && json.data) || [];
         contador('#cc_cnt_cortes', rows.length, rows.length > 0);
         if (!rows.length) {
@@ -3029,25 +3065,8 @@ function cortes_diff_modal(tipo, codcli, cliente) {
             { data: 'MontoCortes', className: 'text-end', render: ccR.money },
             { data: 'Diferencia', className: 'text-end', render: ccR.dif }
         ], { 3: 'int', 4: 'money', 5: 'money', 6: 'money' }, 'Cortes que no cuadran');
-    }, 'json').fail(function () { cc_msg('#cc_tabla_cortes', 7, error); });
-
-    // Tab 2: despachos y su factura (por default solo los que tienen algo mal)
-    $.post(routeUrl('income.clients_dispatches_invoice'), datos, function (json) {
-        ccDesp = (json && json.data) || [];
-        var malos = ccDesp.filter(function (r) { return !CC_OK[r.estado]; }).length;
-        contador('#cc_cnt_desp', malos, malos > 0);
-        cc_chips('#cc_chips_desp', ccDesp, 'monto');
-        cc_pintar_desp();
-    }, 'json').fail(function () { cc_msg('#cc_tabla_desp', 13, error); });
-
-    // Tab 3: cada despacho contra su vale del corte
-    $.post(routeUrl('income.clients_dispatches_vs_cuts'), datos, function (json) {
-        ccVales = (json && json.data) || [];
-        var malos = ccVales.filter(function (r) { return !CC_OK[r.estado]; }).length;
-        contador('#cc_cnt_vales', malos, malos > 0);
-        cc_chips('#cc_chips_vales', ccVales, 'diferencia');
-        cc_pintar_vales();
-    }, 'json').fail(function () { cc_msg('#cc_tabla_vales', 13, error); });
+    }, 'json').fail(function () { if (vigente()) cc_msg('#cc_tabla_cortes', 7, error); })
+      .always(cargarDespachos);
 }
 
 // ── Estado de Cuenta por Cliente (Débito / Crédito) ─────────────────────────
