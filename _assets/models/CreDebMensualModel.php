@@ -1,5 +1,7 @@
 <?php
 
+require_once __DIR__ . '/../classes/Tg6RazonSocial.class.php';
+
 class CreDebMensualModel extends Model{
     public $id;
     public $cliente_id;
@@ -184,6 +186,35 @@ class CreDebMensualModel extends Model{
      * (seriales de Excel, ver dateToInt()). Reemplaza lo que hubiera en ese año/mes.
      * Para el mes en curso el rango suele ser del día 1 a hoy.
      */
+    // Fecha (entero ControlGas) desde la que cuentan los despachos para la razón social
+    private function razon_social_desde(): int {
+        return (int)dateToInt(Tg6RazonSocial::DESDE);
+    }
+
+    // Clientes que fill_razon_social() llenaría (no escribe). $clientesSql: SELECT de una columna cod, o null = todos
+    function preview_razon_social(?string $clientesSql = null): int {
+        $rows = $this->sql->select(Tg6RazonSocial::previewSql($this->razon_social_desde(), $clientesSql ?? ''), []);
+        return (int)($rows[0]['por_llenar'] ?? 0);
+    }
+
+    // Llena ClientesTG6.razon_social_cod donde está NULL y el cliente consume en una sola razón social. Devuelve cuántos llenó
+    function fill_razon_social(?string $clientesSql = null): int {
+        $n = $this->preview_razon_social($clientesSql);
+        if ($n > 0) {
+            $this->sql->query(Tg6RazonSocial::updateSql($this->razon_social_desde(), $clientesSql ?? ''));
+        }
+        return $n;
+    }
+
+    // Razones sociales con al menos un cliente asignado, para el filtro de TG6
+    function razones_sociales(): array {
+        return $this->sql->select(
+            "SELECT DISTINCT e.cod, e.den
+             FROM [TGV2].[dbo].[ClientesTG6] t
+             JOIN [SG12].[dbo].[Empresas] e ON e.cod = t.razon_social_cod
+             ORDER BY e.den", []) ?: [];
+    }
+
     function sync_month(int $fromInt, int $untilInt, int $year, int $month): int {
         $delete = "DELETE FROM [TGV2].[dbo].[ConsumoCreditoDebitoMensual]
                    WHERE [año] = {$year} AND [mes] = {$month} AND [tipo_id] IN (28, 127)";
@@ -236,6 +267,8 @@ class CreDebMensualModel extends Model{
                       WHERE d.codcli IN ($monthClients)
                       GROUP BY d.codcli) x ON x.codcli = t.cod
                 WHERE t.fecha_ingreso IS NULL");
+            // Razón social: solo clientes sin asignar que consumen en una única razón
+            $this->fill_razon_social($monthClients);
             $count = $this->sql->select(
                 "SELECT COUNT(*) AS n FROM [TGV2].[dbo].[ConsumoCreditoDebitoMensual]
                  WHERE [año] = {$year} AND [mes] = {$month} AND [tipo_id] IN (28, 127)"
@@ -294,6 +327,8 @@ class CreDebMensualModel extends Model{
                 "Cliente",
                 "lognew",
                 "nombre_asesor",
+                "razon_social_cod",
+                "razon_social",
                 "nombre_zona"
             ],
             $columnData['columns2']
@@ -367,6 +402,8 @@ class CreDebMensualModel extends Model{
                 nombre as Cliente,
                 lognew,
                 nombre_asesor,
+                razon_social_cod,
+                razon_social,
                 nombre_zona,
                   {$columnData['columns']}
             FROM (
@@ -377,11 +414,14 @@ class CreDebMensualModel extends Model{
                     t1.litros,
                     ISNULL(t2.fecha_ingreso, s.lognew) AS lognew,
 					t3.[nombre_asesor],
+					t2.[razon_social_cod],
+					emp.[den] AS razon_social,
 					t4.[nombre_zona]
                 FROM [TGV2].[dbo].[ConsumoCreditoDebitoMensual] t1
                 LEFT JOIN [TGV2].[dbo].[ClientesTG6] t2 on t1.cliente_id = t2.cod
                 LEFT JOIN [SG12].[dbo].[Clientes] s on t1.cliente_id = s.cod
 				LEFT JOIN [TGV2].[dbo].[Asesores] t3 on t2.asesor_id = t3.asesor_id
+				LEFT JOIN [SG12].[dbo].[Empresas] emp on emp.cod = t2.[razon_social_cod]
 				LEFT JOIN [TGV2].[dbo].[Zonas] t4 on t2.[zona_id] = t4.[zona_id]
                 WHERE
                     (t1.año = ".$columnData['currentYear']."  OR t1.año = ".$columnData['previousYear'].")  -- Incluye el año actual y el anterior
@@ -408,7 +448,9 @@ class CreDebMensualModel extends Model{
             [
                 "tc.nombre as Cliente",
 			    "tp.rfc",
-                "tc.ingreso"
+                "tc.ingreso",
+                "tc.razon_social_cod",
+                "emp.den AS razon_social"
 
             ],
             $columnData['columns2']
@@ -486,12 +528,15 @@ class CreDebMensualModel extends Model{
         SELECT
 			max(s.den) as nombre,
 			min(ISNULL(t.fecha_ingreso, s.lognew)) as ingreso,
+			-- razón del RFC: la de sus cuentas si las asignadas son todas la misma; si difieren, sin asignar
+			CASE WHEN COUNT(DISTINCT t.razon_social_cod) = 1 THEN MIN(t.razon_social_cod) END as razon_social_cod,
 			s.rfc
 			FROM [SG12].[dbo].[Clientes] s
 			LEFT JOIN [TGV2].[dbo].[ClientesTG6] t ON t.cod = s.cod
 			WHERE s.cod IN (SELECT cliente_id FROM [TGV2].[dbo].[ConsumoCreditoDebitoMensual])
 			Group by s.rfc
         ) tc on tp.rfc = tc.rfc
+        LEFT JOIN [SG12].[dbo].[Empresas] emp ON emp.cod = tc.razon_social_cod
         order by rfc
         ";
         $params = [];
