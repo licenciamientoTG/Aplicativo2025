@@ -362,9 +362,9 @@ async function dynamicColumns(months,target){
         },
         { 'data': 'lognew', 'className': 'text-start text-nowrap tg6-group-end',
             'render': function (data, type) {
-                // clientes de menos de 6 meses: se entiende por qué aparecen como "Nuevo" o "Sin Consumo"
+                // clientes de menos de 2 meses: se entiende por qué aparecen como "Nuevo" o "Sin Consumo"
                 const m = /^(\d{4})-(\d{1,2})$/.exec(data || '');
-                if (type === 'display' && m && nowKey - (parseInt(m[1], 10) * 12 + parseInt(m[2], 10)) < 6) {
+                if (type === 'display' && m && nowKey - (parseInt(m[1], 10) * 12 + parseInt(m[2], 10)) < 2) {
                     return data + ' <span class="badge bg-light text-dark border">reciente</span>';
                 }
                 return data;

@@ -62,6 +62,9 @@
     .tg6-zero { color: #adb5bd; }
     .tg6-amber { color: #b35c00; }
     .tg6-table td.dtfc-fixed-left, .tg6-table th.dtfc-fixed-left { background-color: #fff; }
+    /* columnas fijas por encima del resto al desplazar: las cabeceras de los meses (position: relative) las tapaban */
+    .tg6-table th.dtfc-fixed-left { z-index: 3; background-color: var(--tg6-tint, #f4f6f8); }
+    .tg6-table td.dtfc-fixed-left { z-index: 2; }
     .tg6-table td.dtfc-fixed-left:last-child, .tg6-table th.dtfc-fixed-left:last-child { box-shadow: 4px 0 6px -2px rgba(0,0,0,.15); }
     .tg6-name { display: inline-block; max-width: 240px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
     .tg6-status .btn.active { box-shadow: inset 0 0 0 2px rgba(0,0,0,.25); }
