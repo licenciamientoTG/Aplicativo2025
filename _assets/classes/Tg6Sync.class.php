@@ -23,4 +23,24 @@ final class Tg6Sync
         $hasta = $finMes < $ayer ? $finMes : $ayer;
         return $hasta < $inicio ? null : $hasta;
     }
+
+    /**
+     * Meses (primer día de cada uno) que la tarea nocturna vuelve a sincronizar, vistos desde $hoy.
+     * El mes en curso, desde que tiene días cerrados (del día 2). Los primeros 3 días del mes también se
+     * repasa el mes anterior, para recoger lo que se capturó con fecha atrasada después de su cierre.
+     * @return DateTimeImmutable[] en orden cronológico
+     */
+    public static function mesesNocturnos(DateTimeInterface $hoy): array
+    {
+        $hoy = DateTimeImmutable::createFromInterface($hoy)->setTime(0, 0);
+        $actual = $hoy->modify('first day of this month');
+        $meses = [];
+        if ((int)$hoy->format('j') <= 3) {
+            $meses[] = $actual->modify('-1 month');
+        }
+        if (self::hasta($actual, $hoy) !== null) {
+            $meses[] = $actual;
+        }
+        return $meses;
+    }
 }
