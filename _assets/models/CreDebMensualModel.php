@@ -134,6 +134,95 @@ class CreDebMensualModel extends Model{
     }
 
     // Asigna el asesor a los clientes indicados (del tipo dado); devuelve cuántos clientes se actualizaron
+    // Razones sociales que se pueden asignar a mano: las que tienen estaciones (SG12.Empresas ↔ TG.Estaciones)
+    function razones_asignables(): array {
+        return $this->sql->select(
+            "SELECT e.cod, e.den
+             FROM [SG12].[dbo].[Empresas] e
+             WHERE EXISTS (SELECT 1 FROM [TG].[dbo].[Estaciones] s WHERE s.codemp = e.cod AND s.Codigo <> 0)
+             ORDER BY e.den", []) ?: [];
+    }
+
+    // Clientes de un tipo (28 crédito, 127 débito) con su razón actual y dónde consumen (para asignar a mano). Máx. 100
+    function search_clients_razon(string $q, int $tipo = 28, bool $soloSin = true): array {
+        $like = '%' . $q . '%';
+        $filter = $this->clients_filter($tipo);
+        $sin = $soloSin ? ' AND t.razon_social_cod IS NULL' : '';
+        $rows = $this->sql->select(
+            "SELECT TOP 100 c.cod, LTRIM(RTRIM(c.den)) AS den, LTRIM(RTRIM(c.rfc)) AS rfc,
+                    t.razon_social_cod AS razon_cod, e.den AS razon_den
+             FROM [SG12].[dbo].[Clientes] c
+             LEFT JOIN [TGV2].[dbo].[ClientesTG6] t ON t.cod = c.cod
+             LEFT JOIN [SG12].[dbo].[Empresas] e ON e.cod = t.razon_social_cod
+             WHERE c.{$filter}{$sin}
+               AND (? = '' OR c.den LIKE ? OR c.rfc LIKE ? OR CAST(c.cod AS VARCHAR(20)) LIKE ?)
+             ORDER BY c.den", [$q, $like, $like, $like]) ?: [];
+        if (!$rows) {
+            return [];
+        }
+        // Dónde consume cada uno: litros por razón social desde la fecha de la regla (solo para los devueltos)
+        $ids = array_map('intval', array_column($rows, 'cod'));
+        $in = implode(',', array_fill(0, count($ids), '?'));
+        $consumo = $this->sql->select(
+            "SELECT d.codcli, s.codemp AS emp, m.den, SUM(d.can) AS litros
+             FROM [SG12].[dbo].[Despachos] d (NOLOCK)
+             JOIN [TG].[dbo].[Estaciones] s ON s.Codigo = d.codgas
+             LEFT JOIN [SG12].[dbo].[Empresas] m ON m.cod = s.codemp
+             WHERE d.fchtrn >= ? AND d.codcli IN ($in) AND s.codemp IS NOT NULL
+             GROUP BY d.codcli, s.codemp, m.den",
+            array_merge([$this->razon_social_desde()], $ids)) ?: [];
+        $porCliente = [];
+        foreach ($consumo as $c) {
+            $porCliente[(int)$c['codcli']][] = ['emp' => (int)$c['emp'], 'den' => (string)$c['den'], 'litros' => (float)$c['litros']];
+        }
+        foreach ($rows as &$r) {
+            $r['razon_cod'] = $r['razon_cod'] !== null ? (int)$r['razon_cod'] : null;
+            $r['razon_social'] = Tg6RazonSocial::nombreCorto($r['razon_cod'], $r['razon_den']);
+            $r['donde'] = Tg6RazonSocial::dondeConsume($porCliente[(int)$r['cod']] ?? []);
+            unset($r['razon_den']);
+        }
+        unset($r);
+        return $rows;
+    }
+
+    // Asigna (o reasigna) a mano la razón social de varios clientes. Devuelve cuántos clientes válidos eran
+    function assign_razon_social(array $clientIds, int $razonCod, int $tipo = 28): int {
+        $validas = array_map('intval', array_column($this->razones_asignables(), 'cod'));
+        if (!in_array($razonCod, $validas, true)) {
+            throw new Exception('Razón social no permitida');
+        }
+        $clientIds = array_values(array_unique(array_filter(array_map('intval', $clientIds))));
+        if (!$clientIds) {
+            return 0;
+        }
+        $in = implode(',', array_fill(0, count($clientIds), '?'));
+        $filter = $this->clients_filter($tipo);
+        $valid = (int)$this->sql->select(
+            "SELECT COUNT(*) AS n FROM [SG12].[dbo].[Clientes] WHERE cod IN ($in) AND $filter",
+            $clientIds
+        )[0]['n'];
+        $this->sql->beginTransaction();
+        try {
+            // Alta en ClientesTG6 de los que todavía no tienen fila, y después se asigna la razón
+            $this->sql->query(
+                "INSERT INTO [TGV2].[dbo].[ClientesTG6] (cod)
+                 SELECT s.cod FROM [SG12].[dbo].[Clientes] s
+                 WHERE s.cod IN ($in) AND s.$filter
+                   AND NOT EXISTS (SELECT 1 FROM [TGV2].[dbo].[ClientesTG6] t WHERE t.cod = s.cod)",
+                $clientIds
+            );
+            $this->sql->query(
+                "UPDATE [TGV2].[dbo].[ClientesTG6] SET razon_social_cod = ? WHERE cod IN ($in) AND $filter",
+                array_merge([$razonCod], $clientIds)
+            );
+            $this->sql->commit();
+        } catch (Exception $e) {
+            $this->sql->rollBack();
+            throw $e;
+        }
+        return $valid;
+    }
+
     function assign_advisor(array $clientIds, string $firstName, int $tipo = 28): int {
         if (!in_array($firstName, self::ASESORES_ASIGNABLES, true)) {
             throw new Exception('Asesor no permitido');

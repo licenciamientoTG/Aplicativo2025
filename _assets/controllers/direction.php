@@ -129,7 +129,11 @@ class Direction{
         $razones = array_map(fn($r) => ['cod' => $r['cod'], 'den' => Tg6RazonSocial::nombreCorto($r['cod'], $r['den'])],
             $this->CreDebMensualModel->razones_sociales());
         usort($razones, fn($a, $b) => strcasecmp($a['den'], $b['den']));   // orden por el nombre que se ve
-        echo $this->twig->render($this->route . 'tg6/tg6.html', compact('months', 'currentYear', 'months_resumen', 'meta_venta', 'years', 'razones'));
+        // razones que se pueden asignar a mano en el modal (todas las que tienen estaciones)
+        $razones_asignables = array_map(fn($r) => ['cod' => $r['cod'], 'den' => Tg6RazonSocial::nombreCorto($r['cod'], $r['den'])],
+            $this->CreDebMensualModel->razones_asignables());
+        usort($razones_asignables, fn($a, $b) => strcasecmp($a['den'], $b['den']));
+        echo $this->twig->render($this->route . 'tg6/tg6.html', compact('months', 'currentYear', 'months_resumen', 'meta_venta', 'years', 'razones', 'razones_asignables'));
     }
     function consult_consumption() {
         
@@ -363,6 +367,30 @@ class Direction{
         echo json_encode(['data' => $this->CreDebMensualModel->search_clients($q, $tipo)]);
     }
 
+    // Buscador del modal "Asignar razón social": clientes con su razón actual y dónde consumen
+    function search_clients_razon() {
+        $q = trim((string)($_POST['q'] ?? ''));
+        $tipo = ((int)($_POST['tipo'] ?? 28) === 127) ? 127 : 28;
+        $soloSin = (string)($_POST['solo_sin'] ?? '1') !== '0';
+        echo json_encode(['data' => $this->CreDebMensualModel->search_clients_razon($q, $tipo, $soloSin)]);
+    }
+    function assign_razon_social() {
+        $ids = $_POST['client_ids'] ?? [];
+        $razon = (int)($_POST['razon'] ?? 0);
+        $tipo = ((int)($_POST['tipo'] ?? 28) === 127) ? 127 : 28;
+        if (!is_array($ids) || !$ids) {
+            echo json_encode(['success' => false, 'message' => 'Selecciona al menos un cliente.']);
+            return;
+        }
+        try {
+            $updated = $this->CreDebMensualModel->assign_razon_social($ids, $razon, $tipo);
+        } catch (Exception $e) {
+            echo json_encode(['success' => false, 'message' => $e->getMessage() === 'Razón social no permitida'
+                ? 'Elige una razón social válida.' : 'No se pudo asignar la razón social.']);
+            return;
+        }
+        echo json_encode(['success' => true, 'updated' => $updated]);
+    }
     function assign_advisor() {
         $ids = $_POST['client_ids'] ?? [];
         $advisor = (string)($_POST['advisor'] ?? '');
