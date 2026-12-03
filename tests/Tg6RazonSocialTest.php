@@ -1,0 +1,36 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * Pruebas de Tg6RazonSocial (regla SQL: razón social única por cliente):
+ *
+ *     php tests/Tg6RazonSocialTest.php
+ *
+ * No necesita base de datos. Termina con código 1 si alguna prueba falla.
+ */
+require __DIR__ . '/support.php';
+require __DIR__ . '/../_assets/classes/Tg6RazonSocial.class.php';
+
+$squash = static fn (string $s): string => preg_replace('/\s+/', ' ', trim($s));
+$sql = $squash(Tg6RazonSocial::updateSql(45291));
+
+check('desde es 2024-01-01', Tg6RazonSocial::DESDE === '2024-01-01');
+check('actualiza ClientesTG6 y asigna la razón',
+    str_contains($sql, 'UPDATE t SET t.razon_social_cod = x.emp FROM [TGV2].[dbo].[ClientesTG6] t'));
+check('solo llena donde es NULL (nunca sobrescribe)', str_contains($sql, 'WHERE t.razon_social_cod IS NULL'));
+check('ventana desde la fecha dada', str_contains($sql, 'd.fchtrn >= 45291'));
+check('estación fuera de TG.Estaciones también cuenta (LEFT JOIN)',
+    str_contains($sql, 'LEFT JOIN [TG].[dbo].[Estaciones] e ON e.Codigo = d.codgas'));
+check('una sola razón y ninguna estación sin empresa',
+    str_contains($sql, 'HAVING COUNT(DISTINCT ISNULL(e.codemp, -1)) = 1 AND MIN(ISNULL(e.codemp, -1)) <> -1'));
+check('sin lista de clientes no filtra por codcli', !str_contains($sql, 'd.codcli IN'));
+check('con lista de clientes filtra por codcli',
+    str_contains($squash(Tg6RazonSocial::updateSql(45291, 'SELECT 7 AS cod')), 'd.codcli IN (SELECT 7 AS cod)'));
+
+$prev = $squash(Tg6RazonSocial::previewSql(45291));
+check('vista previa cuenta lo que se llenaría', str_contains($prev, 'COUNT(*) AS por_llenar'));
+check('vista previa no escribe', !str_contains($prev, 'UPDATE'));
+check('vista previa usa la misma regla',
+    str_contains($prev, 'HAVING COUNT(DISTINCT ISNULL(e.codemp, -1)) = 1') && str_contains($prev, 't.razon_social_cod IS NULL'));
+
+exit($GLOBALS['failures'] ? 1 : 0);
