@@ -48,6 +48,9 @@ check('razón del RFC exige una sola razón distinta', str_contains($expr, 'COUN
 check('TSA (cod 21)', Tg6RazonSocial::nombreCorto(21, 'GRUPO OPERADOR GASOLINERO TSA DEL CENTRO') === 'TSA');
 check('Armandino (cod 23)', Tg6RazonSocial::nombreCorto(23, 'HECTOR ARMANDINO FIERRO HOLGUIN') === 'Armandino');
 check('VILLA AHUMADA (cod 17)', Tg6RazonSocial::nombreCorto(17, 'GASOLINERA VILLA AHUMADA') === 'VILLA AHUMADA');
+check('El Castaño (cod 18)', Tg6RazonSocial::nombreCorto(18, 'SERVICIOS GASOLINEROS EL CASTAÑO') === 'El Castaño');
+check('Gasomex (cod 16)', Tg6RazonSocial::nombreCorto(16, 'DISTRIBUIDORA GASO MEX') === 'Gasomex');
+check('Clara (cod 14)', Tg6RazonSocial::nombreCorto(14, 'DISTRIBUIDORA CLARA') === 'Clara');
 check('sin nombre corto devuelve el de la BD', Tg6RazonSocial::nombreCorto(1, 'DIAZ GAS') === 'DIAZ GAS');
 check('código como texto también (llega así de la BD)', Tg6RazonSocial::nombreCorto('21', 'x') === 'TSA');
 check('sin razón devuelve vacío', Tg6RazonSocial::nombreCorto(null, null) === '');
