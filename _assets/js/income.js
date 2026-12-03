@@ -3008,19 +3008,18 @@ function cortes_diff_modal(tipo, codcli, cliente) {
 
     ccTitulo = cliente + ' (' + from + ' a ' + until + ')';
     $('#cc_titulo').html('Cortes que no cuadran — ' + cc_esc(cliente) + ' <small class="text-muted">(' + cc_esc(from) + ' → ' + cc_esc(until) + ')</small>');
-    $('#cc_cnt_cortes, #cc_cnt_desp, #cc_cnt_vales').text('…').removeClass('bg-danger bg-success').addClass('bg-secondary');
-    $('#cc_cnt_desp, #cc_cnt_vales').text('–');
+    $('#cc_cnt_cortes, #cc_cnt_desp, #cc_cnt_vales').text('–').removeClass('bg-danger bg-success').addClass('bg-secondary');
     $('#cc_chips_desp, #cc_chips_vales').empty();
-    cc_msg('#cc_tabla_cortes', 7, cargando);
-    // Las pestañas pesadas NO se consultan solas: se piden con su botón "Consultar"
+    // Ninguna pestaña se consulta sola: cada una se pide con su botón "Consultar"
     var boton = function (tab) {
         return '<div class="text-muted mb-2">Esta consulta es pesada: se ejecuta solo cuando la pides.</div>' +
                '<button type="button" class="btn btn-sm btn-primary" onclick="cc_consultar(\'' + tab + '\')">' +
                '<i class="fas fa-search"></i> Consultar</button>';
     };
+    cc_msg('#cc_tabla_cortes', 7, boton('cortes'));
     cc_msg('#cc_tabla_desp', 13, boton('desp'));
     cc_msg('#cc_tabla_vales', 13, boton('vales'));
-    ccPend = { desp: true, vales: true };
+    ccPend = { cortes: true, desp: true, vales: true };
     ccVales = [];
     ccDesp = [];
     bootstrap.Tab.getOrCreateInstance(document.querySelector('#modal_cortes_cli [data-bs-target="#cc_pane_cortes"]')).show();
@@ -3030,10 +3029,10 @@ function cortes_diff_modal(tipo, codcli, cliente) {
         $(sel).text(n.toLocaleString('es-MX')).removeClass('bg-secondary bg-danger bg-success').addClass(malos ? 'bg-danger' : 'bg-success');
     };
 
-    // Solo la pestaña 1 se consulta al abrir. Las pestañas 2 y 3 son pesadas y corren con su botón
-    // "Consultar" (antes las 3 salían juntas: ocupaban 3 procesos php-cgi del servidor y una lenta
-    // dejaba en cola a todos los usuarios, 2026-12-03). Si se abre otro cliente mientras una
-    // consulta sigue en vuelo, su respuesta se descarta.
+    // Al abrir el modal no se consulta nada: cada pestaña corre con su botón "Consultar" (antes las 3
+    // salían juntas: ocupaban 3 procesos php-cgi del servidor y una lenta dejaba en cola a todos los
+    // usuarios, 2026-12-03). Si se abre otro cliente mientras una consulta sigue en vuelo, su
+    // respuesta se descarta.
     var corrida = ++ccCorrida;
     var vigente = function () { return corrida === ccCorrida; };
 
@@ -3068,6 +3067,10 @@ function cortes_diff_modal(tipo, codcli, cliente) {
     };
 
     // Tab 1: cortes con diferencia
+    ccCargar.cortes = function () {
+    if (!vigente()) return;
+    ccPend.cortes = false;
+    cc_msg('#cc_tabla_cortes', 7, cargando);
     $.post('/income/clients_cortes_diff', datos, function (json) {
         if (!vigente()) return;
         var rows = (json && json.data) || [];
@@ -3085,7 +3088,8 @@ function cortes_diff_modal(tipo, codcli, cliente) {
             { data: 'MontoCortes', className: 'text-end', render: ccR.money },
             { data: 'Diferencia', className: 'text-end', render: ccR.dif }
         ], { 3: 'int', 4: 'money', 5: 'money', 6: 'money' }, 'Cortes que no cuadran');
-    }, 'json').fail(function () { if (vigente()) cc_msg('#cc_tabla_cortes', 7, error); });
+    }, 'json').fail(function () { if (vigente()) { ccPend.cortes = true; cc_msg('#cc_tabla_cortes', 7, error + '<div class="mt-2">' + boton('cortes') + '</div>'); } });
+    };
 }
 
 // ── Estado de Cuenta por Cliente (Débito / Crédito) ─────────────────────────
