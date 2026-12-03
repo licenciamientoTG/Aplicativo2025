@@ -242,6 +242,8 @@ class ConciliacionVentaModel extends Model {
     public function despachos_vs_cortes(int $from, int $until, int $empresa, int $codcli, int $codval = self::CODVAL_CREDITO): array {
         $emp = self::EMP_FILTER;
         $banc = ClientesModel::pagoBancarioCond('t');
+        // SG12 está en nivel de compatibilidad 110 (estimador de cardinalidad viejo). Sin el hint LEVEL_150 el plan
+        // de #k/#v se iba a un barrido de ~20 s de CPU bajo PDO y la consulta agotaba los 120 s (TG/150: < 1 s).
         $query = "
             SET NOCOUNT ON;
             DECLARE @d int = ?, @h int = ?, @emp int = ?, @cli int = ?;
@@ -255,7 +257,7 @@ class ConciliacionVentaModel extends Model {
               LEFT JOIN TG.dbo.Estaciones E WITH (NOLOCK) ON E.Codigo = t.codgas
               LEFT JOIN SG12.dbo.Empresas EMP WITH (NOLOCK) ON EMP.cod = E.codemp
              WHERE t.fchcor BETWEEN @d AND @h AND t.codcli = @cli AND {$emp}   -- fecha de corte, igual que ValesR.fch
-            OPTION (RECOMPILE);
+            OPTION (RECOMPILE, USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_150'));
 
             SELECT codgas, nrotrn INTO #kd FROM #k;
 
@@ -265,9 +267,11 @@ class ConciliacionVentaModel extends Model {
               LEFT JOIN TG.dbo.Estaciones E WITH (NOLOCK) ON E.Codigo = r.codgas
               LEFT JOIN SG12.dbo.Empresas EMP WITH (NOLOCK) ON EMP.cod = E.codemp
              WHERE r.fch BETWEEN @d AND @h AND r.codcli = @cli AND r.codval = {$codval} AND {$emp}
-               AND NOT EXISTS (SELECT 1 FROM SG12.dbo.Despachos t WITH (NOLOCK)
-                                WHERE t.codgas = r.codgas AND ABS(t.nrotrn) = -r.sec AND t.fchcor BETWEEN @d AND @h AND t.codcli = @cli)
-            OPTION (RECOMPILE);
+               -- Solo vales sin despacho del cliente en el rango. #kd ya tiene esos despachos (mismo filtro y estación),
+               -- así que se evita releer SG12.dbo.Despachos con ABS(nrotrn) = -sec, que no usa índice: bajo PDO el
+               -- plan caía en un barrido (20 s de CPU y 646 mil lecturas) y la consulta agotaba los 120 s.
+               AND NOT EXISTS (SELECT 1 FROM #kd WHERE #kd.codgas = r.codgas AND #kd.nrotrn = -r.sec)
+            OPTION (RECOMPILE, USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_150'));
 
             -- Un renglón por vale (estación + folio + corte). Los vales manuales repiten folio (1, 2...) en cada corte,
             -- así que sin fecha y turno se sumarían años de vales. Un vale de otro cliente cuenta si liga con un despacho de éste.
@@ -289,7 +293,7 @@ class ConciliacionVentaModel extends Model {
                  WHERE r.codcli <> @cli AND r.codval = {$codval}
               ) x
              GROUP BY x.codgas, x.sec, x.fch, x.nrotur
-            OPTION (RECOMPILE);
+            OPTION (RECOMPILE, USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_150'));
 
             SELECT g.abr AS estacion, COALESCE(t.nrotrn, k.nrotrn) AS nrotrn,
                    CONVERT(varchar(10), DATEADD(day, COALESCE(t.fchtrn, v.fch) - 1, '19000101'), 23) AS fecha,
@@ -304,7 +308,7 @@ class ConciliacionVentaModel extends Model {
               LEFT JOIN SG12.dbo.Gasolineras g WITH (NOLOCK) ON g.cod = k.codgas
               LEFT JOIN SG12.dbo.Productos p WITH (NOLOCK) ON p.cod = t.codprd
              ORDER BY COALESCE(t.fchtrn, v.fch), t.hratrn, k.nrotrn
-            OPTION (RECOMPILE);
+            OPTION (RECOMPILE, USE HINT('QUERY_OPTIMIZER_COMPATIBILITY_LEVEL_150'));
 
             DROP TABLE IF EXISTS #k, #kd, #v;";
         return $this->sql->select($query, [$from, $until, $empresa, $codcli]) ?: [];

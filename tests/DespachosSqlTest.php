@@ -40,11 +40,12 @@ foreach (['Z' => '2100000000 AND 2499999999', 'T' => '2000000000 AND 2099999999'
 check('folio deja el número tal cual fuera de rango', str_contains($folio, 'ELSE CAST(t3.nro AS VARCHAR(10)) END'));
 
 // --- tipo de cliente ---
-check('tipoCliente (etiquetas): crédito antes que monedero',
-    strpos(DespachosSql::tipoCliente(), "'Cliente Crédito'") < strpos(DespachosSql::tipoCliente(), "'Monedero'"));
-check('tipoCliente aplicativo: monedero por tiptrn antes que crédito',
-    strpos(DespachosSql::tipoCliente(false, true), "'Monedero'\nWHEN t10.codval = 28") !== false);
-check('tipoCliente aplicativo incluye la lista de monederos', str_contains(DespachosSql::tipoCliente(false, true), "' Vale Sodexo'"));
+check('tipoCliente: monedero por denominación del banco va primero',
+    strpos(DespachosSql::tipoCliente(), "WHEN t13.den IN (") < strpos(DespachosSql::tipoCliente(), "WHEN t10.codval = 28"));
+check('tipoCliente: monedero por tiptrn antes que crédito',
+    strpos(DespachosSql::tipoCliente(), "'Monedero'
+WHEN t10.codval = 28") !== false);
+check('tipoCliente incluye la lista de monederos', str_contains(DespachosSql::tipoCliente(), "' Vale Sodexo'"));
 check('tipoCliente (slug) usa slugs', str_contains(DespachosSql::tipoCliente(true), "'factura_global'"));
 
 // --- filtros ---

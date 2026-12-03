@@ -2928,6 +2928,7 @@ function cc_chips(sel, rows, campoMonto) {
 }
 
 function cc_pintar_vales() {
+    if (ccPend.vales) return; // aún no consultada: se queda el botón "Consultar"
     var solo = $('#cc_solo_mal').is(':checked');
     var rows = solo ? ccVales.filter(function (r) { return !CC_OK[r.estado]; }) : ccVales;
     if (!rows.length) {
@@ -2953,7 +2954,16 @@ function cc_pintar_vales() {
 $(document).on('change', '#cc_solo_mal', cc_pintar_vales);
 
 var ccDesp = [];
+var ccCorrida = 0; // id de la última apertura del modal "Cortes que no cuadran" (descarta respuestas viejas)
+var ccPend = { desp: false, vales: false }; // pestañas aún sin consultar (esperan el botón "Consultar")
+var ccCargar = {};  // funciones que consultan cada pestaña pesada del modal, la última vez que se abrió
+
+// Botón "Consultar" de las pestañas pesadas del modal "Cortes que no cuadran"
+function cc_consultar(tab) {
+    if (ccCargar[tab]) ccCargar[tab]();
+}
 function cc_pintar_desp() {
+    if (ccPend.desp) return; // aún no consultada: se queda el botón "Consultar"
     var solo = $('#cc_solo_mal_desp').is(':checked');
     var rows = solo ? ccDesp.filter(function (r) { return !CC_OK[r.estado]; }) : ccDesp;
     if (!rows.length) {
@@ -2998,11 +3008,18 @@ function cortes_diff_modal(tipo, codcli, cliente) {
 
     ccTitulo = cliente + ' (' + from + ' a ' + until + ')';
     $('#cc_titulo').html('Cortes que no cuadran — ' + cc_esc(cliente) + ' <small class="text-muted">(' + cc_esc(from) + ' → ' + cc_esc(until) + ')</small>');
-    $('#cc_cnt_cortes, #cc_cnt_desp, #cc_cnt_vales').text('…').removeClass('bg-danger bg-success').addClass('bg-secondary');
+    $('#cc_cnt_cortes, #cc_cnt_desp, #cc_cnt_vales').text('–').removeClass('bg-danger bg-success').addClass('bg-secondary');
     $('#cc_chips_desp, #cc_chips_vales').empty();
-    cc_msg('#cc_tabla_cortes', 7, cargando);
-    cc_msg('#cc_tabla_desp', 13, cargando);
-    cc_msg('#cc_tabla_vales', 13, cargando);
+    // Ninguna pestaña se consulta sola: cada una se pide con su botón "Consultar"
+    var boton = function (tab) {
+        return '<div class="text-muted mb-2">Esta consulta es pesada: se ejecuta solo cuando la pides.</div>' +
+               '<button type="button" class="btn btn-sm btn-primary" onclick="cc_consultar(\'' + tab + '\')">' +
+               '<i class="fas fa-search"></i> Consultar</button>';
+    };
+    cc_msg('#cc_tabla_cortes', 7, boton('cortes'));
+    cc_msg('#cc_tabla_desp', 13, boton('desp'));
+    cc_msg('#cc_tabla_vales', 13, boton('vales'));
+    ccPend = { cortes: true, desp: true, vales: true };
     ccVales = [];
     ccDesp = [];
     bootstrap.Tab.getOrCreateInstance(document.querySelector('#modal_cortes_cli [data-bs-target="#cc_pane_cortes"]')).show();
@@ -3012,8 +3029,50 @@ function cortes_diff_modal(tipo, codcli, cliente) {
         $(sel).text(n.toLocaleString('es-MX')).removeClass('bg-secondary bg-danger bg-success').addClass(malos ? 'bg-danger' : 'bg-success');
     };
 
+    // Al abrir el modal no se consulta nada: cada pestaña corre con su botón "Consultar" (antes las 3
+    // salían juntas: ocupaban 3 procesos php-cgi del servidor y una lenta dejaba en cola a todos los
+    // usuarios, 2026-12-03). Si se abre otro cliente mientras una consulta sigue en vuelo, su
+    // respuesta se descarta.
+    var corrida = ++ccCorrida;
+    var vigente = function () { return corrida === ccCorrida; };
+
+    // Tab 3: cada despacho contra su vale del corte
+    ccCargar.vales = function () {
+        if (!vigente()) return;
+        ccPend.vales = false;
+        cc_msg('#cc_tabla_vales', 13, cargando);
+        $.post(routeUrl('income.clients_dispatches_vs_cuts'), datos, function (json) {
+            if (!vigente()) return;
+            ccVales = (json && json.data) || [];
+            var malos = ccVales.filter(function (r) { return !CC_OK[r.estado]; }).length;
+            contador('#cc_cnt_vales', malos, malos > 0);
+            cc_chips('#cc_chips_vales', ccVales, 'diferencia');
+            cc_pintar_vales();
+        }, 'json').fail(function () { if (vigente()) { ccPend.vales = true; cc_msg('#cc_tabla_vales', 13, error + '<div class="mt-2">' + boton('vales') + '</div>'); } });
+    };
+
+    // Tab 2: despachos y su factura (por default solo los que tienen algo mal)
+    ccCargar.desp = function () {
+        if (!vigente()) return;
+        ccPend.desp = false;
+        cc_msg('#cc_tabla_desp', 13, cargando);
+        $.post(routeUrl('income.clients_dispatches_invoice'), datos, function (json) {
+            if (!vigente()) return;
+            ccDesp = (json && json.data) || [];
+            var malos = ccDesp.filter(function (r) { return !CC_OK[r.estado]; }).length;
+            contador('#cc_cnt_desp', malos, malos > 0);
+            cc_chips('#cc_chips_desp', ccDesp, 'monto');
+            cc_pintar_desp();
+        }, 'json').fail(function () { if (vigente()) { ccPend.desp = true; cc_msg('#cc_tabla_desp', 13, error + '<div class="mt-2">' + boton('desp') + '</div>'); } });
+    };
+
     // Tab 1: cortes con diferencia
+    ccCargar.cortes = function () {
+    if (!vigente()) return;
+    ccPend.cortes = false;
+    cc_msg('#cc_tabla_cortes', 7, cargando);
     $.post('/income/clients_cortes_diff', datos, function (json) {
+        if (!vigente()) return;
         var rows = (json && json.data) || [];
         contador('#cc_cnt_cortes', rows.length, rows.length > 0);
         if (!rows.length) {
@@ -3029,25 +3088,8 @@ function cortes_diff_modal(tipo, codcli, cliente) {
             { data: 'MontoCortes', className: 'text-end', render: ccR.money },
             { data: 'Diferencia', className: 'text-end', render: ccR.dif }
         ], { 3: 'int', 4: 'money', 5: 'money', 6: 'money' }, 'Cortes que no cuadran');
-    }, 'json').fail(function () { cc_msg('#cc_tabla_cortes', 7, error); });
-
-    // Tab 2: despachos y su factura (por default solo los que tienen algo mal)
-    $.post(routeUrl('income.clients_dispatches_invoice'), datos, function (json) {
-        ccDesp = (json && json.data) || [];
-        var malos = ccDesp.filter(function (r) { return !CC_OK[r.estado]; }).length;
-        contador('#cc_cnt_desp', malos, malos > 0);
-        cc_chips('#cc_chips_desp', ccDesp, 'monto');
-        cc_pintar_desp();
-    }, 'json').fail(function () { cc_msg('#cc_tabla_desp', 13, error); });
-
-    // Tab 3: cada despacho contra su vale del corte
-    $.post(routeUrl('income.clients_dispatches_vs_cuts'), datos, function (json) {
-        ccVales = (json && json.data) || [];
-        var malos = ccVales.filter(function (r) { return !CC_OK[r.estado]; }).length;
-        contador('#cc_cnt_vales', malos, malos > 0);
-        cc_chips('#cc_chips_vales', ccVales, 'diferencia');
-        cc_pintar_vales();
-    }, 'json').fail(function () { cc_msg('#cc_tabla_vales', 13, error); });
+    }, 'json').fail(function () { if (vigente()) { ccPend.cortes = true; cc_msg('#cc_tabla_cortes', 7, error + '<div class="mt-2">' + boton('cortes') + '</div>'); } });
+    };
 }
 
 // ── Estado de Cuenta por Cliente (Débito / Crédito) ─────────────────────────
