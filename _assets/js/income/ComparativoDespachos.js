@@ -106,7 +106,8 @@
                 }
                 barra(estado.hechas || 0, estado.total || 0);
                 mensaje(estado.estado === 'en_cola' ? 'En cola…' :
-                    'Procesando estaciones: ' + (estado.hechas || 0) + ' de ' + (estado.total || '?') + '…');
+                    (estado.etapa === 'excel' ? 'Armando el Excel (puede tardar unos minutos con rangos grandes)…' :
+                        'Procesando estaciones: ' + (estado.hechas || 0) + ' de ' + (estado.total || '?') + '…'));
                 setTimeout(function () { seguir(jobId, token, 0); }, CADA_MS);
             })
             .catch(function () {

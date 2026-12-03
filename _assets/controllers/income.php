@@ -3440,7 +3440,9 @@ public function anomalies_client_tickets()
         if (session_status() === PHP_SESSION_ACTIVE) {
             session_write_close(); // la descarga puede tardar: no bloquear otras pantallas del usuario
         }
+        set_time_limit(0); // un Excel grande tarda más que max_execution_time; el tope real lo pone CURLOPT_TIMEOUT
         $status = 0;
+        $longitud = null;
         $disposicion = 'attachment; filename="comparativo.xlsx"';
         $enviando = false;
         $cuerpoError = '';
@@ -3448,15 +3450,17 @@ public function anomalies_client_tickets()
         curl_setopt_array($ch, [
             CURLOPT_CONNECTTIMEOUT => 5,
             CURLOPT_TIMEOUT => 300,
-            CURLOPT_HEADERFUNCTION => function ($ch, $linea) use (&$status, &$disposicion) {
+            CURLOPT_HEADERFUNCTION => function ($ch, $linea) use (&$status, &$disposicion, &$longitud) {
                 if (preg_match('#^HTTP/\S+\s+(\d{3})#', $linea, $m)) {
                     $status = (int) $m[1];
+                } elseif (stripos($linea, 'Content-Length:') === 0) {
+                    $longitud = (int) trim(substr($linea, strlen('Content-Length:')));
                 } elseif (stripos($linea, 'Content-Disposition:') === 0) {
                     $disposicion = trim(substr($linea, strlen('Content-Disposition:')));
                 }
                 return strlen($linea);
             },
-            CURLOPT_WRITEFUNCTION => function ($ch, $datos) use (&$status, &$disposicion, &$enviando, &$cuerpoError) {
+            CURLOPT_WRITEFUNCTION => function ($ch, $datos) use (&$status, &$disposicion, &$longitud, &$enviando, &$cuerpoError) {
                 if ($status !== 200) {
                     $cuerpoError .= $datos;
                     return strlen($datos);
@@ -3468,6 +3472,9 @@ public function anomalies_client_tickets()
                     header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
                     header('Content-Disposition: ' . $disposicion);
                     header('Cache-Control: no-store');
+                    if ($longitud !== null) {
+                        header('Content-Length: ' . $longitud); // si la descarga se corta, el navegador lo detecta
+                    }
                     $enviando = true;
                 }
                 echo $datos;
@@ -3476,8 +3483,12 @@ public function anomalies_client_tickets()
             },
         ]);
         curl_exec($ch);
+        $errno = curl_errno($ch);
         curl_close($ch);
         if ($enviando) {
+            if ($errno !== 0) {
+                error_log("comparativo_descargar $jobId: descarga incompleta (curl errno $errno)");
+            }
             return;
         }
         $detalle = json_decode($cuerpoError, true);
