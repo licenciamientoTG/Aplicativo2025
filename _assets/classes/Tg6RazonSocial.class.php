@@ -125,7 +125,7 @@ final class Tg6RazonSocial
         return "CASE WHEN COUNT(DISTINCT {$c}) = 1 THEN MIN({$c}) END";
     }
 
-    /** Por cliente (codcli), la razón (emp) con más litros desde $desdeInt. */
+    /** Por cliente (codcli) con 2 o más razones, la razón (emp) con más litros desde $desdeInt (n = cuántas razones tiene). */
     private static function principalRazon(int $desdeInt, string $clientesSql): string
     {
         $in = $clientesSql !== '' ? "
@@ -134,7 +134,9 @@ final class Tg6RazonSocial
 "
             . "    SELECT d.codcli, e.codemp AS emp,
 "
-            . "           ROW_NUMBER() OVER (PARTITION BY d.codcli ORDER BY SUM(d.can) DESC, e.codemp) AS rn
+            . "           ROW_NUMBER() OVER (PARTITION BY d.codcli ORDER BY SUM(d.can) DESC, e.codemp) AS rn,
+"
+            . "           COUNT(*) OVER (PARTITION BY d.codcli) AS n
 "
             . "    FROM [SG12].[dbo].[Despachos] d (NOLOCK)
 "
@@ -144,7 +146,7 @@ final class Tg6RazonSocial
 "
             . "    GROUP BY d.codcli, e.codemp
 "
-            . "  ) r WHERE rn = 1";
+            . "  ) r WHERE rn = 1 AND n >= 2";
     }
 
     /** Clientes (codcli) con exactamente una razón social en sus despachos, y esa razón (emp). */

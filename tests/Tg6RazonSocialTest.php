@@ -69,6 +69,10 @@ check('principal: sin lista no filtra por codcli', !str_contains($pr, 'd.codcli 
 check('principal: con lista filtra por codcli',
     str_contains($squash(Tg6RazonSocial::updatePrincipalSql(45291, 'SELECT 7 AS cod')), 'd.codcli IN (SELECT 7 AS cod)'));
 $pp = $squash(Tg6RazonSocial::previewPrincipalSql(45291));
+check('principal: solo clientes con 2 o más razones (no a los de una sola)',
+    str_contains($pr, 'COUNT(*) OVER (PARTITION BY d.codcli) AS n') && str_contains($pr, 'WHERE rn = 1 AND n >= 2'));
+check('principal: la vista previa usa la misma condición de 2 o más razones',
+    str_contains($squash(Tg6RazonSocial::previewPrincipalSql(45291)), 'WHERE rn = 1 AND n >= 2'));
 check('principal: vista previa cuenta y no escribe', str_contains($pp, 'COUNT(*) AS por_llenar') && !str_contains($pp, 'UPDATE'));
 
 // --- "dónde consume" ---

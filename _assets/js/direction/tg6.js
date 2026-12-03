@@ -1433,7 +1433,7 @@ $(document).on('click', '#btn_razon_run', function () {
         dataType: 'json'
     }).done(function (res) {
         if (res.success) {
-            toastr.success(`${res.updated} cliente(s) asignados a ${nombre}.`);
+            toastr.success(`${res.updated} cliente(s) asignados a ${$('<div>').text(nombre).html()}.`);
             razonSearch();
             // las 3 tablas se vuelven a cargar para que se vea la razón nueva
             TG6_TABLES.forEach(function (sel) {

@@ -273,7 +273,7 @@ class CreDebMensualModel extends Model{
     /**
      * Recalcula crédito (28) y débito (127) de un mes con los despachos de $fromInt a $untilInt
      * (seriales de Excel, ver dateToInt()). Reemplaza lo que hubiera en ese año/mes.
-     * Para el mes en curso el rango suele ser del día 1 a hoy.
+     * Para el mes en curso el rango suele ser del día 1 a ayer.
      */
     // Fecha (entero ControlGas) desde la que cuentan los despachos para la razón social
     private function razon_social_desde(): int {

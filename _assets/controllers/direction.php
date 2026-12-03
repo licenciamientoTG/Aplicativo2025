@@ -408,7 +408,7 @@ class Direction{
         echo json_encode(['success' => true, 'updated' => $updated]);
     }
 
-    // Recalcula ConsumoCreditoDebitoMensual (crédito y débito) de un mes completo (o hasta hoy si es el mes en curso)
+    // Recalcula ConsumoCreditoDebitoMensual (crédito y débito) de un mes completo (o hasta ayer si es el mes en curso)
     // y responde qué cambió respecto a lo que había guardado
     function sync_consumption() {
         set_time_limit(300);
