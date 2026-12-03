@@ -1071,7 +1071,6 @@ class DespachosModel extends Model
         $folioFactura   = DespachosSql::folio('t3.nro');
         $folioDespacho  = DespachosSql::folio('t1.nrofac');
         $tipoCliente    = DespachosSql::tipoCliente();
-        $tipoAplicativo = DespachosSql::tipoCliente(false, true);
         $pagoFactura    = DespachosSql::pagoFactura();
         $pagoDespacho   = DespachosSql::pagoDespacho();
 
@@ -1104,7 +1103,6 @@ class DespachosModel extends Model
                     t1.codcli AS codigo_cliente,
                     t10.codval,
                     t2.tipval,
-                    $tipoAplicativo AS tipo_cliente_aplicativo,
                     $tipoCliente AS tipo_cliente,
                     t14.den AS efectos_c,
                     t11.nroveh AS vehiculo,
@@ -1187,7 +1185,6 @@ class DespachosModel extends Model
         $folioFactura   = DespachosSql::folio('t3.nro');
         $folioDespacho  = DespachosSql::folio('t1.nrofac');
         $tipoCliente    = DespachosSql::tipoCliente();
-        $tipoAplicativo = DespachosSql::tipoCliente(false, true);
         $pagoFactura    = DespachosSql::pagoFactura();
         $pagoDespacho   = DespachosSql::pagoDespacho();
         $gasFiltro      = $codgas !== 0 ? "AND t1.codgas = $codgas" : '';
@@ -1245,7 +1242,6 @@ class DespachosModel extends Model
                         t1.codcli AS codigo_cliente,
                         t10.codval,
                         t2.tipval,
-                        $tipoAplicativo AS tipo_cliente_aplicativo,
                         $tipoCliente AS tipo_cliente,
                         t14.den AS efectos_c,
                         t3.txtref,
@@ -1500,7 +1496,7 @@ class DespachosModel extends Model
                       COALESCE(tipo_pago, tipo_pago_despacho) AS tipo_pago,
                       COALESCE(factura, factura_desp)         AS factura,
                       COUNT(*)                                AS numero_f,
-                      MIN(txtref)                             AS txtref
+                      MIN(CAST(txtref AS VARCHAR(MAX)))      AS txtref
                   FROM CTE WITH (NOLOCK)
                   WHERE rn = 1 AND codigo_cliente = " . DespachosSql::CODOPR_FACTURA_GLOBAL . "
                   GROUP BY COALESCE(tipo_pago, tipo_pago_despacho), COALESCE(factura, factura_desp)";
@@ -1515,7 +1511,7 @@ class DespachosModel extends Model
     public function pivot_dispatches(int $from, int $until, int $codgas): array|false
     {
         return $this->fetchAll(
-            $this->pivotTipoClienteSql(false, $codgas),
+            $this->pivotTipoClienteSql(false, $codgas, $from, $until),
             [$from, $until]
         );
     }
@@ -1528,7 +1524,7 @@ class DespachosModel extends Model
     public function pivot_daily_dispatches_table(int $from, int $until, int $codgas): array|false
     {
         return $this->fetchAll(
-            $this->pivotTipoClienteSql(true, $codgas),
+            $this->pivotTipoClienteSql(true, $codgas, $from, $until),
             [$from, $until]
         );
     }
@@ -1539,15 +1535,21 @@ class DespachosModel extends Model
      *
      * @param bool $porDia true => agrega codgas y fecha al detalle y ordena por estación y fecha.
      */
-    private function pivotTipoClienteSql(bool $porDia, int $codgas): string
+    private function pivotTipoClienteSql(bool $porDia, int $codgas, int $from, int $until): string
     {
         $tipoCliente = DespachosSql::tipoCliente(true);
         $whereCodgas = $codgas !== 0 ? "AND t1.codgas = $codgas" : '';
+        $movCodgas   = $codgas !== 0 ? "AND m.codgas = $codgas" : '';
+        $movFrom     = $from - 1;
+        $movUntil    = $until + 1;
+        $monederos   = DespachosSql::listaMonederoSql();
         $extra       = $porDia ? ",\n                        t1.codgas,\n                        " . DespachosSql::fechaIso('t1.fchtrn') . ' AS fecha' : '';
         $orderBy     = $porDia ? 'estacion, fecha' : 'estacion';
 
-        // El pivot solo necesita Despachos, DocumentosC (para distinguir factura
-        // global), Gasolineras (nombre) y ClientesValores (crédito/débito).
+        // El pivot necesita Despachos, DocumentosC (para distinguir factura global),
+        // Gasolineras (nombre), ClientesValores (crédito/débito) y, para el monedero
+        // por denominación del banco, t13: una sola fila por despacho (MIN(den)) con
+        // solo los bancos monedero, así no duplica importes.
         return "SELECT *,
                     ISNULL([cliente_credito], 0) +
                     ISNULL([cliente_debito], 0) +
@@ -1564,6 +1566,15 @@ class DespachosModel extends Model
                     LEFT JOIN [SG12].[dbo].DocumentosC t3 ON t1.nrofac = t3.nro AND t1.codgas = t3.codgas
                     LEFT JOIN [SG12].[dbo].Gasolineras t6 ON t1.codgas = t6.cod
                     LEFT JOIN [SG12].[dbo].[ClientesValores] t10 ON t1.codcli = t10.codcli AND t10.codest != -1 AND t10.codval IN (127, 28)
+                    LEFT JOIN (
+                        SELECT m.nrotrn, m.codgas, MIN(v.den) AS den
+                        FROM [SG12].[dbo].MovimientosTar m WITH (NOLOCK)
+                        JOIN [SG12].[dbo].Valores v WITH (NOLOCK) ON m.codbco = v.cod
+                        WHERE m.tipmov != 86 AND m.tipmov != 97 AND m.mto != 0
+                          AND m.fchmov BETWEEN $movFrom AND $movUntil $movCodgas
+                          AND v.den IN ($monederos)
+                        GROUP BY m.nrotrn, m.codgas
+                    ) t13 ON t1.nrotrn = t13.nrotrn AND t1.codgas = t13.codgas
                     WHERE
                         t1.tiptrn NOT IN (65, 74) AND
                         t1.fchtrn BETWEEN ? AND ? $whereCodgas
@@ -1602,14 +1613,13 @@ class DespachosModel extends Model
         $hora           = DespachosSql::horaTexto();
         $factura        = DespachosSql::folioFinal();
         $tipoCliente    = DespachosSql::tipoCliente();
-        $tipoAplicativo = DespachosSql::tipoCliente(false, true);
         $pago           = DespachosSql::pagoFinal();
 
         return "
             SELECT fecha, hora_formateada, turno, despacho, producto, estacion, empresa,
                    cliente_fac, cantidad, importe, precio, despachador, tipo_pago, factura,
                    FechaFactura, [UUID], txtref, rut, denominacion, codigo_cliente,
-                   tipo_cliente, tipo_cliente_aplicativo, vehiculo, placas
+                   tipo_cliente, vehiculo, placas
             FROM (
             SELECT
                 $fecha AS fecha,
@@ -1632,7 +1642,6 @@ class DespachosModel extends Model
                 t13.den AS denominacion,
                 CASE WHEN t1.codcli < 0 THEN '' ELSE CAST(t1.codcli AS VARCHAR(20)) END AS codigo_cliente,
                 $tipoCliente AS tipo_cliente,
-                $tipoAplicativo AS tipo_cliente_aplicativo,
                 t11.nroveh AS vehiculo,
                 t11.plc AS placas,
                 $pago AS tipo_pago,
@@ -1759,7 +1768,6 @@ class DespachosModel extends Model
         $hora           = DespachosSql::horaTexto();
         $folio          = DespachosSql::folio('t3.nro');
         $tipoClienteSql = DespachosSql::tipoCliente();
-        $tipoAplicativo = DespachosSql::tipoCliente(false, true);
         $pago           = DespachosSql::pagoFinal();
 
         $cte = "WITH CTE AS (
@@ -1783,7 +1791,6 @@ class DespachosModel extends Model
                 t13.den AS denominacion,
                 CASE WHEN t1.codcli < 0 THEN '' ELSE CAST(t1.codcli AS VARCHAR(20)) END AS codigo_cliente,
                 $tipoClienteSql AS tipo_cliente,
-                $tipoAplicativo AS tipo_cliente_aplicativo,
                 t11.nroveh AS vehiculo,
                 t11.plc AS placas,
                 $pago AS tipo_pago,

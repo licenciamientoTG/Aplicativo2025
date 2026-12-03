@@ -129,7 +129,6 @@ final class DespachosSql
         'denominacion'            => 'denominacion',
         'codigo_cliente'          => 'codigo_cliente',
         'tipo_cliente'            => 'tipo_cliente',
-        'tipo_cliente_aplicativo' => 'tipo_cliente_aplicativo',
         'vehiculo'                => 'vehiculo',
         'placas'                  => 'placas',
     ];
@@ -148,7 +147,7 @@ final class DespachosSql
         'tipo_pago' => 'tipo_pago', 'factura' => 'factura', 'FechaFactura' => 'FechaFactura',
         'UUID' => '[UUID]', 'txtref' => 'txtref', 'rut' => 'rut',
         'denominacion' => 'denominacion', 'codigo_cliente' => 'codigo_cliente',
-        'tipo_cliente' => 'tipo_cliente', 'tipo_cliente_aplicativo' => 'tipo_cliente_aplicativo',
+        'tipo_cliente' => 'tipo_cliente',
         'vehiculo' => 'vehiculo', 'placas' => 'placas',
     ];
 
@@ -196,46 +195,36 @@ final class DespachosSql
     }
 
     /**
-     * Expresión CASE del tipo de cliente.
-     *
-     * @param bool $slug        true => 'cliente_credito'… (para filtrar); false => etiqueta visible.
-     * @param bool $porValores  true => antepone la regla "Monedero por denominación del banco"
-     *                          (columna "Tipo Aplicativo"); requiere el alias t13.
+     * Lista SQL ('a','b',…) de las denominaciones de Valores que son monedero electrónico.
      */
-    public static function tipoCliente(bool $slug = false, bool $porValores = false): string
+    public static function listaMonederoSql(): string
     {
-        $i = $slug ? 0 : 1;
-        $g = self::CODOPR_FACTURA_GLOBAL;
-
-        $monederoPorValor = '';
-        if ($porValores) {
-            $lista = implode(',', array_map(static fn (string $v): string => "'$v'", self::VALORES_MONEDERO));
-            $monederoPorValor = "WHEN t13.den IN ($lista) THEN '" . self::TIPO_CLIENTE['monedero'][$i] . "'\n";
-        }
-
-        return "CASE\n"
-            . $monederoPorValor
-            . self::reglasTipoCliente($i, $g, $porValores)
-            . 'END';
+        return implode(',', array_map(static fn (string $v): string => "'$v'", self::VALORES_MONEDERO));
     }
 
     /**
-     * Cuerpo común del CASE de tipo de cliente. El orden importa:
-     *  - "Aplicativo" evalúa Monedero (por tiptrn) ANTES que Crédito/Débito.
-     *  - El tipo "visible" evalúa Crédito/Débito ANTES que Monedero.
+     * Tipo de cliente de un despacho (única regla; antes era la columna "Tipo Aplicativo").
+     * Orden: Monedero (por denominación del banco o por tiptrn 53) → Crédito → Débito
+     * → Contado → Factura Global → N/A. Requiere los alias t1, t3, t10 y t13
+     * (t13.den = denominación del banco con que se pagó).
+     *
+     * @param bool $slug true => 'cliente_credito'… (para filtrar); false => etiqueta visible.
      */
-    private static function reglasTipoCliente(int $i, int $global, bool $monederoPrimero): string
+    public static function tipoCliente(bool $slug = false): string
     {
-        $credito  = "WHEN t10.codval = " . self::CODVAL_CLIENTE_CREDITO . " THEN '" . self::TIPO_CLIENTE['credito'][$i] . "'\n";
-        $debito   = "WHEN t10.codval = " . self::CODVAL_CLIENTE_DEBITO . " THEN '" . self::TIPO_CLIENTE['debito'][$i] . "'\n";
-        $monedero = "WHEN t1.tiptrn = " . self::TIPTRN_MONEDERO . " AND t1.gasfac != 2 THEN '" . self::TIPO_CLIENTE['monedero'][$i] . "'\n";
-        $contado  = "WHEN t3.codopr != $global AND t10.codval IS NULL THEN '" . self::TIPO_CLIENTE['contado'][$i] . "'\n";
-        $globalSql = "WHEN t3.codopr = $global THEN '" . self::TIPO_CLIENTE['global'][$i] . "'\n";
+        $i      = $slug ? 0 : 1;
+        $global = self::CODOPR_FACTURA_GLOBAL;
+        $m      = self::TIPO_CLIENTE['monedero'][$i];
 
-        return ($monederoPrimero ? $monedero . $credito . $debito : $credito . $debito . $monedero)
-            . $contado
-            . $globalSql
-            . "ELSE 'N/A'\n";
+        return "CASE\n"
+            . "WHEN t13.den IN (" . self::listaMonederoSql() . ") THEN '$m'\n"
+            . "WHEN t1.tiptrn = " . self::TIPTRN_MONEDERO . " AND t1.gasfac != 2 THEN '$m'\n"
+            . "WHEN t10.codval = " . self::CODVAL_CLIENTE_CREDITO . " THEN '" . self::TIPO_CLIENTE['credito'][$i] . "'\n"
+            . "WHEN t10.codval = " . self::CODVAL_CLIENTE_DEBITO . " THEN '" . self::TIPO_CLIENTE['debito'][$i] . "'\n"
+            . "WHEN t3.codopr != $global AND t10.codval IS NULL THEN '" . self::TIPO_CLIENTE['contado'][$i] . "'\n"
+            . "WHEN t3.codopr = $global THEN '" . self::TIPO_CLIENTE['global'][$i] . "'\n"
+            . "ELSE 'N/A'\n"
+            . 'END';
     }
 
     /**

@@ -3575,8 +3575,8 @@ public function anomalies_client_tickets()
             json_output(['error' => 'No se pudo generar el Excel: la carpeta temporal no está disponible.']);
             return;
         }
-        $headers = ['Fecha despacho', 'Hora', 'Turno', 'Despacho', 'Producto', 'Estacion', 'Empresa', 'Cliente', 'Cantidad', 'Importe', 'Precio', 'Despachador', 'Pago', 'Factura', 'Fecha Factura', 'UUID', 'Notas', 'Rut', 'Denominacion', 'Codigo', 'Tipo', 'Tipo Aplicativo', 'Vehiculo', 'Placas'];
-        $fields = ['fecha', 'hora_formateada', 'turno', 'despacho', 'producto', 'estacion', 'empresa', 'cliente_fac', 'cantidad', 'importe', 'precio', 'despachador', 'tipo_pago', 'factura', 'FechaFactura', 'UUID', 'txtref', 'rut', 'denominacion', 'codigo_cliente', 'tipo_cliente', 'tipo_cliente_aplicativo', 'vehiculo', 'placas'];
+        $headers = ['Fecha despacho', 'Hora', 'Turno', 'Despacho', 'Producto', 'Estacion', 'Empresa', 'Cliente', 'Cantidad', 'Importe', 'Precio', 'Despachador', 'Pago', 'Factura', 'Fecha Factura', 'UUID', 'Notas', 'Rut', 'Denominacion', 'Codigo', 'Tipo', 'Vehiculo', 'Placas'];
+        $fields = ['fecha', 'hora_formateada', 'turno', 'despacho', 'producto', 'estacion', 'empresa', 'cliente_fac', 'cantidad', 'importe', 'precio', 'despachador', 'tipo_pago', 'factura', 'FechaFactura', 'UUID', 'txtref', 'rut', 'denominacion', 'codigo_cliente', 'tipo_cliente', 'vehiculo', 'placas'];
         $options = new SpoutXlsxOptions();
         $options->setTempFolder($tempFolder);
         $options->DEFAULT_COLUMN_WIDTH = 16;
@@ -3630,8 +3630,8 @@ public function anomalies_client_tickets()
             return;
         }
 
-        $headers = ['Fecha despacho', 'Hora', 'Turno', 'Despacho', 'Producto', 'Estacion', 'Empresa', 'Cliente', 'Cantidad', 'Importe', 'Precio', 'Despachador', 'Pago', 'Factura', 'Fecha Factura', 'UUID', 'Notas', 'Rut', 'Denominacion', 'Codigo', 'Tipo', 'Tipo Aplicativo', 'Vehiculo', 'Placas'];
-        $fields = ['fecha', 'hora_formateada', 'turno', 'despacho', 'producto', 'estacion', 'empresa', 'cliente_fac', 'cantidad', 'importe', 'precio', 'despachador', 'tipo_pago', 'factura', 'FechaFactura', 'UUID', 'txtref', 'rut', 'denominacion', 'codigo_cliente', 'tipo_cliente', 'tipo_cliente_aplicativo', 'vehiculo', 'placas'];
+        $headers = ['Fecha despacho', 'Hora', 'Turno', 'Despacho', 'Producto', 'Estacion', 'Empresa', 'Cliente', 'Cantidad', 'Importe', 'Precio', 'Despachador', 'Pago', 'Factura', 'Fecha Factura', 'UUID', 'Notas', 'Rut', 'Denominacion', 'Codigo', 'Tipo', 'Vehiculo', 'Placas'];
+        $fields = ['fecha', 'hora_formateada', 'turno', 'despacho', 'producto', 'estacion', 'empresa', 'cliente_fac', 'cantidad', 'importe', 'precio', 'despachador', 'tipo_pago', 'factura', 'FechaFactura', 'UUID', 'txtref', 'rut', 'denominacion', 'codigo_cliente', 'tipo_cliente', 'vehiculo', 'placas'];
         $numericFields = ['cantidad', 'importe', 'precio', 'despacho', 'codigo_cliente'];
 
         header('Content-Type: text/csv; charset=UTF-8');
@@ -3707,14 +3707,66 @@ public function anomalies_client_tickets()
         json_output(array("data" => $data));
     }
 
+    /** Fecha 'Y-m-d' estricta (no acepta textos relativos ni fechas imposibles como 2026-02-30). */
+    private function parseIsoDate(mixed $value) : ?DateTime {
+        if (!is_string($value)) { return null; }
+        $date = DateTime::createFromFormat('!Y-m-d', $value);
+        return ($date && $date->format('Y-m-d') === $value) ? $date : null;
+    }
+
+    /**
+     * Valida los filtros comunes de las pestañas de Control de Despachos
+     * (from, until, codgas y, si $withFlags, uuid y billed) ANTES de usarlos:
+     * dateToInt() acepta cualquier texto de DateTime ("tomorrow", "+1 year") y
+     * un uuid/billed no numérico llegaba al modelo y reventaba con TypeError.
+     * Si algo es inválido responde 400 en JSON y devuelve null.
+     *
+     * @return array{from:int,until:int,from_date:string,until_date:string,codgas:int,uuid:int,billed:int}|null
+     */
+    private function controlDispatchesFilters(bool $withFlags = true) : ?array {
+        $from  = $this->parseIsoDate($_POST['from'] ?? null);
+        $until = $this->parseIsoDate($_POST['until'] ?? null);
+        $codgasRaw = $_POST['codgas'] ?? 0;
+        $codgasOk  = is_scalar($codgasRaw) && filter_var((string) $codgasRaw, FILTER_VALIDATE_INT) !== false && (int) $codgasRaw >= 0;
+
+        $flags = ['uuid' => 0, 'billed' => 0];
+        $flagsOk = true;
+        if ($withFlags) {
+            foreach ($flags as $name => $_) {
+                $raw = $_POST[$name] ?? 0;
+                if (is_scalar($raw) && in_array((string) $raw, ['0', '1', '2'], true)) {
+                    $flags[$name] = (int) $raw;
+                } else {
+                    $flagsOk = false;
+                }
+            }
+        }
+
+        if (!$from || !$until || $from > $until || !$codgasOk || !$flagsOk) {
+            http_response_code(400);
+            json_output(['data' => [], 'error' => 'Parámetros de consulta inválidos.']);
+            return null;
+        }
+
+        return [
+            'from'       => dateToInt($from->format('Y-m-d')),
+            'until'      => dateToInt($until->format('Y-m-d')),
+            'from_date'  => $from->format('Y-m-d'),
+            'until_date' => $until->format('Y-m-d'),
+            'codgas'     => (int) $codgasRaw,
+            'uuid'       => $flags['uuid'],
+            'billed'     => $flags['billed'],
+        ];
+    }
+
     function datatables_dispatches() : void {
         ini_set('memory_limit', '1024M');
         set_time_limit(300);
-        $codgas = $_POST['codgas'];
-        $billed = $_POST['billed'];
+        $filters = $this->controlDispatchesFilters();
+        if ($filters === null) { return; }
         $tipo_cliente=0;
 
-        $dispatches = $this->despachosModel->control_dispatches2(dateToInt($_POST['from']), dateToInt($_POST['until']), $codgas,$_POST['uuid'],$tipo_cliente,$billed);
+        $dispatches = $this->despachosModel->control_dispatches2($filters['from'], $filters['until'], $filters['codgas'], $filters['uuid'], $tipo_cliente, $filters['billed']);
         if (!$dispatches) {
             json_output(array("data" => []));
             return;
@@ -3755,13 +3807,16 @@ public function anomalies_client_tickets()
         ini_set('memory_limit', '512M');
         set_time_limit(300);
 
+        $filters = $this->controlDispatchesFilters();
+        if ($filters === null) { return; }
+
         $draw   = isset($_POST['draw'])   ? (int) $_POST['draw']   : 0;
         $start  = isset($_POST['start'])  ? (int) $_POST['start']  : 0;
         $length = isset($_POST['length']) ? (int) $_POST['length'] : 100;
 
-        $codgas = (int) ($_POST['codgas'] ?? 0);
-        $billed = $_POST['billed'] ?? 0;
-        $uuid   = $_POST['uuid'] ?? 0;
+        $codgas = $filters['codgas'];
+        $billed = $filters['billed'];
+        $uuid   = $filters['uuid'];
         $tipo_cliente = 0;
 
         // Orden solicitado por DataTables.
@@ -3781,7 +3836,7 @@ public function anomalies_client_tickets()
         $globalSearch = $_POST['search']['value'] ?? '';
 
         $result = $this->despachosModel->control_dispatches2_paginated(
-            dateToInt($_POST['from']), dateToInt($_POST['until']),
+            $filters['from'], $filters['until'],
             $codgas, $uuid, $tipo_cliente, $billed,
             $start, $length, $orderColKey, $orderDir, $columnSearches, $globalSearch,
             max(0, (int) ($_POST['total_hint'] ?? 0))
@@ -3822,9 +3877,12 @@ public function anomalies_client_tickets()
         ini_set('memory_limit', '512M');
         set_time_limit(0);
 
-        $codgas = (int) ($_POST['codgas'] ?? 0);
-        $billed = $_POST['billed'] ?? 0;
-        $uuid   = $_POST['uuid'] ?? 0;
+        $filters = $this->controlDispatchesFilters();
+        if ($filters === null) { return; }
+
+        $codgas = $filters['codgas'];
+        $billed = $filters['billed'];
+        $uuid   = $filters['uuid'];
         $tipo_cliente = 0;
 
         $orderColIdx = isset($_POST['order'][0]['column']) ? (int) $_POST['order'][0]['column'] : 0;
@@ -3840,21 +3898,21 @@ public function anomalies_client_tickets()
             }
         }
         $globalSearch = $_POST['search']['value'] ?? '';
-        $from = dateToInt($_POST['from']);
-        $until = dateToInt($_POST['until']);
+        $from = $filters['from'];
+        $until = $filters['until'];
 
         // Mismo orden/etiquetas que el encabezado de la tabla en pantalla.
         $headers = [
             'Fecha', 'Hora', 'Turno', 'Despacho', 'Producto', 'Estacion', 'Empresa',
             'Cliente', 'Cantidad', 'Importe', 'Precio', 'Despachador', 'Pago',
             'Factura', 'Fecha Factura', 'UUID', 'Notas', 'Rut', 'Denominacion',
-            'Codigo', 'Tipo', 'Tipo Aplicativo', 'Vehiculo', 'Placas',
+            'Codigo', 'Tipo', 'Vehiculo', 'Placas',
         ];
         $fields = [
             'fecha', 'hora_formateada', 'turno', 'despacho', 'producto', 'estacion', 'empresa',
             'cliente_fac', 'cantidad', 'importe', 'precio', 'despachador', 'tipo_pago',
             'factura', 'FechaFactura', 'UUID', 'txtref', 'rut', 'denominacion',
-            'codigo_cliente', 'tipo_cliente', 'tipo_cliente_aplicativo', 'vehiculo', 'placas',
+            'codigo_cliente', 'tipo_cliente', 'vehiculo', 'placas',
         ];
 
         $dispatches = $this->despachosModel->stream_dispatches2_all(
@@ -3925,12 +3983,11 @@ public function anomalies_client_tickets()
      * que recorría todo el dataset en el navegador.
      */
     function factura_global_summary() : void {
-        $codgas = (int) ($_POST['codgas'] ?? 0);
-        $billed = $_POST['billed'] ?? 0;
-        $uuid   = $_POST['uuid'] ?? 0;
+        $filters = $this->controlDispatchesFilters();
+        if ($filters === null) { return; }
         $rows = $this->despachosModel->factura_global_summary(
-            dateToInt($_POST['from']), dateToInt($_POST['until']),
-            $codgas, $uuid, 0, $billed
+            $filters['from'], $filters['until'],
+            $filters['codgas'], $filters['uuid'], 0, $filters['billed']
         );
         json_output(array("data" => $rows));
     }
@@ -3939,11 +3996,14 @@ public function anomalies_client_tickets()
         ini_set('max_execution_time', 5000);
         ini_set('memory_limit', '1024M');
         set_time_limit(0); // sin límite
-        $codgas = $_POST['codgas'];
-        $billed = $_POST['billed'];
+        $filters = $this->controlDispatchesFilters();
+        if ($filters === null) { return; }
+        $codgas = $filters['codgas'];
+        $billed = $filters['billed'];
+        $uuid   = $filters['uuid'];
         $tipo_cliente=0;
-        $from  = dateToInt($_POST['from']);
-        $until = dateToInt($_POST['until']);
+        $from  = $filters['from'];
+        $until = $filters['until'];
         $estation= $this->gasolinerasModel->get_estations_servidor_cod_gas($codgas);
         if (empty($estation)) {
             json_output(array("data" => [], "error" => "No se encontró la estación seleccionada (codgas $codgas)."));
@@ -3954,7 +4014,7 @@ public function anomalies_client_tickets()
         // (sin API intermedio: evita el doble viaje decode/encode de ~20MB de JSON).
         $rows = null;
         try {
-            $rows = $this->despachosModel->control_dispatches_est_direct($from, $until, $_POST['uuid'], $billed, $estation);
+            $rows = $this->despachosModel->control_dispatches_est_direct($from, $until, $uuid, $billed, $estation);
         } catch (\Throwable $e) {
             error_log("datatables_dispatches_est: conexión directa a {$estation['servidor']} falló: " . $e->getMessage());
         }
@@ -3963,7 +4023,7 @@ public function anomalies_client_tickets()
         if ($rows === null) {
             try {
                 // El modelo espera una LISTA de estaciones; aquí solo se consulta una.
-                $rows = $this->despachosModel->control_dispatches_est($from, $until, $codgas, $_POST['uuid'], $tipo_cliente, $billed, [$estation]) ?: [];
+                $rows = $this->despachosModel->control_dispatches_est($from, $until, $codgas, $uuid, $tipo_cliente, $billed, [$estation]) ?: [];
             } catch (\Throwable $e) {
                 error_log("datatables_dispatches_est: consulta por linked server falló: " . $e->getMessage());
                 json_output(array("data" => [], "error" => "No se pudo obtener la información de despachos. Intente de nuevo."));
@@ -3986,8 +4046,10 @@ public function anomalies_client_tickets()
     function pivot_daily_dispatches_table() : void {
         $data = [];
         $dates = [];
-        $codgas = $_POST['codgas'];
-        if ($dispatches = $this->despachosModel->pivot_daily_dispatches_table(dateToInt($_POST['from']), dateToInt($_POST['until']), $codgas)) {
+        $filters = $this->controlDispatchesFilters(false);
+        if ($filters === null) { return; }
+        $codgas = $filters['codgas'];
+        if ($dispatches = $this->despachosModel->pivot_daily_dispatches_table($filters['from'], $filters['until'], $codgas)) {
             foreach ($dispatches as $dispatch) {
                 $estacion = $dispatch['estacion'];
                 $codgas = $dispatch['codgas'];
@@ -4012,61 +4074,35 @@ public function anomalies_client_tickets()
     }
 
 
-    function pivot_facturacion_diaria_table(){
-        $data = [];
-        $codgas = $_POST['codgas'];
-        $estations= $this->gasolinerasModel->get_estations_servidor();
+    /**
+     * Factura Global diaria por estación. Cada estación es una columna con la
+     * llave 'e' + código de estación (el JS arma las columnas con la misma
+     * llave a partir de su selector), así que ya no hay una lista fija de
+     * estaciones aquí: cualquier estación con base configurada sale sola.
+     */
+    function pivot_facturacion_diaria_table() : void {
+        $filters = $this->controlDispatchesFilters(false);
+        if ($filters === null) { return; }
+
+        $codgas = $filters['codgas'];
+        $estations = $this->gasolinerasModel->get_estations_servidor() ?: [];
         if ($codgas != 0) {
             // Filtrar estaciones para quedarse solo con la que coincide con el codgas
-            $estations = array_filter($estations, function($station) use ($codgas) {
-                return $station['codigo'] == $codgas;
-            });
+            $estations = array_values(array_filter($estations, function($station) use ($codgas) {
+                return (int) $station['codigo'] === $codgas;
+            }));
         }
-        // $estations = array_filter($estations, function($station) {
-        //     return self::checkServerConnectivity($station['servidor']);
-        // });
 
-        if ($dispatches = $this->despachosModel->pivot_facturacion_diaria_table(dateToInt($_POST['from']), dateToInt($_POST['until']),$_POST['from'],$_POST['until'],$estations)) {
-
-
+        $data = [];
+        if ($estations && $dispatches = $this->despachosModel->pivot_facturacion_diaria_table($filters['from'], $filters['until'], $filters['from_date'], $filters['until_date'], $estations)) {
             foreach ($dispatches as $dispatch) {
-                $data[] = array(
-                    'fecha'         => $dispatch['fecha'],
-                    'lerdo'         => self::format_value(isset($dispatch['02_LERDO']) ? $dispatch['02_LERDO'] : 0),
-                    'delicias'      => self::format_value(isset($dispatch['03_DELICIAS']) ? $dispatch['03_DELICIAS'] : 0),
-                    'parral'        => self::format_value(isset($dispatch['04_PARRAL']) ? $dispatch['04_PARRAL'] : 0),
-                    'lopez_mateos'  => self::format_value(isset($dispatch['05_LOPEZ_MATEOS']) ? $dispatch['05_LOPEZ_MATEOS'] : 0),
-                    'gemela_chica'  => self::format_value(isset($dispatch['06_GEMELA_CHICA']) ? $dispatch['06_GEMELA_CHICA'] : 0),
-                    'gemel_grande'  => self::format_value(isset($dispatch['07_GEMEL_GRANDE']) ? $dispatch['07_GEMEL_GRANDE'] : 0),
-                    'plutarco'      => self::format_value(isset($dispatch['08_PLUTARCO']) ? $dispatch['08_PLUTARCO'] : 0),
-                    'mpio_libre'    => self::format_value(isset($dispatch['09_MPIO._LIBRE']) ? $dispatch['09_MPIO._LIBRE'] : 0),
-                    'aztecas'       => self::format_value(isset($dispatch['10_AZTECAS']) ? $dispatch['10_AZTECAS'] : 0),
-                    'misiones'      => self::format_value(isset($dispatch['11_MISIONES']) ? $dispatch['11_MISIONES'] : 0),
-                    'pto_de_palos'  => self::format_value(isset($dispatch['12_PTO_DE_PALOS']) ? $dispatch['12_PTO_DE_PALOS'] : 0),
-                    'miguel_d_mad'  => self::format_value(isset($dispatch['13_MIGUEL_D_MAD']) ? $dispatch['13_MIGUEL_D_MAD'] : 0),
-                    'permuta'       => self::format_value(isset($dispatch['14_PERMUTA']) ? $dispatch['14_PERMUTA'] : 0),
-                    'electrolux'    => self::format_value(isset($dispatch['15_ELECTROLUX']) ? $dispatch['15_ELECTROLUX'] : 0),
-                    'aeronautica'   => self::format_value(isset($dispatch['16_AERONAUTICA']) ? $dispatch['16_AERONAUTICA'] : 0),
-                    'custodia'      => self::format_value(isset($dispatch['17_CUSTODIA']) ? $dispatch['17_CUSTODIA'] : 0),
-                    'anapra'        => self::format_value(isset($dispatch['18_ANAPRA']) ? $dispatch['18_ANAPRA'] : 0),
-                    'independenci'  => self::format_value(isset($dispatch['19_INDEPENDENCI']) ? $dispatch['19_INDEPENDENCI'] : 0),
-                    'tecnologico'   => self::format_value(isset($dispatch['20_TECNOLOGICO']) ? $dispatch['20_TECNOLOGICO'] : 0),
-                    'ejercito_nal'  => self::format_value(isset($dispatch['21_EJERCITO_NAL']) ? $dispatch['21_EJERCITO_NAL'] : 0),
-                    'satellite'     => self::format_value(isset($dispatch['22_SATELITE']) ? $dispatch['22_SATELITE'] : 0),
-                    'las_fuentes'   => self::format_value(isset($dispatch['23_LAS_FUENTES']) ? $dispatch['23_LAS_FUENTES'] : 0),
-                    'clara'         => self::format_value(isset($dispatch['24_CLARA']) ? $dispatch['24_CLARA'] : 0),
-                    'solis'         => self::format_value(isset($dispatch['25_SOLIS']) ? $dispatch['25_SOLIS'] : 0),
-                    'santiago_tro'  => self::format_value(isset($dispatch['26_SANTIAGO_TRO']) ? $dispatch['26_SANTIAGO_TRO'] : 0),
-                    'jarudo'        => self::format_value(isset($dispatch['27_JARUDO']) ? $dispatch['27_JARUDO'] : 0),
-                    'hermanos_esc'  => self::format_value(isset($dispatch['28_HERMANOS_ESC']) ? $dispatch['28_HERMANOS_ESC'] : 0),
-                    'villa_ahumad'  => self::format_value(isset($dispatch['29_VILLA_AHUMAD']) ? $dispatch['29_VILLA_AHUMAD'] : 0),
-                    'el_castano'    => self::format_value(isset($dispatch['30_EL_CASTAÑO']) ? $dispatch['30_EL_CASTAÑO'] : 0),
-                    'travel_cente'  => self::format_value(isset($dispatch['31_TRAVEL_CENTE']) ? $dispatch['31_TRAVEL_CENTE'] : 0),
-                    'picachos'      => self::format_value(isset($dispatch['32_PICACHOS']) ? $dispatch['32_PICACHOS'] : 0),
-                    'ventanas'      => self::format_value(isset($dispatch['33_VENTANAS']) ? $dispatch['33_VENTANAS'] : 0),
-                    'san_rafael'    => self::format_value(isset($dispatch['34_SAN_RAFAEL']) ? $dispatch['34_SAN_RAFAEL'] : 0),
-                    'puertcito'     => self::format_value(isset($dispatch['35_PUERTECITO']) ? $dispatch['35_PUERTECITO'] : 0),
-                );
+                $row = ['fecha' => $dispatch['fecha']];
+                foreach ($estations as $station) {
+                    // El modelo nombra la columna del pivot con el nombre sin espacios.
+                    $column = str_replace(' ', '_', (string) $station['estacion_nombre']);
+                    $row['e' . (int) $station['codigo']] = self::format_value($dispatch[$column] ?? 0);
+                }
+                $data[] = $row;
             }
         }
         json_output(array("data" => $data));
@@ -4079,8 +4115,9 @@ public function anomalies_client_tickets()
     }
     function pivot_dispatches_table() : void {
         $data = [];
-        $codgas = $_POST['codgas'];
-        if ($dispatches = $this->despachosModel->pivot_dispatches(dateToInt($_POST['from']), dateToInt($_POST['until']), $codgas)) {
+        $filters = $this->controlDispatchesFilters(false);
+        if ($filters === null) { return; }
+        if ($dispatches = $this->despachosModel->pivot_dispatches($filters['from'], $filters['until'], $filters['codgas'])) {
             foreach ($dispatches as $dispatch) {
                 $data[] = array(
                    'estacion'            => $dispatch['estacion'],
@@ -4163,7 +4200,6 @@ public function anomalies_client_tickets()
                     'codigo_cliente'          => ($dispatch['codigo_cliente'] < 0 ? "" : $dispatch['codigo_cliente']),
                     'codval'                  => $dispatch['codval'],
                     'tipo_cliente'            => $dispatch['tipo_cliente'],
-                    'tipo_cliente_aplicativo' => $dispatch['tipo_cliente_aplicativo'],
                     'tipo_pago'               => $dispatch['tipo_pago']??$dispatch['tipo_pago_despacho'],
                     'tipo_pago_despacho'      => $dispatch['tipo_pago_despacho'],
                 );
@@ -4174,10 +4210,16 @@ public function anomalies_client_tickets()
 
     function DispachesTypeModal(){
 
-        $codgas = $_POST['codgas'];
-        $from = $_POST['fecha'];
-        $until = $_POST['fecha'];
-        $tipo_cliente = $_POST['tipo_client'];
+        $day    = $this->parseIsoDate($_POST['fecha'] ?? null);
+        $codgasRaw = $_POST['codgas'] ?? '';
+        if (!$day || !is_scalar($codgasRaw) || filter_var((string) $codgasRaw, FILTER_VALIDATE_INT) === false || (int) $codgasRaw < 0) {
+            http_response_code(400);
+            echo 'Parámetros de consulta inválidos.';
+            return;
+        }
+        $codgas = (int) $codgasRaw;
+        $from = $until = $day->format('Y-m-d');
+        $tipo_cliente = is_scalar($_POST['tipo_client'] ?? 0) ? (string) $_POST['tipo_client'] : 0;
         $uuid = 0;
         $billed=0;
         $dispatches = $this->despachosModel->control_dispatches2(dateToInt($from), dateToInt($until), $codgas,$uuid,$tipo_cliente,$billed);

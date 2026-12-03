@@ -29,6 +29,11 @@ function actualizarDataTable() {
     $('#no_selected').attr('hidden',true);
 
     let lastRecordsTotal = 0;
+    // Timbrado elegido con los botones ✓/✗ (2 = timbrados, 1 = sin timbrar,
+    // null = usar el combo "Timbrado"). Se filtra en el servidor: el UUID
+    // vacío es NULL en SQL y no se puede buscar con un LIKE de columna.
+    let uuidBoton = null;
+    const uuidEfectivo = () => (uuidBoton !== null ? uuidBoton : uuid);
     $('#datatables_dispatches').off('xhr.dt.hint').on('xhr.dt.hint', function (e, settings, json) {
         if (json && json.recordsTotal) lastRecordsTotal = json.recordsTotal;
     });
@@ -128,7 +133,7 @@ function actualizarDataTable() {
                     d.from   = from;
                     d.until  = until;
                     d.codgas = codgas;
-                    d.uuid   = uuid;
+                    d.uuid   = uuidEfectivo();
                     d.billed = billed;
                     // recordsTotal no cambia mientras no cambien from/until/codgas/uuid/billed
                     // (la tabla se recrea al cambiar esos filtros); así el servidor se ahorra el COUNT.
@@ -177,7 +182,6 @@ function actualizarDataTable() {
                {'data': 'denominacion'},
                {'data': 'codigo_cliente'},
                {'data': 'tipo_cliente'},
-               {'data': 'tipo_cliente_aplicativo'},
                {'data': 'vehiculo'},
                {'data': 'placas'},
            ],
@@ -190,105 +194,69 @@ function actualizarDataTable() {
                $('.control_dispaches_table').removeClass('loading');
                // Server-side: json.data es solo la página actual. El resumen de
                // Factura Global se carga aparte con una consulta agregada.
-               cargarFacturaGlobalSummary(from, until, codgas, uuid, billed);
+               cargarFacturaGlobalSummary(from, until, codgas, uuidEfectivo(), billed);
 
            }
        });
-    
-    // Actualizar los datos del DataTable
-    
-    $('#filtro-datatables_dispatches input').on('keyup  change clear', function () {
-        datatables_dispatches
-        .column(0).search($('#fecha').val().trim())                // Fecha
-        .column(1).search($('#hora_formateada').val().trim())      // Hora formateada
-        .column(2).search($('#turno').val().trim())                // Turno
-        .column(3).search($('#despacho').val().trim())             // Despacho
-        .column(4).search($('#producto').val().trim())             // Producto
-        .column(5).search($('#estacion').val().trim())             // Estación
-        .column(6).search($('#empresa').val().trim())              // Empresa
-        .column(7).search($('#cliente_fac').val().trim())          // Cliente facturación
-        .column(8).search($('#cantidad').val().trim())             // Cantidad despachada
-        .column(9).search($('#importe').val().trim())             // Importe
-        .column(10).search($('#precio').val().trim())              // Precio
-        .column(11).search($('#despachador').val().trim())         // Despachador
-        .column(12).search($('#tipo_pago').val().trim())             // Factura
-        .column(13).search($('#factura').val().trim())             // Factura
-        .column(14).search($('#UUID').val().trim())                // UUID
-        .column(15).search($('#txtref').val().trim())                // UUID
-        .column(16).search($('#rut').val().trim())                 // RUT
-        .column(17).search($('#denominacion').val().trim())                 // RUT
-        .column(18).search($('#codigo_cliente').val().trim())      // Código cliente
-        .column(19).search($('#tipo_cliente').val().trim())        // Tipo cliente
-        .column(19).search($('#tipo_cliente_aplicativo').val().trim())        // Tipo cliente
-        .column(20).search($('#vehiculo').val().trim())            // Vehículo
-        .column(21).search($('#placas').val().trim());
-        // Debounce: con server-side cada draw consulta la BD; esperamos a que
-        // el usuario deje de escribir para no disparar una consulta por tecla.
+
+    // --- Filtros por columna -------------------------------------------------
+    // Cada input del encabezado tiene como id el nombre del campo de la columna
+    // (columns[].data). Se resuelve por nombre y NO por posición: antes los
+    // índices estaban recorridos por la columna "Fecha Factura" (sin input) y
+    // cada filtro caía en la columna de al lado.
+    // Los handlers llevan el namespace .ctrl y se quitan antes de ponerlos:
+    // esta función se ejecuta en cada "Buscar" y, sin eso, los handlers se
+    // acumulaban apuntando a tablas ya destruidas.
+    const $filtros = $('#filtro-datatables_dispatches');
+    function aplicarFiltrosDiario() {
+        datatables_dispatches.columns().every(function (idx) {
+            const campo  = datatables_dispatches.settings()[0].aoColumns[idx].mData;
+            const $input = $filtros.find('#' + campo);
+            if ($input.length) {
+                this.search($input.val().trim());
+            }
+        });
+        datatables_dispatches.draw();
+    }
+
+    // Debounce: con server-side cada draw consulta la BD; esperamos a que
+    // el usuario deje de escribir para no disparar una consulta por tecla.
+    $filtros.off('.ctrl').on('keyup.ctrl change.ctrl clear.ctrl', 'input', function () {
         clearTimeout(window._dispatchSearchTimer);
-        window._dispatchSearchTimer = setTimeout(function () {
-            datatables_dispatches.draw();
-        }, 600);
+        window._dispatchSearchTimer = setTimeout(aplicarFiltrosDiario, 600);
     });
-    $('#limpiar').on('click', function () {
-        $('#tipo_cliente').val(''); // Limpiar el campo de tipo de cliente
-        $('.btn-outline-primary').removeClass('btn-selected'); // Eliminar la clase de todos los botones
-    
-        // Limpiar el filtro de la columna de tipo cliente en el DataTable y actualizarlo
-        datatables_dispatches
-            .column(19).search('') // Limpiar el filtro de tipo cliente
-            .draw();
+
+    // Tipo de cliente: el botón escribe su etiqueta en el filtro de la columna
+    // "Tipo" (las etiquetas son las mismas que calcula el servidor).
+    const $botonesTipo = $('#element_hidden .btn-outline-primary');
+    $('#limpiar').off('click.ctrl').on('click.ctrl', function () {
+        $('#tipo_cliente').val('');
+        $botonesTipo.removeClass('btn-selected');
+        aplicarFiltrosDiario();
     });
-    $('.btn-outline-primary').not('#limpiar').on('click', function () {
-        var tipoCliente = $(this).text(); // Capturar el texto del botón seleccionado
-    
-        // Asignar el valor al campo de tipo cliente
-        $('#tipo_cliente').val(tipoCliente);
-    
-        // Agregar la clase "btn-selected" al botón presionado y quitarla de los demás
-        $('.btn-outline-primary').removeClass('btn-selected'); // Quitar clase de todos los botones
-        $(this).addClass('btn-selected'); // Agregar la clase solo al botón presionado
-    
-        // Actualizar el filtro en el DataTable
-        datatables_dispatches
-            .column(19).search(tipoCliente) // Filtrar por el tipo cliente seleccionado
-            .draw();
+    $botonesTipo.not('#limpiar').off('click.ctrl').on('click.ctrl', function () {
+        $('#tipo_cliente').val($(this).text().trim());
+        $botonesTipo.removeClass('btn-selected');
+        $(this).addClass('btn-selected');
+        aplicarFiltrosDiario();
     });
-    $('#limpiar_uuid').on('click', function () {
-        $('.btn-outline-success, .btn-outline-danger').removeClass('btn-selected'); // Quitar la clase de todos los botones
-        datatables_dispatches
-            .column(14) // Cambia a la columna correcta donde se encuentra el UUID
-            .search('') // Limpiar el filtro de timbrado
-            .draw();
-    });
-    
-    // Filtro para cuando el UUID está presente (timbrado)
-    $('#uuid_true').on('click', function () {
-        $('.btn-outline-success, .btn-outline-danger').removeClass('btn-selected'); // Quitar clase de todos los botones
-        $(this).addClass('btn-selected'); // Agregar clase solo al botón presionado
-    
-        datatables_dispatches
-            .column(14) // Cambia a la columna correcta donde se encuentra el UUID
-            .search('^[a-zA-Z0-9-]+$', true, false) // Expresión regular para buscar un UUID (alfanumérico)
-            .draw();
-    });
-    
-    // Filtro para cuando no está timbrado (solo punto)
-    $('#uuid_false').on('click', function () {
-        console.log('false');
-        $('.btn-outline-success, .btn-outline-danger').removeClass('btn-selected'); // Quitar clase de todos los botones
-        $(this).addClass('btn-selected'); // Agregar clase solo al botón presionado
-    
-        datatables_dispatches
-            .column(14) // Cambia a la columna correcta donde se encuentra el UUID
-            .search('^\\.$', true, false) // Buscar solo un punto
-            .draw();
-    });
-    
-    // Agregar un evento clic de refresh
-    $('.refresh_datatables_dispatches').on('click', function () {
-        datatables_dispatches.clear().draw();
-        datatables_dispatches.ajax.reload();
-        $('#datatables_dispatches').waitMe('hide');
+
+    // Timbrado: se manda al servidor como el parámetro uuid (ver uuidBoton).
+    function filtrarUuid(valor, $boton) {
+        $('#uuid_true, #uuid_false').removeClass('btn-selected');
+        if ($boton) { $boton.addClass('btn-selected'); }
+        uuidBoton = valor;
+        lastRecordsTotal = 0; // el total cambia con el filtro de timbrado
+        datatables_dispatches.draw();
+        cargarFacturaGlobalSummary(from, until, codgas, uuidEfectivo(), billed);
+    }
+    $('#limpiar_uuid').off('click.ctrl').on('click.ctrl', function () { filtrarUuid(null, null); });
+    $('#uuid_true').off('click.ctrl').on('click.ctrl', function () { filtrarUuid(2, $(this)); });
+    $('#uuid_false').off('click.ctrl').on('click.ctrl', function () { filtrarUuid(1, $(this)); });
+
+    // Botón de refrescar del encabezado de filtros: vuelve a consultar sin salir de la página actual.
+    $filtros.find('.refresh').off('click.ctrl').on('click.ctrl', function () {
+        datatables_dispatches.ajax.reload(null, false);
     });
 }
 function actualizarDataTableEst() {
@@ -399,7 +367,6 @@ function actualizarDataTableEst() {
                {'data': 'denominacion'},
                {'data': 'codigo_cliente'},
                {'data': 'tipo_cliente'},
-               {'data': 'tipo_cliente_aplicativo'},
                {'data': 'vehiculo'},
                {'data': 'placas'},
            ],
@@ -415,8 +382,10 @@ function actualizarDataTableEst() {
     // Actualizar los datos del DataTable
     
     // Debounce: con 26k+ filas, re-filtrar 24 columnas en cada tecla congela la UI.
+    // Namespace .ctrl + off(): esta función corre en cada "Buscar" y los handlers
+    // se acumulaban apuntando a tablas ya destruidas.
     let filtroEstTimer = null;
-    $('#filtro-datatables_dispatches_est input').on('keyup  change clear', function () {
+    $('#filtro-datatables_dispatches_est').off('.ctrl').on('keyup.ctrl change.ctrl clear.ctrl', 'input', function () {
         clearTimeout(filtroEstTimer);
         filtroEstTimer = setTimeout(aplicarFiltrosEst, 300);
     });
@@ -443,18 +412,15 @@ function actualizarDataTableEst() {
         .column(18).search($('#1denominacion').val().trim())        // Denominación
         .column(19).search($('#1codigo_cliente').val().trim())      // Código cliente
         .column(20).search($('#1tipo_cliente').val().trim())        // Tipo cliente
-        .column(21).search($('#1tipo_cliente_aplicativo').val().trim()) // Tipo cliente aplicativo
-        .column(22).search($('#1vehiculo').val().trim())            // Vehículo
-        .column(23).search($('#1placas').val().trim())
+        .column(21).search($('#1vehiculo').val().trim())            // Vehículo
+        .column(22).search($('#1placas').val().trim())
             .draw();
     }
 
     
-    // Agregar un evento clic de refresh
-    $('.refresh_datatables_dispatches_est').on('click', function () {
-        datatables_dispatches_est.clear().draw();
-        datatables_dispatches_est.ajax.reload();
-        $('#datatables_dispatches_est').waitMe('hide');
+    // Botón de refrescar del encabezado de filtros: vuelve a consultar al servidor.
+    $('#filtro-datatables_dispatches_est .refresh').off('click.ctrl').on('click.ctrl', function () {
+        datatables_dispatches_est.ajax.reload(null, false);
     });
 }
 function agruparPorFactura(data) {
@@ -932,42 +898,16 @@ function actualizarFacturaGlobal() {
     }
     $('#element_hidden4').removeAttr('hidden');
     $('#no_selected4').attr('hidden',true);
-    let estaciones = [
-        { num: 5, nombre: 'lerdo' },
-        { num: 19, nombre: 'delicias' },
-        { num: 18, nombre: 'parral' },
-        { num: 6, nombre: 'lopez_mateos' },
-        { num: 7, nombre: 'gemela_chica' },
-        { num: 2, nombre: 'gemel_grande' },
-        { num: 21, nombre: 'plutarco' },
-        { num: 8, nombre: 'mpio_libre' },
-        { num: 9, nombre: 'aztecas' },
-        { num: 10, nombre: 'misiones' },
-        { num: 11, nombre: 'pto_de_palos' },
-        { num: 12, nombre: 'miguel_d_mad' },
-        { num: 13, nombre: 'permuta' },
-        { num: 14, nombre: 'electrolux' },
-        { num: 15, nombre: 'aeronautica' },
-        { num: 16, nombre: 'custodia' },
-        { num: 17, nombre: 'anapra' },
-        { num: 3, nombre: 'independenci' },
-        { num: 22, nombre: 'tecnologico' },
-        { num: 23, nombre: 'ejercito_nal' },
-        { num: 24, nombre: 'satellite' },
-        { num: 25, nombre: 'las_fuentes' },
-        { num: 26, nombre: 'clara' },
-        { num: 27, nombre: 'solis' },
-        { num: 28, nombre: 'santiago_tro' },
-        { num: 29, nombre: 'jarudo' },
-        { num: 30, nombre: 'hermanos_esc' },
-        { num: 31, nombre: 'villa_ahumad' },
-        { num: 32, nombre: 'el_castano' },
-        { num: 33, nombre: 'travel_cente' },
-        { num: 34, nombre: 'picachos' },
-        { num: 35, nombre: 'ventanas' },
-        { num: 36, nombre: 'san_rafael' },
-        { num: 37, nombre: 'puertcito' }
-    ];
+    // Las estaciones salen del propio selector (misma lista que el servidor
+    // usa para el pivot): ya no hay una lista fija en JS que se desfase cuando
+    // se da de alta o se renombra una estación. La llave de cada columna es
+    // 'e' + código de estación (ver pivot_facturacion_diaria_table en income.php).
+    const esc = (s) => $('<div>').text(s).html();
+    const opciones = $('#codgas4 option').map(function () {
+        return { num: parseInt(this.value, 10), nombre: $(this).text().trim() };
+    }).get();
+    const seleccionadas = codgas4 == 0 ? opciones : opciones.filter(o => o.num == codgas4);
+
     let columns = [
         {'data': 'fecha', 'className': 'text-nowrap colum_date' }
     ];
@@ -975,21 +915,12 @@ function actualizarFacturaGlobal() {
     thead.empty();
     let headers = '<tr><th>Fecha</th>';
 
-    if (codgas4 == 0) {
-        $('#element_hidden4').addClass('col-6');
-        estaciones.forEach(function(estacion) {
-            columns.push({'data': estacion.nombre,className:'text-end'});
-            headers += `<th>${estacion.nombre.charAt(0).toUpperCase() + estacion.nombre.slice(1).replace(/_/g, ' ')}</th>`;
-        });
-    } else {
-        $('#element_hidden4').addClass('col-6');
-        let estacionSeleccionada = estaciones.find(est => est.num == codgas4);
-        let estacionColumna = {
-            'data': estacionSeleccionada.nombre, 
-            'className': 'text-end'};
-        columns.push(estacionColumna);
-        headers += `<th>${estacionSeleccionada.nombre.charAt(0).toUpperCase() + estacionSeleccionada.nombre.slice(1).replace(/_/g, ' ')}</th>`
-    }
+    $('#element_hidden4').addClass('col-6');
+    seleccionadas.forEach(function (estacion) {
+        // defaultContent: una estación sin base configurada no viene en la respuesta.
+        columns.push({'data': 'e' + estacion.num, className: 'text-end', defaultContent: ''});
+        headers += `<th>${esc(estacion.nombre)}</th>`;
+    });
 
     headers += '</tr>';
     thead.append(headers);

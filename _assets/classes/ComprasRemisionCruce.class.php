@@ -45,6 +45,17 @@ class ComprasRemisionCruce
         return sprintf('%s-%02d/%02d/%s-%s', $m[1], (int)$m[2], (int)$m[3], $m[4], $m[5]);
     }
 
+    /** Consecutivo final de un RP ("1267929" de RP-612-65750-21/11/2026-1267929), con el largo de un BOL (5 a 12); null si no es RP. */
+    public static function consecutivoRp(?string $v): ?string
+    {
+        $rp = self::normalizarRp($v);
+        if ($rp === null) {
+            return null;
+        }
+        $c = substr($rp, strrpos($rp, '-') + 1);
+        return self::normalizarBol($c);
+    }
+
     /** Pedido Pemex: solo dígitos (4 a 8) o null. */
     private static function normalizarPedido(?string $v): ?string
     {
@@ -60,6 +71,7 @@ class ComprasRemisionCruce
      * @return array ['estado' => ligada|varias|ninguna|sin_llave|no_aplica, 'remision' => ?array, 'candidatas' => int,
      *                'por' => exacta|candidato|rp|pedido|null, 'ids' => int[]]
      *         sin_llave = la factura no trae nada con qué cruzar (no es falta de remisión: no genera aviso).
+     *         por = rp_bol (MGC): el consecutivo del RP de la factura es el BOL de la remisión de la misma estación.
      *         por = 'candidato' cuando solo se ligó porque el correo lista ese BOL: no se deben copiar los datos de esa remisión.
      *         ids = todas las remisiones que reclama esta factura (sirve para saber cuáles quedan sin factura).
      */
@@ -153,6 +165,17 @@ class ComprasRemisionCruce
             $porRp = array_values(array_filter($validas, fn($r) => self::normalizarRp($r['remision_rp'] ?? null) === $rp));
             if ($porRp) {
                 return [$porRp, 'rp'];
+            }
+            // En la carta porte de Pemex el BOL es el consecutivo final del RP (RP-612-…-1267929 → BOL 1267929). Sirve cuando
+            // el lector no alcanzó a leer el RP completo, pero sí el BOL. Solo en la misma estación (el consecutivo solo no
+            // distingue el TAD) y solo con el BOL primario, nunca con los candidatos del asunto.
+            $consecutivo = self::consecutivoRp($factura['remision'] ?? null);
+            if ($consecutivo !== null && $est !== null) {
+                $porBol = array_values(array_filter($validas, fn($r) =>
+                    (int)($r['codgas'] ?? 0) === $est && self::normalizarBol($r['bol'] ?? null) === $consecutivo));
+                if ($porBol) {
+                    return [$porBol, 'rp_bol'];
+                }
             }
         }
         $pedido = self::normalizarPedido($factura['no_pedido'] ?? null);

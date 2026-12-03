@@ -16,7 +16,7 @@
     var columns = [
         'fecha', 'hora_formateada', 'turno', 'despacho', 'producto', 'estacion', 'empresa', 'cliente_fac',
         'cantidad', 'importe', 'precio', 'despachador', 'tipo_pago', 'factura', 'FechaFactura', 'UUID',
-        'txtref', 'rut', 'denominacion', 'codigo_cliente', 'tipo_cliente', 'tipo_cliente_aplicativo', 'vehiculo', 'placas'
+        'txtref', 'rut', 'denominacion', 'codigo_cliente', 'tipo_cliente', 'vehiculo', 'placas'
     ];
 
     function currentMonthRange() {
