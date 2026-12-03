@@ -197,13 +197,10 @@ class CreDebMensualModel extends Model{
         return (int)($rows[0]['por_llenar'] ?? 0);
     }
 
-    // Llena ClientesTG6.razon_social_cod donde está NULL y el cliente consume en una sola razón social. Devuelve cuántos llenó
-    function fill_razon_social(?string $clientesSql = null): int {
-        $n = $this->preview_razon_social($clientesSql);
-        if ($n > 0) {
-            $this->sql->query(Tg6RazonSocial::updateSql($this->razon_social_desde(), $clientesSql ?? ''));
-        }
-        return $n;
+    // Llena ClientesTG6.razon_social_cod donde está NULL y el cliente consume en una sola razón social.
+    // $clientesSql es SQL armado por el código (nunca datos del usuario). Lanza Exception si falla
+    function fill_razon_social(?string $clientesSql = null): void {
+        $this->sql->query(Tg6RazonSocial::updateSql($this->razon_social_desde(), $clientesSql ?? ''));
     }
 
     // Razones sociales con al menos un cliente asignado, para el filtro de TG6
@@ -267,8 +264,6 @@ class CreDebMensualModel extends Model{
                       WHERE d.codcli IN ($monthClients)
                       GROUP BY d.codcli) x ON x.codcli = t.cod
                 WHERE t.fecha_ingreso IS NULL");
-            // Razón social: solo clientes sin asignar que consumen en una única razón
-            $this->fill_razon_social($monthClients);
             $count = $this->sql->select(
                 "SELECT COUNT(*) AS n FROM [TGV2].[dbo].[ConsumoCreditoDebitoMensual]
                  WHERE [año] = {$year} AND [mes] = {$month} AND [tipo_id] IN (28, 127)"
@@ -277,6 +272,13 @@ class CreDebMensualModel extends Model{
         } catch (Exception $e) {
             $this->sql->rollBack();
             throw $e;
+        }
+        // Razón social de los clientes nuevos: fuera de la transacción (recorre Despachos, es lenta) y sin
+        // tirar la sincronización si falla; es idempotente (solo llena NULL), se reintenta en la siguiente
+        try {
+            $this->fill_razon_social($monthClients);
+        } catch (Exception $e) {
+            error_log('TG6 razon_social tras sync_month ' . $year . '-' . $month . ': ' . $e->getMessage());
         }
         return (int)($count[0]['n'] ?? 0);
     }
@@ -497,6 +499,8 @@ class CreDebMensualModel extends Model{
                 END AS MaxValue
             ";
         }
+        $razonRfc = Tg6RazonSocial::razonRfcSql();
+        $joinTipo = Tg6RazonSocial::joinClientesDelTipo((int)$type, 's.cod');
         $query = "
         
         WITH PivotedData AS (
@@ -528,11 +532,12 @@ class CreDebMensualModel extends Model{
         SELECT
 			max(s.den) as nombre,
 			min(ISNULL(t.fecha_ingreso, s.lognew)) as ingreso,
-			-- razón del RFC: la de sus cuentas si las asignadas son todas la misma; si difieren, sin asignar
-			CASE WHEN COUNT(DISTINCT t.razon_social_cod) = 1 THEN MIN(t.razon_social_cod) END as razon_social_cod,
+			-- razón del RFC: la de sus cuentas de este tipo si las asignadas son todas la misma; si difieren, sin asignar
+			{$razonRfc} as razon_social_cod,
 			s.rfc
 			FROM [SG12].[dbo].[Clientes] s
 			LEFT JOIN [TGV2].[dbo].[ClientesTG6] t ON t.cod = s.cod
+			{$joinTipo}
 			WHERE s.cod IN (SELECT cliente_id FROM [TGV2].[dbo].[ConsumoCreditoDebitoMensual])
 			Group by s.rfc
         ) tc on tp.rfc = tc.rfc

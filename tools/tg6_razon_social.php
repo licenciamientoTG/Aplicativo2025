@@ -26,8 +26,8 @@ $porLlenar = $model->preview_razon_social();
 echo "Se llenarían {$porLlenar} clientes (consumen en una sola razón social desde " . Tg6RazonSocial::DESDE . ").\n";
 
 if ($aplicar) {
-    $llenados = $model->fill_razon_social();
-    echo "Llenados: {$llenados}\n";
+    $model->fill_razon_social();
+    echo "Llenados: {$porLlenar}\n";
 } else {
     echo "Vista previa: no se escribió nada. Usa --aplicar para llenar.\n";
 }

@@ -33,4 +33,15 @@ check('vista previa no escribe', !str_contains($prev, 'UPDATE'));
 check('vista previa usa la misma regla',
     str_contains($prev, 'HAVING COUNT(DISTINCT ISNULL(e.codemp, -1)) = 1') && str_contains($prev, 't.razon_social_cod IS NULL'));
 
+// --- razón del RFC: solo cuentas del tipo de la tabla (crédito 28 / débito 127) ---
+$j28 = $squash(Tg6RazonSocial::joinClientesDelTipo(28, 's.cod'));
+check('join de RFC filtra por el tipo pedido (28)',
+    str_contains($j28, 'WHERE tipo_id = 28') && str_contains($j28, 'ON k.cliente_id = s.cod'));
+check('join de RFC filtra por el tipo pedido (127)',
+    str_contains($squash(Tg6RazonSocial::joinClientesDelTipo(127, 's.cod')), 'WHERE tipo_id = 127'));
+$expr = $squash(Tg6RazonSocial::razonRfcSql());
+check('razón del RFC solo cuenta cuentas del tipo (k)',
+    substr_count($expr, 'CASE WHEN k.cliente_id IS NOT NULL THEN t.razon_social_cod END') === 2);
+check('razón del RFC exige una sola razón distinta', str_contains($expr, 'COUNT(DISTINCT CASE WHEN k.cliente_id IS NOT NULL THEN t.razon_social_cod END) = 1'));
+
 exit($GLOBALS['failures'] ? 1 : 0);

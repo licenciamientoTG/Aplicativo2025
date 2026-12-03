@@ -14,7 +14,10 @@ final class Tg6RazonSocial
     /** Los despachos anteriores a esta fecha no cuentan para la regla. */
     public const DESDE = '2024-01-01';
 
-    /** UPDATE que llena razon_social_cod. $clientesSql = SELECT de una columna (cod) para limitar los clientes. */
+    /**
+     * UPDATE que llena razon_social_cod. $clientesSql = SELECT de una columna (cod) para limitar los clientes.
+     * @internal $clientesSql se concatena tal cual: nunca debe armarse con datos del usuario.
+     */
     public static function updateSql(int $desdeInt, string $clientesSql = ''): string
     {
         return "UPDATE t SET t.razon_social_cod = x.emp\n"
@@ -30,6 +33,27 @@ final class Tg6RazonSocial
             . "FROM [TGV2].[dbo].[ClientesTG6] t\n"
             . "JOIN (" . self::unicaRazon($desdeInt, $clientesSql) . ") x ON x.codcli = t.cod\n"
             . "WHERE t.razon_social_cod IS NULL";
+    }
+
+    /**
+     * LEFT JOIN (alias k) a los clientes con consumo del tipo dado (28 crédito, 127 débito).
+     * $cuentaCol = columna de la cuenta en la consulta que lo usa (ej. 's.cod').
+     */
+    public static function joinClientesDelTipo(int $tipo, string $cuentaCol): string
+    {
+        return "LEFT JOIN (SELECT DISTINCT cliente_id FROM [TGV2].[dbo].[ConsumoCreditoDebitoMensual] WHERE tipo_id = {$tipo}) k "
+            . "ON k.cliente_id = {$cuentaCol}";
+    }
+
+    /**
+     * Razón social de un RFC (agrupando sus cuentas, con t = ClientesTG6 y k = joinClientesDelTipo):
+     * la de sus cuentas DEL TIPO si las asignadas son todas la misma; si difieren, NULL (sin asignar).
+     * COUNT(DISTINCT) ignora las cuentas en NULL.
+     */
+    public static function razonRfcSql(): string
+    {
+        $c = 'CASE WHEN k.cliente_id IS NOT NULL THEN t.razon_social_cod END';
+        return "CASE WHEN COUNT(DISTINCT {$c}) = 1 THEN MIN({$c}) END";
     }
 
     /** Clientes (codcli) con exactamente una razón social en sus despachos, y esa razón (emp). */
