@@ -220,6 +220,7 @@ const tg6Num = $.fn.dataTable.render.number(',', '.', 0);
 const tg6Nf = new Intl.NumberFormat('es-MX', { maximumFractionDigits: 0 });
 const tg6StatusFilter = {};   // tabla -> 'Verde' | 'Naranja' | 'Rojo' | null
 const tg6RiskFirst = {};      // tabla -> true si se ordena por riesgo
+let tg6RazonSel = '';         // filtro de razón social: '' = Todas, '0' = Sin asignar, otro = código
 
 // Variación roja si es muy negativa; sin color de fondo para el resto
 function tg6StyleRow(row, data) {
@@ -234,9 +235,37 @@ $.fn.dataTable.ext.search.push(function (settings, searchData, index, rowData) {
     return !active || (rowData && rowData.estatus === active);
 });
 
+// Filtro por razón social (select de las 3 tablas); solo aplica a las tablas de consumo de TG6
+$.fn.dataTable.ext.search.push(function (settings, searchData, index, rowData) {
+    if (TG6_TABLES.indexOf('#' + (settings.nTable && settings.nTable.id)) === -1) { return true; }
+    return Tg6Razon.match(tg6RazonSel, rowData && rowData.razon_social_cod);
+});
+// Buscador en el select de razón social (select2 local); si la librería no cargó queda el select normal
+$(function () {
+    if (!$.fn.select2) { return; }
+    $('.tg6-razon').select2({ language: 'es', minimumResultsForSearch: 0, width: '14rem', dropdownAutoWidth: true });
+    // select2 abre el cuadro de búsqueda con foco al desplegar
+    $(document).on('select2:open', function () {
+        const campo = document.querySelector('.select2-container--open .select2-search__field');
+        if (campo) { campo.focus(); }
+    });
+});
+$(document).on('change', '.tg6-razon', function () {
+    tg6RazonSel = $(this).val();
+    $('.tg6-razon').val(tg6RazonSel).trigger('change.select2');   // los 3 selects quedan iguales (change.select2 solo repinta, no vuelve a filtrar)
+    TG6_TABLES.forEach(function (sel) {
+        if (!$.fn.DataTable.isDataTable(sel)) { return; }
+        const table = $(sel).DataTable();
+        const json = table.ajax.json();
+        if (json && json.data) { tg6RenderStatus(sel, json.data); }
+        table.draw();
+    });
+});
+
 // Resumen arriba de la tabla: botones que filtran, % en verde y barra contra el objetivo de 95%
 const tg6Meta = {};           // tabla -> meta del mes en curso { year, month, cantidad }
 function tg6RenderStatus(tableSel, rows) {
+    rows = Tg6Razon.filterRows(rows, tg6RazonSel);   // el resumen cuenta solo la razón social elegida
     const total = rows.length;
     const count = (e) => rows.filter(r => r.estatus === e).length;
     const active = tg6StatusFilter[tableSel] || null;
@@ -246,7 +275,9 @@ function tg6RenderStatus(tableSel, rows) {
     // Avance contra la meta del mes en curso: consumo acumulado del mes y proyección al cierre
     const meta = tg6Meta[tableSel];
     let goal = '<span class="tg6-muted">Sin meta cargada para este mes</span>';
-    if (meta && meta.cantidad > 0) {
+    if (tg6RazonSel !== '') {
+        goal = '<span class="tg6-muted">Meta del mes: solo sin filtro de razón social</span>';   // la meta es de toda la empresa
+    } else if (meta && meta.cantidad > 0) {
         const key = meta.year + '_' + meta.month;
         const consumed = rows.reduce((a, r) => a + (parseFloat(r[key]) || 0), 0);
         const projected = rows.reduce((a, r) => a + (parseFloat(r.prediction) || 0), 0);
@@ -321,12 +352,19 @@ async function dynamicColumns(months,target){
             'visible': false,
             'searchable': true
         },
-        { 'data': 'nombre_asesor', 'className': 'text-start text-nowrap', 'visible': !byRfc  },
+        // Asesor: columna oculta en las 3 tablas; los datos se conservan (la búsqueda sigue encontrando por asesor)
+        { 'data': 'nombre_asesor', 'className': 'text-start text-nowrap', 'visible': false },
+        { 'data': 'razon_social', 'className': 'text-start text-nowrap',
+            'render': function (data, type) {
+                // sin razón asignada: se ve claro en pantalla; para ordenar/buscar queda vacío
+                return (type === 'display' && !data) ? '<span class="tg6-muted">Sin asignar</span>' : data;
+            }
+        },
         { 'data': 'lognew', 'className': 'text-start text-nowrap tg6-group-end',
             'render': function (data, type) {
-                // clientes de menos de 6 meses: se entiende por qué aparecen como "Nuevo" o "Sin Consumo"
+                // clientes de menos de 2 meses: se entiende por qué aparecen como "Nuevo" o "Sin Consumo"
                 const m = /^(\d{4})-(\d{1,2})$/.exec(data || '');
-                if (type === 'display' && m && nowKey - (parseInt(m[1], 10) * 12 + parseInt(m[2], 10)) < 6) {
+                if (type === 'display' && m && nowKey - (parseInt(m[1], 10) * 12 + parseInt(m[2], 10)) < 2) {
                     return data + ' <span class="badge bg-light text-dark border">reciente</span>';
                 }
                 return data;
@@ -1317,6 +1355,92 @@ $(document).on('click', '#btn_assign_run', function () {
             advisorSearch();
         } else {
             toastr.error(res.message || 'No se pudo asignar el asesor.');
+            $btn.prop('disabled', false);
+        }
+    }).fail(function () {
+        toastr.error('Error al asignar. Intenta nuevamente.');
+        $btn.prop('disabled', false);
+    });
+});
+
+// ---- Asignar razón social (mismo patrón que "Asignar asesor") ----
+let razonSearchTimer = null;
+
+function razonUpdateSelection() {
+    const n = $('#razon_results .razon-check:checked').length;
+    $('#razon_selected_count').text(n);
+    $('#btn_razon_run').prop('disabled', n === 0 || !$('#razon_select').val());
+    const total = $('#razon_results .razon-check').length;
+    $('#razon_check_all').prop('checked', total > 0 && n === total);
+}
+
+function razonSearch() {
+    $('#razon_search_info').text('Buscando...');
+    $.ajax({
+        method: 'POST',
+        url: routeUrl('direction.search_clients_razon'),
+        data: { q: $('#razon_search').val().trim(), tipo: $('#razon_tipo').val(), solo_sin: $('#razon_solo_sin').prop('checked') ? 1 : 0 },
+        dataType: 'json'
+    }).done(function (res) {
+        const esc = (s) => $('<div>').text(s ?? '').html();
+        const rows = res.data || [];
+        $('#razon_results').html(rows.map(r =>
+            `<tr>
+                <td><input type="checkbox" class="razon-check" value="${esc(r.cod)}"></td>
+                <td>${esc(r.cod)}</td>
+                <td>${esc(r.den)}</td>
+                <td>${esc(r.rfc)}</td>
+                <td>${esc(r.razon_social) || '<span class="text-muted">Sin asignar</span>'}</td>
+                <td>${esc(r.donde) || '<span class="text-muted">Sin despachos desde 2024</span>'}</td>
+            </tr>`).join(''));
+        $('#razon_search_info').text(rows.length >= 100 ? 'Mostrando los primeros 100; afina la búsqueda.' : `${rows.length} cliente(s).`);
+        razonUpdateSelection();
+    }).fail(function () {
+        $('#razon_search_info').text('');
+        toastr.error('No se pudo buscar. Intenta nuevamente.');
+    });
+}
+
+$(document).on('click', '#btn_assign_razon', function () {
+    $('#razon_search').val('');
+    $('#razon_tipo').val('28');
+    $('#razon_solo_sin').prop('checked', true);
+    $('#razon_select').val('');
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('assign_razon_modal')).show();
+    razonSearch();
+});
+$(document).on('change', '#razon_tipo, #razon_solo_sin', razonSearch);
+$(document).on('input', '#razon_search', function () {
+    clearTimeout(razonSearchTimer);
+    razonSearchTimer = setTimeout(razonSearch, 300);
+});
+$(document).on('change', '#razon_check_all', function () {
+    $('#razon_results .razon-check').prop('checked', $(this).prop('checked'));
+    razonUpdateSelection();
+});
+$(document).on('change', '#razon_results .razon-check, #razon_select', razonUpdateSelection);
+
+$(document).on('click', '#btn_razon_run', function () {
+    const ids = $('#razon_results .razon-check:checked').map(function () { return this.value; }).get();
+    const razon = $('#razon_select').val();
+    if (!ids.length || !razon) return;
+    const nombre = $('#razon_select option:selected').text();
+    const $btn = $(this).prop('disabled', true);
+    $.ajax({
+        method: 'POST',
+        url: routeUrl('direction.assign_razon_social'),
+        data: { client_ids: ids, razon: razon, tipo: $('#razon_tipo').val() },
+        dataType: 'json'
+    }).done(function (res) {
+        if (res.success) {
+            toastr.success(`${res.updated} cliente(s) asignados a ${$('<div>').text(nombre).html()}.`);
+            razonSearch();
+            // las 3 tablas se vuelven a cargar para que se vea la razón nueva
+            TG6_TABLES.forEach(function (sel) {
+                if ($.fn.DataTable.isDataTable(sel)) { $(sel).DataTable().ajax.reload(null, false); }
+            });
+        } else {
+            toastr.error(res.message || 'No se pudo asignar la razón social.');
             $btn.prop('disabled', false);
         }
     }).fail(function () {
