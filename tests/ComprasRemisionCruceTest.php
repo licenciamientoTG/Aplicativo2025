@@ -115,6 +115,31 @@ $r = ComprasRemisionCruce::cruzar($f, [
 ]);
 check('mgc: carta porte y su remisión del mismo correo = ligada', $r['estado'] === 'ligada' && $r['remision']['id'] === 1);
 
+// MGC: consecutivo del RP == BOL de la carta porte de la misma estación (el lector no sacó el RP completo)
+$fb = fact(['proveedor_rfc' => MGC, 'remision' => 'RP-612-65750-21/11/2026-1267929', 'no_pedido' => null, 'est_codgas' => 5]);
+check('consecutivoRp: saca el consecutivo', ComprasRemisionCruce::consecutivoRp('RP-612-65750-21/11/2026-1267929') === '1267929');
+check('consecutivoRp: no es RP = null', ComprasRemisionCruce::consecutivoRp('1267929') === null && ComprasRemisionCruce::consecutivoRp(null) === null);
+check('consecutivoRp: consecutivo muy corto = null', ComprasRemisionCruce::consecutivoRp('RP-612-65750-21/11/2026-123') === null);
+$r = ComprasRemisionCruce::cruzar($fb, [rem(['id' => 7, 'codgas' => 5, 'bol' => '1267929', 'remision_rp' => null])]);
+check('mgc: liga por consecutivo del RP = BOL en la misma estación', $r['estado'] === 'ligada' && $r['por'] === 'rp_bol' && $r['remision']['id'] === 7);
+$r = ComprasRemisionCruce::cruzar($fb, [rem(['id' => 7, 'codgas' => 6, 'bol' => '1267929', 'remision_rp' => null])]);
+check('mgc: consecutivo = BOL en otra estación no liga', $r['estado'] === 'ninguna');
+$r = ComprasRemisionCruce::cruzar($fb, [rem(['id' => 7, 'codgas' => 5, 'bol' => '999999', 'bol_candidatos' => '1267929', 'bol_asunto' => '1267929'])]);
+check('mgc: el consecutivo no se busca en los candidatos del asunto', $r['estado'] === 'ninguna');
+$r = ComprasRemisionCruce::cruzar($fb, [
+    rem(['id' => 1, 'codgas' => 5, 'bol' => '1267929', 'tipo' => 'carta_porte_pemex']),
+    rem(['id' => 2, 'codgas' => 5, 'bol' => '1267929', 'tipo' => 'remision_proveedor']),
+]);
+check('mgc: carta porte y remisión con el mismo BOL = ligada a la carta porte', $r['estado'] === 'ligada' && $r['remision']['id'] === 1);
+$r = ComprasRemisionCruce::cruzar($fb, [
+    rem(['id' => 1, 'codgas' => 5, 'bol' => '1267929', 'tipo' => 'carta_porte_pemex']),
+    rem(['id' => 2, 'codgas' => 5, 'bol' => '1267930', 'pedido' => null, 'tipo' => 'carta_porte_pemex']),
+]);
+check('mgc: otro BOL en la misma estación no estorba', $r['estado'] === 'ligada' && $r['ids'] === [1]);
+$fp = fact(['proveedor_rfc' => MGC, 'remision' => 'RP-612-65750-21/11/2026-1267929', 'no_pedido' => '56667', 'est_codgas' => 5]);
+$r = ComprasRemisionCruce::cruzar($fp, [rem(['id' => 3, 'codgas' => 5, 'bol' => '1267929', 'remision_rp' => 'RP-612-65750-21/11/2026-1267929'])]);
+check('mgc: el RP completo sigue ganando sobre el consecutivo', $r['por'] === 'rp');
+
 // Petrotal
 $r = ComprasRemisionCruce::cruzar(fact(['proveedor_rfc' => PETROTAL, 'remision' => 'H/22730/COM/2019']), [rem(['bol' => '22730'])]);
 check('petrotal: no aplica', $r['estado'] === 'no_aplica' && $r['remision'] === null);
