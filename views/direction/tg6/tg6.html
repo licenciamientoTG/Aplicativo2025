@@ -1,6 +1,13 @@
 {% extends "views/layouts/base.html" %}
 {% block title %}Direccion - TG6{% endblock %}
 {% block mycss %}
+<link rel="stylesheet" href="{{ PLUGINS }}select2/css/select2.min.css">
+<style>
+    /* Select de razón social con buscador (select2) al tamaño de un form-select-sm */
+    .tg6-razon + .select2-container .select2-selection--single { height: calc(1.5em + .5rem + 2px); border-color: #ced4da; border-radius: .25rem; }
+    .tg6-razon + .select2-container .select2-selection--single .select2-selection__rendered { line-height: calc(1.5em + .5rem); font-size: .875rem; padding-left: .5rem; }
+    .tg6-razon + .select2-container .select2-selection--single .select2-selection__arrow { height: calc(1.5em + .5rem); }
+</style>
 <style>
 #card_canva_vta {
     background: linear-gradient(135deg, #2c3e50, #4b79a1); /* Degradado oscuro */
@@ -55,6 +62,9 @@
     .tg6-zero { color: #adb5bd; }
     .tg6-amber { color: #b35c00; }
     .tg6-table td.dtfc-fixed-left, .tg6-table th.dtfc-fixed-left { background-color: #fff; }
+    /* columnas fijas por encima del resto al desplazar: las cabeceras de los meses (position: relative) las tapaban */
+    .tg6-table th.dtfc-fixed-left { z-index: 3; background-color: var(--tg6-tint, #f4f6f8); }
+    .tg6-table td.dtfc-fixed-left { z-index: 2; }
     .tg6-table td.dtfc-fixed-left:last-child, .tg6-table th.dtfc-fixed-left:last-child { box-shadow: 4px 0 6px -2px rgba(0,0,0,.15); }
     .tg6-name { display: inline-block; max-width: 240px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
     .tg6-status .btn.active { box-shadow: inset 0 0 0 2px rgba(0,0,0,.25); }
@@ -63,7 +73,7 @@
 {% endblock %}
 {% block menutitle %}TG6{% endblock %}
 
-{% macro month_range(months) %}
+{% macro month_range(months, razones) %}
 	{% set cy = 'now'|date('Y') %}
 	<div class="d-flex align-items-end gap-2">
 		<div>
@@ -80,6 +90,16 @@
 				{% for month in months %}
 					<option value="{{ month.formatted }}" {{ loop.last ? 'selected' }}>{{ month.name }}</option>
 				{% endfor %}
+			</select>
+		</div>
+		<div>
+			<label class="form-label mb-0 small">Razón social</label>
+			<select class="form-select form-select-sm tg6-razon" aria-label="Filtrar por razón social">
+				<option value="">Todas</option>
+				{% for razon in razones %}
+					<option value="{{ razon.cod }}">{{ razon.den }}</option>
+				{% endfor %}
+				<option value="0">Sin asignar</option>
 			</select>
 		</div>
 		<div class="btn-group btn-group-sm" role="group" aria-label="Atajos de rango">
@@ -104,6 +124,9 @@
 	</button>
 	<button type="button" class="btn btn-sm btn-outline-secondary" id="btn_assign_advisor">
 		<i class="fas fa-user-tag"></i> Asignar asesor
+	</button>
+	<button type="button" class="btn btn-sm btn-outline-secondary" id="btn_assign_razon" title="Asignar o reasignar la razón social de los clientes">
+		<i class="fas fa-building"></i> Asignar razón social
 	</button>
 	<button type="button" class="btn btn-sm btn-outline-secondary" id="btn_sync_consumption" title="Reemplaza los consumos guardados del mes elegido">
 		<i class="fas fa-sync-alt"></i> Sincronizar
@@ -383,7 +406,7 @@
 			<div class="d-flex flex-wrap justify-content-between align-items-end gap-2">
 				<h5 class="card-title mb-0">Crédito · consumo por cuenta</h5>
 				<div class="d-flex flex-wrap align-items-end gap-2">
-						{{ ui.month_range(months) }}
+						{{ ui.month_range(months, razones) }}
 				</div>
 			</div>
 		</div>
@@ -396,6 +419,7 @@
 						<th>Nombre</th>
 						<th class="d-none">Nombre</th>
 						<th>Asesor</th>
+						<th>Razón social</th>
 						<th class="tg6-group-end">Alta</th>
 						{% for month in months %}
 							<th class="text-nowrap text-end">{{month.name}}</th>
@@ -416,7 +440,7 @@
 		<div class="card-header">
 			<div class="d-flex flex-wrap justify-content-between align-items-end gap-2">
 				<h5 class="card-title mb-0">Crédito · consumo por RFC</h5>
-				{{ ui.month_range(months) }}
+				{{ ui.month_range(months, razones) }}
 			</div>
 		</div>
 		<div class="card-body">
@@ -429,6 +453,7 @@
 						<th>Nombre</th>
 						<th class="d-none">Nombre</th>
 						<th>Asesor</th>
+						<th>Razón social</th>
 						<th class="tg6-group-end">Alta</th>
 						{% for month in months %}
 							<th class="text-nowrap text-end">{{month.name}}</th>
@@ -449,7 +474,7 @@
 		<div class="card-header">
 			<div class="d-flex flex-wrap justify-content-between align-items-end gap-2">
 				<h5 class="card-title mb-0">Débito · consumo por cuenta</h5>
-				{{ ui.month_range(months) }}
+				{{ ui.month_range(months, razones) }}
 			</div>
 		</div>
 		<div class="card-body">
@@ -461,6 +486,7 @@
 						<th>Nombre</th>
 						<th class="d-none">Nombre</th>
 						<th>Asesor</th>
+						<th>Razón social</th>
 						<th class="tg6-group-end">Alta</th>
 						{% for month in months %}
 							<th class="text-nowrap text-end">{{month.name}}</th>
@@ -529,6 +555,59 @@
 	</div>
 </div>
 
+<div class="modal fade" id="assign_razon_modal" tabindex="-1" aria-hidden="true">
+	<div class="modal-dialog modal-xl modal-dialog-scrollable">
+		<div class="modal-content">
+			<div class="modal-header">
+				<h5 class="modal-title">Asignar razón social</h5>
+				<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+			</div>
+			<div class="modal-body">
+				<div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+					<select class="form-select w-auto" id="razon_tipo">
+						<option value="28" selected>Crédito</option>
+						<option value="127">Débito (con consumo este año)</option>
+					</select>
+					<input type="search" class="form-control" id="razon_search" style="max-width:26rem" placeholder="Buscar por código, nombre o RFC..." autocomplete="off">
+					<div class="form-check mb-0">
+						<input class="form-check-input" type="checkbox" id="razon_solo_sin" checked>
+						<label class="form-check-label" for="razon_solo_sin">Solo sin razón social</label>
+					</div>
+				</div>
+				<div class="small text-muted mb-2" id="razon_search_info"></div>
+				<table class="table table-sm table-hover mb-0">
+					<thead>
+						<tr>
+							<th style="width:32px"><input type="checkbox" id="razon_check_all" title="Seleccionar todos"></th>
+							<th>Código</th>
+							<th>Nombre</th>
+							<th>RFC</th>
+							<th>Razón actual</th>
+							<th>Dónde consume (desde 2024)</th>
+						</tr>
+					</thead>
+					<tbody id="razon_results"></tbody>
+				</table>
+			</div>
+			<div class="modal-footer justify-content-between">
+				<div class="d-flex align-items-center gap-2">
+					<label for="razon_select" class="mb-0">Asignar a</label>
+					<select class="form-select form-select-sm w-auto" id="razon_select">
+						<option value="">Elige la razón social…</option>
+						{% for razon in razones_asignables %}
+							<option value="{{ razon.cod }}">{{ razon.den }}</option>
+						{% endfor %}
+					</select>
+				</div>
+				<div>
+					<button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cerrar</button>
+					<button type="button" class="btn btn-primary" id="btn_razon_run" disabled>Asignar (<span id="razon_selected_count">0</span>)</button>
+				</div>
+			</div>
+		</div>
+	</div>
+</div>
+
 <div class="modal fade" id="sync_consumption_modal" tabindex="-1" aria-hidden="true">
 	<div class="modal-dialog modal-lg modal-dialog-scrollable">
 		<div class="modal-content">
@@ -540,7 +619,7 @@
 				<div id="sync_step_select">
 					<label for="sync_month" class="form-label">Mes a sincronizar</label>
 					<input type="month" class="form-control" id="sync_month" value="{{ 'now'|date('Y-m') }}" max="{{ 'now'|date('Y-m') }}">
-					<div class="form-text">Se recalcula el mes completo (hasta hoy si es el mes en curso) y se reemplaza lo guardado.</div>
+					<div class="form-text">Se recalcula el mes completo (hasta ayer si es el mes en curso) y se reemplaza lo guardado.</div>
 				</div>
 				<div id="sync_step_loading" class="text-center py-4 d-none">
 					<div class="spinner-border text-primary" role="status"></div>
@@ -559,6 +638,9 @@
 {% block myjs %}
 {# Chart.js 2.x: solo para la gráfica Vta vs Meta de esta vista #}
 <script src="{{ PLUGINS }}chartjs/Chart.min.js"></script>
+{# Buscador del select de razón social #}
+<script src="{{ PLUGINS }}select2/js/select2.full.min.js"></script>
+<script src="{{ PLUGINS }}select2/js/i18n/es.js"></script>
 <!-- <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@0.7.0"></script> -->
 {# <script type="text/javascript" src="{{ PLUGINS }}chartjs4/index.ts"></script> #}
 
@@ -584,6 +666,7 @@ $('button[data-bs-toggle="tab"]').on('shown.bs.tab', async function (e) {
 });
 
 </script>
+<script  src="{{ js_v('direction/tg6_razon.js') }}"></script>
 <script  src="{{ js_v('direction/tg6.js') }}"></script>
 
 

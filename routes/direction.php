@@ -34,6 +34,8 @@ return [
         route('comsumption-credit-count-table/', [Direction::class, 'comsumption_credit_count_table'], name: 'direction.comsumption_credit_count_table', methods: ['POST'], alias: ['direction/comsumption_credit_count_table']),
         route('search-clients/', [Direction::class, 'search_clients'], name: 'direction.search_clients', methods: ['POST']),
         route('assign-advisor/', [Direction::class, 'assign_advisor'], name: 'direction.assign_advisor', methods: ['POST']),
+        route('search-clients-razon/', [Direction::class, 'search_clients_razon'], name: 'direction.search_clients_razon', methods: ['POST']),
+        route('assign-razon-social/', [Direction::class, 'assign_razon_social'], name: 'direction.assign_razon_social', methods: ['POST']),
         route('sync-consumption/', [Direction::class, 'sync_consumption'], name: 'direction.sync_consumption', methods: ['POST']),
         route('vta-vs-meta-canvas/', [Direction::class, 'Vta_vs_meta_canvas'], name: 'direction.Vta_vs_meta_canvas', methods: ['POST'], alias: ['direction/Vta_vs_meta_canvas']),
         route('valeras-table/', [Direction::class, 'valeras_table'], name: 'direction.valeras_table', methods: ['POST'], alias: ['direction/valeras_table']),

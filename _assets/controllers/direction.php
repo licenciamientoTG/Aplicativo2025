@@ -18,6 +18,9 @@ use PhpOffice\PhpSpreadsheet\Chart\Title;
 use PhpOffice\PhpSpreadsheet\Helper\Sample;
 
 
+require_once __DIR__ . '/../classes/Tg6Sync.class.php';
+require_once __DIR__ . '/../classes/Tg6Filas.class.php';
+
 class Direction{
     public $twig;
     public $route;
@@ -123,7 +126,15 @@ class Direction{
         $months = self::get_months_list(); // Asumiendo que esta función ya te da los meses
         $months = array_reverse($months); // Si también necesitas invertir los meses
         $years = array_values(array_unique(array_column($months_resumen, 'year')));
-        echo $this->twig->render($this->route . 'tg6/tg6.html', compact('months', 'currentYear', 'months_resumen', 'meta_venta', 'years'));
+        // razones con clientes asignados, para el filtro (con el nombre corto de pantalla)
+        $razones = array_map(fn($r) => ['cod' => $r['cod'], 'den' => Tg6RazonSocial::nombreCorto($r['cod'], $r['den'])],
+            $this->CreDebMensualModel->razones_sociales());
+        usort($razones, fn($a, $b) => strcasecmp($a['den'], $b['den']));   // orden por el nombre que se ve
+        // razones que se pueden asignar a mano en el modal (todas las que tienen estaciones)
+        $razones_asignables = array_map(fn($r) => ['cod' => $r['cod'], 'den' => Tg6RazonSocial::nombreCorto($r['cod'], $r['den'])],
+            $this->CreDebMensualModel->razones_asignables());
+        usort($razones_asignables, fn($a, $b) => strcasecmp($a['den'], $b['den']));
+        echo $this->twig->render($this->route . 'tg6/tg6.html', compact('months', 'currentYear', 'months_resumen', 'meta_venta', 'years', 'razones', 'razones_asignables'));
     }
     function consult_consumption() {
         
@@ -357,6 +368,30 @@ class Direction{
         echo json_encode(['data' => $this->CreDebMensualModel->search_clients($q, $tipo)]);
     }
 
+    // Buscador del modal "Asignar razón social": clientes con su razón actual y dónde consumen
+    function search_clients_razon() {
+        $q = trim((string)($_POST['q'] ?? ''));
+        $tipo = ((int)($_POST['tipo'] ?? 28) === 127) ? 127 : 28;
+        $soloSin = (string)($_POST['solo_sin'] ?? '1') !== '0';
+        echo json_encode(['data' => $this->CreDebMensualModel->search_clients_razon($q, $tipo, $soloSin)]);
+    }
+    function assign_razon_social() {
+        $ids = $_POST['client_ids'] ?? [];
+        $razon = (int)($_POST['razon'] ?? 0);
+        $tipo = ((int)($_POST['tipo'] ?? 28) === 127) ? 127 : 28;
+        if (!is_array($ids) || !$ids) {
+            echo json_encode(['success' => false, 'message' => 'Selecciona al menos un cliente.']);
+            return;
+        }
+        try {
+            $updated = $this->CreDebMensualModel->assign_razon_social($ids, $razon, $tipo);
+        } catch (Exception $e) {
+            echo json_encode(['success' => false, 'message' => $e->getMessage() === 'Razón social no permitida'
+                ? 'Elige una razón social válida.' : 'No se pudo asignar la razón social.']);
+            return;
+        }
+        echo json_encode(['success' => true, 'updated' => $updated]);
+    }
     function assign_advisor() {
         $ids = $_POST['client_ids'] ?? [];
         $advisor = (string)($_POST['advisor'] ?? '');
@@ -374,7 +409,7 @@ class Direction{
         echo json_encode(['success' => true, 'updated' => $updated]);
     }
 
-    // Recalcula ConsumoCreditoDebitoMensual (crédito y débito) de un mes completo (o hasta hoy si es el mes en curso)
+    // Recalcula ConsumoCreditoDebitoMensual (crédito y débito) de un mes completo (o hasta ayer si es el mes en curso)
     // y responde qué cambió respecto a lo que había guardado
     function sync_consumption() {
         set_time_limit(300);
@@ -385,11 +420,17 @@ class Direction{
             return;
         }
         $from  = new DateTime($month->format('Y-m-01'));
-        $until = min(new DateTime($month->format('Y-m-t')), $today);
         if ($from > $today) {
             echo json_encode(['success' => false, 'message' => 'No se puede sincronizar un mes futuro.']);
             return;
         }
+        // Mes en curso: solo hasta ayer (días completos, coherente con los días cerrados de la proyección)
+        $hasta = Tg6Sync::hasta($month, $today);
+        if ($hasta === null) {
+            echo json_encode(['success' => false, 'message' => 'Aún no hay días cerrados este mes; se podrá sincronizar a partir de mañana.']);
+            return;
+        }
+        $until = new DateTime($hasta->format('Y-m-d'));
         $year = (int)$month->format('Y');
         $mes  = (int)$month->format('n');
 
@@ -471,7 +512,7 @@ class Direction{
 
     function comsumption_credit_count_table(){
         $type = (int)$_POST['type'];
-        echo json_encode(array("data" => $this->consumption_rows($type), "meta" => array("year" => (int)date('Y'), "month" => (int)date('n'), "cantidad" => $this->MetaVentaModel->meta_month((int)date('Y'), (int)date('n'), $type))));
+        echo json_encode(array("data" => Tg6Filas::sinInactivos($this->consumption_rows($type)), "meta" => array("year" => (int)date('Y'), "month" => (int)date('n'), "cantidad" => $this->MetaVentaModel->meta_month((int)date('Y'), (int)date('n'), $type))));
     }
 
     // Filas de la tabla; las usan la pantalla y la exportación a Excel
@@ -513,6 +554,8 @@ class Direction{
                     'Cliente2'      => $clienteAbreviado,
                     'lognew'        => $lognew,
                     'nombre_asesor' => $row['nombre_asesor'],
+                    'razon_social_cod' => isset($row['razon_social_cod']) ? (int)$row['razon_social_cod'] : null,
+                    'razon_social'  => Tg6RazonSocial::nombreCorto($row['razon_social_cod'] ?? null, $row['razon_social'] ?? null),
                     'nombre_zona'   => $row['nombre_zona'],
                     'MaxValue'      => round($maxValue,3),
                     'max_label'     => $max_label,
@@ -542,7 +585,7 @@ class Direction{
 
     function comsumption_credit_client_table(){
         $type = (int)$_POST['type'];
-        echo json_encode(array("data" => $this->client_rows($type), "meta" => array("year" => (int)date('Y'), "month" => (int)date('n'), "cantidad" => $this->MetaVentaModel->meta_month((int)date('Y'), (int)date('n'), $type))));
+        echo json_encode(array("data" => Tg6Filas::sinInactivos($this->client_rows($type)), "meta" => array("year" => (int)date('Y'), "month" => (int)date('n'), "cantidad" => $this->MetaVentaModel->meta_month((int)date('Y'), (int)date('n'), $type))));
     }
 
     // Filas de la tabla; las usan la pantalla y la exportación a Excel
@@ -584,6 +627,8 @@ class Direction{
                     'Cliente2'      => $clienteAbreviado,
                     'lognew'        => $lognew,
                     'nombre_asesor' => "",
+                    'razon_social_cod' => isset($row['razon_social_cod']) ? (int)$row['razon_social_cod'] : null,
+                    'razon_social'  => Tg6RazonSocial::nombreCorto($row['razon_social_cod'] ?? null, $row['razon_social'] ?? null),
                     'nombre_zona'   => '',
                     'MaxValue'      => round($maxValue,3),
                     'max_label'     => $max_label,
@@ -1415,8 +1460,8 @@ class Direction{
 
         // columnas fijas antes de los meses
         $lead = $byRfc
-            ? [['Nombre', 'Cliente'], ['Ingreso', 'lognew']]
-            : [['Cliente', 'CodigoCliente'], ['Nombre', 'Cliente'], ['Asesor', 'nombre_asesor'], ['Ingreso', 'lognew']];
+            ? [['Nombre', 'Cliente'], ['Razón social', 'razon_social'], ['Ingreso', 'lognew']]
+            : [['Cliente', 'CodigoCliente'], ['Nombre', 'Cliente'], ['Asesor', 'nombre_asesor'], ['Razón social', 'razon_social'], ['Ingreso', 'lognew']];
         $headers = array_column($lead, 0);
         foreach ($months as $m) { $headers[] = $m['name']; }
         array_push($headers, 'Consumo Mayor', 'Proyección', 'Proy. VS Cons Mayor En 6 Meses', '% Cumpl.', 'Zona');
@@ -1467,6 +1512,7 @@ class Direction{
         $sheet->getStyle($coord($cMax) . '3:' . $coord($cMax) . $lastRow)->getAlignment()->setHorizontal(Alignment::HORIZONTAL_RIGHT);
 
         $sheet->getColumnDimension($coord($byRfc ? 1 : 2))->setWidth(42);
+        $sheet->getColumnDimension($coord($byRfc ? 2 : 4))->setWidth(30); // Razón social
         foreach ($months as $i => $m) { $sheet->getColumnDimension($coord($first + $i))->setWidth(13); }
         foreach ([$cMax, $cPred] as $c) { $sheet->getColumnDimension($coord($c))->setWidth(15); }
         $sheet->getColumnDimension($coord($cVar))->setWidth(16);
