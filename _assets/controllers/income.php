@@ -3405,6 +3405,99 @@ public function anomalies_client_tickets()
         }
     }
 
+    // ---- Comparativo de facturación corporativo vs estación (trabajo en segundo plano en el ApiER) ----
+
+    /** Inicia el trabajo en el ApiER (POST from, until, codgas, modo). */
+    function comparativo_iniciar() : void {
+        $params = ComparativoApi::validarParametros($_POST);
+        if ($params === null) {
+            http_response_code(400);
+            json_output(['error' => 'Parámetros inválidos: revisa las fechas (máximo ' . ComparativoApi::MAX_DIAS . ' días), la estación y el modo']);
+            return;
+        }
+        $this->comparativoReenviar(ComparativoApi::llamar('POST', 'iniciar/', $params, 30));
+    }
+
+    /** Avance del trabajo (GET job_id). */
+    function comparativo_estado() : void {
+        $jobId = $_GET['job_id'] ?? '';
+        if (!ComparativoApi::jobIdValido($jobId)) {
+            http_response_code(400);
+            json_output(['error' => 'job_id inválido']);
+            return;
+        }
+        $this->comparativoReenviar(ComparativoApi::llamar('GET', 'estado/' . $jobId . '/', [], 20));
+    }
+
+    /** Entrega el .xlsx terminado (GET job_id), pasándolo del ApiER al navegador sin cargarlo entero en memoria. */
+    function comparativo_descargar() : void {
+        $jobId = $_GET['job_id'] ?? '';
+        if (!ComparativoApi::jobIdValido($jobId)) {
+            http_response_code(400);
+            json_output(['error' => 'job_id inválido']);
+            return;
+        }
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_write_close(); // la descarga puede tardar: no bloquear otras pantallas del usuario
+        }
+        $status = 0;
+        $disposicion = 'attachment; filename="comparativo.xlsx"';
+        $enviando = false;
+        $cuerpoError = '';
+        $ch = curl_init(ComparativoApi::URL_BASE . 'descargar/' . $jobId . '/');
+        curl_setopt_array($ch, [
+            CURLOPT_CONNECTTIMEOUT => 5,
+            CURLOPT_TIMEOUT => 300,
+            CURLOPT_HEADERFUNCTION => function ($ch, $linea) use (&$status, &$disposicion) {
+                if (preg_match('#^HTTP/\S+\s+(\d{3})#', $linea, $m)) {
+                    $status = (int) $m[1];
+                } elseif (stripos($linea, 'Content-Disposition:') === 0) {
+                    $disposicion = trim(substr($linea, strlen('Content-Disposition:')));
+                }
+                return strlen($linea);
+            },
+            CURLOPT_WRITEFUNCTION => function ($ch, $datos) use (&$status, &$disposicion, &$enviando, &$cuerpoError) {
+                if ($status !== 200) {
+                    $cuerpoError .= $datos;
+                    return strlen($datos);
+                }
+                if (!$enviando) {
+                    while (ob_get_level() > 0) {
+                        ob_end_clean();
+                    }
+                    header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+                    header('Content-Disposition: ' . $disposicion);
+                    header('Cache-Control: no-store');
+                    $enviando = true;
+                }
+                echo $datos;
+                flush();
+                return strlen($datos);
+            },
+        ]);
+        curl_exec($ch);
+        curl_close($ch);
+        if ($enviando) {
+            return;
+        }
+        $detalle = json_decode($cuerpoError, true);
+        http_response_code($status >= 400 ? $status : 502);
+        json_output(['error' => is_array($detalle) && isset($detalle['detail'])
+            ? $detalle['detail'] : 'No se pudo obtener el archivo del ApiER']);
+    }
+
+    /** Devuelve al navegador lo que respondió el ApiER (mismo status y cuerpo JSON). */
+    private function comparativoReenviar(array $respuesta) : void {
+        if ($respuesta['status'] === 0) {
+            http_response_code(502);
+            json_output(['error' => 'No hay conexión con el ApiER']);
+            return;
+        }
+        http_response_code($respuesta['status']);
+        header('Content-Type: application/json; charset=UTF-8');
+        echo $respuesta['body'];
+    }
+
     /** Página del reporte Despachos por facturación (la vista se mantiene independiente). */
     function dispatches_by_billing() : void {
         $stations = $this->gasolinerasModel->get_active_stations();
