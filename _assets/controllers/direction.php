@@ -19,6 +19,7 @@ use PhpOffice\PhpSpreadsheet\Helper\Sample;
 
 
 require_once __DIR__ . '/../classes/Tg6Sync.class.php';
+require_once __DIR__ . '/../classes/Tg6Filas.class.php';
 
 class Direction{
     public $twig;
@@ -511,7 +512,7 @@ class Direction{
 
     function comsumption_credit_count_table(){
         $type = (int)$_POST['type'];
-        echo json_encode(array("data" => $this->consumption_rows($type), "meta" => array("year" => (int)date('Y'), "month" => (int)date('n'), "cantidad" => $this->MetaVentaModel->meta_month((int)date('Y'), (int)date('n'), $type))));
+        echo json_encode(array("data" => Tg6Filas::sinInactivos($this->consumption_rows($type)), "meta" => array("year" => (int)date('Y'), "month" => (int)date('n'), "cantidad" => $this->MetaVentaModel->meta_month((int)date('Y'), (int)date('n'), $type))));
     }
 
     // Filas de la tabla; las usan la pantalla y la exportación a Excel
@@ -584,7 +585,7 @@ class Direction{
 
     function comsumption_credit_client_table(){
         $type = (int)$_POST['type'];
-        echo json_encode(array("data" => $this->client_rows($type), "meta" => array("year" => (int)date('Y'), "month" => (int)date('n'), "cantidad" => $this->MetaVentaModel->meta_month((int)date('Y'), (int)date('n'), $type))));
+        echo json_encode(array("data" => Tg6Filas::sinInactivos($this->client_rows($type)), "meta" => array("year" => (int)date('Y'), "month" => (int)date('n'), "cantidad" => $this->MetaVentaModel->meta_month((int)date('Y'), (int)date('n'), $type))));
     }
 
     // Filas de la tabla; las usan la pantalla y la exportación a Excel
