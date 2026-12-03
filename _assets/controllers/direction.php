@@ -18,6 +18,8 @@ use PhpOffice\PhpSpreadsheet\Chart\Title;
 use PhpOffice\PhpSpreadsheet\Helper\Sample;
 
 
+require_once __DIR__ . '/../classes/Tg6Sync.class.php';
+
 class Direction{
     public $twig;
     public $route;
@@ -389,11 +391,17 @@ class Direction{
             return;
         }
         $from  = new DateTime($month->format('Y-m-01'));
-        $until = min(new DateTime($month->format('Y-m-t')), $today);
         if ($from > $today) {
             echo json_encode(['success' => false, 'message' => 'No se puede sincronizar un mes futuro.']);
             return;
         }
+        // Mes en curso: solo hasta ayer (días completos, coherente con los días cerrados de la proyección)
+        $hasta = Tg6Sync::hasta($month, $today);
+        if ($hasta === null) {
+            echo json_encode(['success' => false, 'message' => 'Aún no hay días cerrados este mes; se podrá sincronizar a partir de mañana.']);
+            return;
+        }
+        $until = new DateTime($hasta->format('Y-m-d'));
         $year = (int)$month->format('Y');
         $mes  = (int)$month->format('n');
 

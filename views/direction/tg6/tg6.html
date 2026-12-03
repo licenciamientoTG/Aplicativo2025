@@ -560,7 +560,7 @@
 				<div id="sync_step_select">
 					<label for="sync_month" class="form-label">Mes a sincronizar</label>
 					<input type="month" class="form-control" id="sync_month" value="{{ 'now'|date('Y-m') }}" max="{{ 'now'|date('Y-m') }}">
-					<div class="form-text">Se recalcula el mes completo (hasta hoy si es el mes en curso) y se reemplaza lo guardado.</div>
+					<div class="form-text">Se recalcula el mes completo (hasta ayer si es el mes en curso) y se reemplaza lo guardado.</div>
 				</div>
 				<div id="sync_step_loading" class="text-center py-4 d-none">
 					<div class="spinner-border text-primary" role="status"></div>
