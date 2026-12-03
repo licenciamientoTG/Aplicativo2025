@@ -342,7 +342,8 @@ async function dynamicColumns(months,target){
             'visible': false,
             'searchable': true
         },
-        { 'data': 'nombre_asesor', 'className': 'text-start text-nowrap', 'visible': !byRfc  },
+        // Asesor: columna oculta en las 3 tablas; los datos se conservan (la búsqueda sigue encontrando por asesor)
+        { 'data': 'nombre_asesor', 'className': 'text-start text-nowrap', 'visible': false },
         { 'data': 'razon_social', 'className': 'text-start text-nowrap',
             'render': function (data, type) {
                 // sin razón asignada: se ve claro en pantalla; para ordenar/buscar queda vacío
