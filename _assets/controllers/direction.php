@@ -123,7 +123,8 @@ class Direction{
         $months = self::get_months_list(); // Asumiendo que esta función ya te da los meses
         $months = array_reverse($months); // Si también necesitas invertir los meses
         $years = array_values(array_unique(array_column($months_resumen, 'year')));
-        echo $this->twig->render($this->route . 'tg6/tg6.html', compact('months', 'currentYear', 'months_resumen', 'meta_venta', 'years'));
+        $razones = $this->CreDebMensualModel->razones_sociales(); // razones con clientes asignados, para el filtro
+        echo $this->twig->render($this->route . 'tg6/tg6.html', compact('months', 'currentYear', 'months_resumen', 'meta_venta', 'years', 'razones'));
     }
     function consult_consumption() {
         
@@ -513,6 +514,8 @@ class Direction{
                     'Cliente2'      => $clienteAbreviado,
                     'lognew'        => $lognew,
                     'nombre_asesor' => $row['nombre_asesor'],
+                    'razon_social_cod' => isset($row['razon_social_cod']) ? (int)$row['razon_social_cod'] : null,
+                    'razon_social'  => trim((string)($row['razon_social'] ?? '')),
                     'nombre_zona'   => $row['nombre_zona'],
                     'MaxValue'      => round($maxValue,3),
                     'max_label'     => $max_label,
@@ -584,6 +587,8 @@ class Direction{
                     'Cliente2'      => $clienteAbreviado,
                     'lognew'        => $lognew,
                     'nombre_asesor' => "",
+                    'razon_social_cod' => isset($row['razon_social_cod']) ? (int)$row['razon_social_cod'] : null,
+                    'razon_social'  => trim((string)($row['razon_social'] ?? '')),
                     'nombre_zona'   => '',
                     'MaxValue'      => round($maxValue,3),
                     'max_label'     => $max_label,
@@ -1415,8 +1420,8 @@ class Direction{
 
         // columnas fijas antes de los meses
         $lead = $byRfc
-            ? [['Nombre', 'Cliente'], ['Ingreso', 'lognew']]
-            : [['Cliente', 'CodigoCliente'], ['Nombre', 'Cliente'], ['Asesor', 'nombre_asesor'], ['Ingreso', 'lognew']];
+            ? [['Nombre', 'Cliente'], ['Razón social', 'razon_social'], ['Ingreso', 'lognew']]
+            : [['Cliente', 'CodigoCliente'], ['Nombre', 'Cliente'], ['Asesor', 'nombre_asesor'], ['Razón social', 'razon_social'], ['Ingreso', 'lognew']];
         $headers = array_column($lead, 0);
         foreach ($months as $m) { $headers[] = $m['name']; }
         array_push($headers, 'Consumo Mayor', 'Proyección', 'Proy. VS Cons Mayor En 6 Meses', '% Cumpl.', 'Zona');
@@ -1467,6 +1472,7 @@ class Direction{
         $sheet->getStyle($coord($cMax) . '3:' . $coord($cMax) . $lastRow)->getAlignment()->setHorizontal(Alignment::HORIZONTAL_RIGHT);
 
         $sheet->getColumnDimension($coord($byRfc ? 1 : 2))->setWidth(42);
+        $sheet->getColumnDimension($coord($byRfc ? 2 : 4))->setWidth(30); // Razón social
         foreach ($months as $i => $m) { $sheet->getColumnDimension($coord($first + $i))->setWidth(13); }
         foreach ([$cMax, $cPred] as $c) { $sheet->getColumnDimension($coord($c))->setWidth(15); }
         $sheet->getColumnDimension($coord($cVar))->setWidth(16);
