@@ -240,9 +240,19 @@ $.fn.dataTable.ext.search.push(function (settings, searchData, index, rowData) {
     if (TG6_TABLES.indexOf('#' + (settings.nTable && settings.nTable.id)) === -1) { return true; }
     return Tg6Razon.match(tg6RazonSel, rowData && rowData.razon_social_cod);
 });
+// Buscador en el select de razón social (select2 local); si la librería no cargó queda el select normal
+$(function () {
+    if (!$.fn.select2) { return; }
+    $('.tg6-razon').select2({ language: 'es', minimumResultsForSearch: 0, width: '14rem', dropdownAutoWidth: true });
+    // select2 abre el cuadro de búsqueda con foco al desplegar
+    $(document).on('select2:open', function () {
+        const campo = document.querySelector('.select2-container--open .select2-search__field');
+        if (campo) { campo.focus(); }
+    });
+});
 $(document).on('change', '.tg6-razon', function () {
     tg6RazonSel = $(this).val();
-    $('.tg6-razon').val(tg6RazonSel);   // los 3 selects quedan iguales
+    $('.tg6-razon').val(tg6RazonSel).trigger('change.select2');   // los 3 selects quedan iguales (change.select2 solo repinta, no vuelve a filtrar)
     TG6_TABLES.forEach(function (sel) {
         if (!$.fn.DataTable.isDataTable(sel)) { return; }
         const table = $(sel).DataTable();

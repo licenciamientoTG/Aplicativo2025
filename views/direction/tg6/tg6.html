@@ -1,6 +1,13 @@
 {% extends "views/layouts/base.html" %}
 {% block title %}Direccion - TG6{% endblock %}
 {% block mycss %}
+<link rel="stylesheet" href="{{ PLUGINS }}select2/css/select2.min.css">
+<style>
+    /* Select de razón social con buscador (select2) al tamaño de un form-select-sm */
+    .tg6-razon + .select2-container .select2-selection--single { height: calc(1.5em + .5rem + 2px); border-color: #ced4da; border-radius: .25rem; }
+    .tg6-razon + .select2-container .select2-selection--single .select2-selection__rendered { line-height: calc(1.5em + .5rem); font-size: .875rem; padding-left: .5rem; }
+    .tg6-razon + .select2-container .select2-selection--single .select2-selection__arrow { height: calc(1.5em + .5rem); }
+</style>
 <style>
 #card_canva_vta {
     background: linear-gradient(135deg, #2c3e50, #4b79a1); /* Degradado oscuro */
@@ -572,6 +579,9 @@
 {% block myjs %}
 {# Chart.js 2.x: solo para la gráfica Vta vs Meta de esta vista #}
 <script src="{{ PLUGINS }}chartjs/Chart.min.js"></script>
+{# Buscador del select de razón social #}
+<script src="{{ PLUGINS }}select2/js/select2.full.min.js"></script>
+<script src="{{ PLUGINS }}select2/js/i18n/es.js"></script>
 <!-- <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@0.7.0"></script> -->
 {# <script type="text/javascript" src="{{ PLUGINS }}chartjs4/index.ts"></script> #}
 
