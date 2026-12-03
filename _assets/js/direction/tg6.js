@@ -220,6 +220,7 @@ const tg6Num = $.fn.dataTable.render.number(',', '.', 0);
 const tg6Nf = new Intl.NumberFormat('es-MX', { maximumFractionDigits: 0 });
 const tg6StatusFilter = {};   // tabla -> 'Verde' | 'Naranja' | 'Rojo' | null
 const tg6RiskFirst = {};      // tabla -> true si se ordena por riesgo
+let tg6RazonSel = '';         // filtro de razón social: '' = Todas, '0' = Sin asignar, otro = código
 
 // Variación roja si es muy negativa; sin color de fondo para el resto
 function tg6StyleRow(row, data) {
@@ -234,9 +235,27 @@ $.fn.dataTable.ext.search.push(function (settings, searchData, index, rowData) {
     return !active || (rowData && rowData.estatus === active);
 });
 
+// Filtro por razón social (select de las 3 tablas); solo aplica a las tablas de consumo de TG6
+$.fn.dataTable.ext.search.push(function (settings, searchData, index, rowData) {
+    if (TG6_TABLES.indexOf('#' + (settings.nTable && settings.nTable.id)) === -1) { return true; }
+    return Tg6Razon.match(tg6RazonSel, rowData && rowData.razon_social_cod);
+});
+$(document).on('change', '.tg6-razon', function () {
+    tg6RazonSel = $(this).val();
+    $('.tg6-razon').val(tg6RazonSel);   // los 3 selects quedan iguales
+    TG6_TABLES.forEach(function (sel) {
+        if (!$.fn.DataTable.isDataTable(sel)) { return; }
+        const table = $(sel).DataTable();
+        const json = table.ajax.json();
+        if (json && json.data) { tg6RenderStatus(sel, json.data); }
+        table.draw();
+    });
+});
+
 // Resumen arriba de la tabla: botones que filtran, % en verde y barra contra el objetivo de 95%
 const tg6Meta = {};           // tabla -> meta del mes en curso { year, month, cantidad }
 function tg6RenderStatus(tableSel, rows) {
+    rows = Tg6Razon.filterRows(rows, tg6RazonSel);   // el resumen cuenta solo la razón social elegida
     const total = rows.length;
     const count = (e) => rows.filter(r => r.estatus === e).length;
     const active = tg6StatusFilter[tableSel] || null;
@@ -246,7 +265,9 @@ function tg6RenderStatus(tableSel, rows) {
     // Avance contra la meta del mes en curso: consumo acumulado del mes y proyección al cierre
     const meta = tg6Meta[tableSel];
     let goal = '<span class="tg6-muted">Sin meta cargada para este mes</span>';
-    if (meta && meta.cantidad > 0) {
+    if (tg6RazonSel !== '') {
+        goal = '<span class="tg6-muted">Meta del mes: solo sin filtro de razón social</span>';   // la meta es de toda la empresa
+    } else if (meta && meta.cantidad > 0) {
         const key = meta.year + '_' + meta.month;
         const consumed = rows.reduce((a, r) => a + (parseFloat(r[key]) || 0), 0);
         const projected = rows.reduce((a, r) => a + (parseFloat(r.prediction) || 0), 0);
@@ -322,6 +343,12 @@ async function dynamicColumns(months,target){
             'searchable': true
         },
         { 'data': 'nombre_asesor', 'className': 'text-start text-nowrap', 'visible': !byRfc  },
+        { 'data': 'razon_social', 'className': 'text-start text-nowrap',
+            'render': function (data, type) {
+                // sin razón asignada: se ve claro en pantalla; para ordenar/buscar queda vacío
+                return (type === 'display' && !data) ? '<span class="tg6-muted">Sin asignar</span>' : data;
+            }
+        },
         { 'data': 'lognew', 'className': 'text-start text-nowrap tg6-group-end',
             'render': function (data, type) {
                 // clientes de menos de 6 meses: se entiende por qué aparecen como "Nuevo" o "Sin Consumo"

@@ -63,7 +63,7 @@
 {% endblock %}
 {% block menutitle %}TG6{% endblock %}
 
-{% macro month_range(months) %}
+{% macro month_range(months, razones) %}
 	{% set cy = 'now'|date('Y') %}
 	<div class="d-flex align-items-end gap-2">
 		<div>
@@ -80,6 +80,16 @@
 				{% for month in months %}
 					<option value="{{ month.formatted }}" {{ loop.last ? 'selected' }}>{{ month.name }}</option>
 				{% endfor %}
+			</select>
+		</div>
+		<div>
+			<label class="form-label mb-0 small">Razón social</label>
+			<select class="form-select form-select-sm tg6-razon" aria-label="Filtrar por razón social">
+				<option value="">Todas</option>
+				{% for razon in razones %}
+					<option value="{{ razon.cod }}">{{ razon.den }}</option>
+				{% endfor %}
+				<option value="0">Sin asignar</option>
 			</select>
 		</div>
 		<div class="btn-group btn-group-sm" role="group" aria-label="Atajos de rango">
@@ -383,7 +393,7 @@
 			<div class="d-flex flex-wrap justify-content-between align-items-end gap-2">
 				<h5 class="card-title mb-0">Crédito · consumo por cuenta</h5>
 				<div class="d-flex flex-wrap align-items-end gap-2">
-						{{ ui.month_range(months) }}
+						{{ ui.month_range(months, razones) }}
 				</div>
 			</div>
 		</div>
@@ -396,6 +406,7 @@
 						<th>Nombre</th>
 						<th class="d-none">Nombre</th>
 						<th>Asesor</th>
+						<th>Razón social</th>
 						<th class="tg6-group-end">Alta</th>
 						{% for month in months %}
 							<th class="text-nowrap text-end">{{month.name}}</th>
@@ -416,7 +427,7 @@
 		<div class="card-header">
 			<div class="d-flex flex-wrap justify-content-between align-items-end gap-2">
 				<h5 class="card-title mb-0">Crédito · consumo por RFC</h5>
-				{{ ui.month_range(months) }}
+				{{ ui.month_range(months, razones) }}
 			</div>
 		</div>
 		<div class="card-body">
@@ -429,6 +440,7 @@
 						<th>Nombre</th>
 						<th class="d-none">Nombre</th>
 						<th>Asesor</th>
+						<th>Razón social</th>
 						<th class="tg6-group-end">Alta</th>
 						{% for month in months %}
 							<th class="text-nowrap text-end">{{month.name}}</th>
@@ -449,7 +461,7 @@
 		<div class="card-header">
 			<div class="d-flex flex-wrap justify-content-between align-items-end gap-2">
 				<h5 class="card-title mb-0">Débito · consumo por cuenta</h5>
-				{{ ui.month_range(months) }}
+				{{ ui.month_range(months, razones) }}
 			</div>
 		</div>
 		<div class="card-body">
@@ -461,6 +473,7 @@
 						<th>Nombre</th>
 						<th class="d-none">Nombre</th>
 						<th>Asesor</th>
+						<th>Razón social</th>
 						<th class="tg6-group-end">Alta</th>
 						{% for month in months %}
 							<th class="text-nowrap text-end">{{month.name}}</th>
@@ -584,6 +597,7 @@ $('button[data-bs-toggle="tab"]').on('shown.bs.tab', async function (e) {
 });
 
 </script>
+<script  src="{{ js_v('direction/tg6_razon.js') }}"></script>
 <script  src="{{ js_v('direction/tg6.js') }}"></script>
 
 
