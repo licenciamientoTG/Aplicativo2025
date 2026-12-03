@@ -14,6 +14,19 @@ final class Tg6RazonSocial
     /** Los despachos anteriores a esta fecha no cuentan para la regla. */
     public const DESDE = '2024-01-01';
 
+    /** Nombres cortos para mostrar en pantalla (cod de SG12.dbo.Empresas => nombre). La BD conserva el nombre completo. */
+    private const NOMBRES_CORTOS = [
+        17 => 'VILLA AHUMADA',   // GASOLINERA VILLA AHUMADA
+        21 => 'TSA',             // GRUPO OPERADOR GASOLINERO TSA DEL CENTRO
+        23 => 'Armandino',       // HECTOR ARMANDINO FIERRO HOLGUIN
+    ];
+
+    /** Nombre para mostrar de una razón social: el corto si existe, si no el de la BD; '' si no hay razón. */
+    public static function nombreCorto(int|string|null $cod, ?string $den): string
+    {
+        return self::NOMBRES_CORTOS[(int)$cod] ?? trim((string)$den);
+    }
+
     /**
      * UPDATE que llena razon_social_cod. $clientesSql = SELECT de una columna (cod) para limitar los clientes.
      * @internal $clientesSql se concatena tal cual: nunca debe armarse con datos del usuario.

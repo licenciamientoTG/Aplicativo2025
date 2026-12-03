@@ -123,7 +123,10 @@ class Direction{
         $months = self::get_months_list(); // Asumiendo que esta función ya te da los meses
         $months = array_reverse($months); // Si también necesitas invertir los meses
         $years = array_values(array_unique(array_column($months_resumen, 'year')));
-        $razones = $this->CreDebMensualModel->razones_sociales(); // razones con clientes asignados, para el filtro
+        // razones con clientes asignados, para el filtro (con el nombre corto de pantalla)
+        $razones = array_map(fn($r) => ['cod' => $r['cod'], 'den' => Tg6RazonSocial::nombreCorto($r['cod'], $r['den'])],
+            $this->CreDebMensualModel->razones_sociales());
+        usort($razones, fn($a, $b) => strcasecmp($a['den'], $b['den']));   // orden por el nombre que se ve
         echo $this->twig->render($this->route . 'tg6/tg6.html', compact('months', 'currentYear', 'months_resumen', 'meta_venta', 'years', 'razones'));
     }
     function consult_consumption() {
@@ -515,7 +518,7 @@ class Direction{
                     'lognew'        => $lognew,
                     'nombre_asesor' => $row['nombre_asesor'],
                     'razon_social_cod' => isset($row['razon_social_cod']) ? (int)$row['razon_social_cod'] : null,
-                    'razon_social'  => trim((string)($row['razon_social'] ?? '')),
+                    'razon_social'  => Tg6RazonSocial::nombreCorto($row['razon_social_cod'] ?? null, $row['razon_social'] ?? null),
                     'nombre_zona'   => $row['nombre_zona'],
                     'MaxValue'      => round($maxValue,3),
                     'max_label'     => $max_label,
@@ -588,7 +591,7 @@ class Direction{
                     'lognew'        => $lognew,
                     'nombre_asesor' => "",
                     'razon_social_cod' => isset($row['razon_social_cod']) ? (int)$row['razon_social_cod'] : null,
-                    'razon_social'  => trim((string)($row['razon_social'] ?? '')),
+                    'razon_social'  => Tg6RazonSocial::nombreCorto($row['razon_social_cod'] ?? null, $row['razon_social'] ?? null),
                     'nombre_zona'   => '',
                     'MaxValue'      => round($maxValue,3),
                     'max_label'     => $max_label,

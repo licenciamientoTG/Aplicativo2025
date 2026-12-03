@@ -44,4 +44,12 @@ check('razón del RFC solo cuenta cuentas del tipo (k)',
     substr_count($expr, 'CASE WHEN k.cliente_id IS NOT NULL THEN t.razon_social_cod END') === 2);
 check('razón del RFC exige una sola razón distinta', str_contains($expr, 'COUNT(DISTINCT CASE WHEN k.cliente_id IS NOT NULL THEN t.razon_social_cod END) = 1'));
 
+// --- nombres cortos (solo visual; la BD conserva el nombre completo) ---
+check('TSA (cod 21)', Tg6RazonSocial::nombreCorto(21, 'GRUPO OPERADOR GASOLINERO TSA DEL CENTRO') === 'TSA');
+check('Armandino (cod 23)', Tg6RazonSocial::nombreCorto(23, 'HECTOR ARMANDINO FIERRO HOLGUIN') === 'Armandino');
+check('VILLA AHUMADA (cod 17)', Tg6RazonSocial::nombreCorto(17, 'GASOLINERA VILLA AHUMADA') === 'VILLA AHUMADA');
+check('sin nombre corto devuelve el de la BD', Tg6RazonSocial::nombreCorto(1, 'DIAZ GAS') === 'DIAZ GAS');
+check('código como texto también (llega así de la BD)', Tg6RazonSocial::nombreCorto('21', 'x') === 'TSA');
+check('sin razón devuelve vacío', Tg6RazonSocial::nombreCorto(null, null) === '');
+
 exit($GLOBALS['failures'] ? 1 : 0);
