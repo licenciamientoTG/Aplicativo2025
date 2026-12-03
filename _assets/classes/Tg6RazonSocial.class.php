@@ -55,6 +55,56 @@ final class Tg6RazonSocial
     }
 
     /**
+     * UPDATE para clientes que consumen en 2 o más razones: les da la de más litros desde $desdeInt
+     * (empate: la de menor codemp; las estaciones sin empresa no cuentan). Solo llena donde es NULL.
+     * @internal $clientesSql se concatena tal cual: nunca debe armarse con datos del usuario.
+     */
+    public static function updatePrincipalSql(int $desdeInt, string $clientesSql = ''): string
+    {
+        return "UPDATE t SET t.razon_social_cod = x.emp
+"
+            . "FROM [TGV2].[dbo].[ClientesTG6] t
+"
+            . "JOIN (" . self::principalRazon($desdeInt, $clientesSql) . ") x ON x.codcli = t.cod
+"
+            . "WHERE t.razon_social_cod IS NULL";
+    }
+
+    /** SELECT con la cantidad de clientes que updatePrincipalSql() llenaría (no escribe). */
+    public static function previewPrincipalSql(int $desdeInt, string $clientesSql = ''): string
+    {
+        return "SELECT COUNT(*) AS por_llenar
+"
+            . "FROM [TGV2].[dbo].[ClientesTG6] t
+"
+            . "JOIN (" . self::principalRazon($desdeInt, $clientesSql) . ") x ON x.codcli = t.cod
+"
+            . "WHERE t.razon_social_cod IS NULL";
+    }
+
+    /**
+     * Texto "dónde consume" de un cliente: razones con su % de litros, de mayor a menor.
+     * $filas = [['emp' => cod, 'den' => nombre BD, 'litros' => n], …]. Vacío si no hay litros.
+     */
+    public static function dondeConsume(array $filas): string
+    {
+        $total = 0.0;
+        foreach ($filas as $f) {
+            $total += (float)$f['litros'];
+        }
+        if ($total <= 0) {
+            return '';
+        }
+        usort($filas, fn($a, $b) => ((float)$b['litros'] <=> (float)$a['litros']) ?: ((int)$a['emp'] <=> (int)$b['emp']));
+        $partes = [];
+        foreach ($filas as $f) {
+            $pct = (float)$f['litros'] * 100 / $total;
+            $partes[] = self::nombreCorto($f['emp'], $f['den']) . ' ' . ($pct < 1 ? '<1' : (string)round($pct)) . ' %';
+        }
+        return implode(' · ', $partes);
+    }
+
+    /**
      * LEFT JOIN (alias k) a los clientes con consumo del tipo dado (28 crédito, 127 débito).
      * $cuentaCol = columna de la cuenta en la consulta que lo usa (ej. 's.cod').
      */
@@ -73,6 +123,28 @@ final class Tg6RazonSocial
     {
         $c = 'CASE WHEN k.cliente_id IS NOT NULL THEN t.razon_social_cod END';
         return "CASE WHEN COUNT(DISTINCT {$c}) = 1 THEN MIN({$c}) END";
+    }
+
+    /** Por cliente (codcli), la razón (emp) con más litros desde $desdeInt. */
+    private static function principalRazon(int $desdeInt, string $clientesSql): string
+    {
+        $in = $clientesSql !== '' ? "
+      AND d.codcli IN ($clientesSql)" : '';
+        return "SELECT r.codcli, r.emp FROM (
+"
+            . "    SELECT d.codcli, e.codemp AS emp,
+"
+            . "           ROW_NUMBER() OVER (PARTITION BY d.codcli ORDER BY SUM(d.can) DESC, e.codemp) AS rn
+"
+            . "    FROM [SG12].[dbo].[Despachos] d (NOLOCK)
+"
+            . "    JOIN [TG].[dbo].[Estaciones] e ON e.Codigo = d.codgas
+"
+            . "    WHERE d.fchtrn >= {$desdeInt} AND e.codemp IS NOT NULL{$in}
+"
+            . "    GROUP BY d.codcli, e.codemp
+"
+            . "  ) r WHERE rn = 1";
     }
 
     /** Clientes (codcli) con exactamente una razón social en sus despachos, y esa razón (emp). */

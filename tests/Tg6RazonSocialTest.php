@@ -58,4 +58,33 @@ check('sin nombre corto devuelve el de la BD', Tg6RazonSocial::nombreCorto(1, 'D
 check('código como texto también (llega así de la BD)', Tg6RazonSocial::nombreCorto('21', 'x') === 'TSA');
 check('sin razón devuelve vacío', Tg6RazonSocial::nombreCorto(null, null) === '');
 
+// --- razón principal de los mixtos: la de más litros ---
+$pr = $squash(Tg6RazonSocial::updatePrincipalSql(45291));
+check('principal: solo llena NULL', str_contains($pr, 'WHERE t.razon_social_cod IS NULL'));
+check('principal: la razón con más litros (desempate: menor codemp)',
+    str_contains($pr, 'ROW_NUMBER() OVER (PARTITION BY d.codcli ORDER BY SUM(d.can) DESC, e.codemp)') && str_contains($pr, 'WHERE rn = 1'));
+check('principal: las estaciones sin empresa no cuentan', str_contains($pr, 'e.codemp IS NOT NULL'));
+check('principal: ventana desde la fecha', str_contains($pr, 'd.fchtrn >= 45291'));
+check('principal: sin lista no filtra por codcli', !str_contains($pr, 'd.codcli IN'));
+check('principal: con lista filtra por codcli',
+    str_contains($squash(Tg6RazonSocial::updatePrincipalSql(45291, 'SELECT 7 AS cod')), 'd.codcli IN (SELECT 7 AS cod)'));
+$pp = $squash(Tg6RazonSocial::previewPrincipalSql(45291));
+check('principal: vista previa cuenta y no escribe', str_contains($pp, 'COUNT(*) AS por_llenar') && !str_contains($pp, 'UPDATE'));
+
+// --- "dónde consume" ---
+check('dondeConsume: 70/30 con nombres cortos y orden por litros',
+    Tg6RazonSocial::dondeConsume([
+        ['emp' => 16, 'den' => 'DISTRIBUIDORA GASO MEX', 'litros' => 300.0],
+        ['emp' => 1, 'den' => 'DIAZ GAS', 'litros' => 700.0],
+    ]) === 'DIAZ GAS 70 % · Gasomex 30 %');
+check('dondeConsume: menos de 1 % se muestra <1 %',
+    Tg6RazonSocial::dondeConsume([
+        ['emp' => 1, 'den' => 'DIAZ GAS', 'litros' => 9990.0],
+        ['emp' => 21, 'den' => 'GRUPO OPERADOR GASOLINERO TSA DEL CENTRO', 'litros' => 10.0],
+    ]) === 'DIAZ GAS 100 % · TSA <1 %');
+check('dondeConsume: sin despachos es vacío', Tg6RazonSocial::dondeConsume([]) === '');
+check('dondeConsume: litros en cero es vacío', Tg6RazonSocial::dondeConsume([['emp' => 1, 'den' => 'DIAZ GAS', 'litros' => 0.0]]) === '');
+check('dondeConsume: litros como texto (así llegan de la BD)',
+    Tg6RazonSocial::dondeConsume([['emp' => '1', 'den' => 'DIAZ GAS', 'litros' => '50.5']]) === 'DIAZ GAS 100 %');
+
 exit($GLOBALS['failures'] ? 1 : 0);

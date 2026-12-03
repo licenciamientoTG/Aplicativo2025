@@ -203,6 +203,17 @@ class CreDebMensualModel extends Model{
         $this->sql->query(Tg6RazonSocial::updateSql($this->razon_social_desde(), $clientesSql ?? ''));
     }
 
+    // Clientes que fill_principal_razon_social() llenaría: sin razón y con consumo en 2+ razones (no escribe)
+    function preview_principal_razon_social(?string $clientesSql = null): int {
+        $rows = $this->sql->select(Tg6RazonSocial::previewPrincipalSql($this->razon_social_desde(), $clientesSql ?? ''), []);
+        return (int)($rows[0]['por_llenar'] ?? 0);
+    }
+
+    // Da a los clientes sin razón la de más litros desde 2024 (los mixtos). Solo llena NULL. Lanza Exception si falla
+    function fill_principal_razon_social(?string $clientesSql = null): void {
+        $this->sql->query(Tg6RazonSocial::updatePrincipalSql($this->razon_social_desde(), $clientesSql ?? ''));
+    }
+
     // Razones sociales con al menos un cliente asignado, para el filtro de TG6
     function razones_sociales(): array {
         return $this->sql->select(
