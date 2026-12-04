@@ -24,7 +24,12 @@ class InventarioUrovoModel extends Model {
     }
 
     public function stations(): array {
-        return $this->sql->select('SELECT Codigo,Nombre FROM [TG].[dbo].[Estaciones] WHERE activa=1 AND Codigo NOT IN (0,4,20) ORDER BY Nombre');
+        $rows=$this->sql->select('SELECT Codigo,Nombre FROM [TG].[dbo].[Estaciones] WHERE activa=1 AND Codigo NOT IN (0,4,20) ORDER BY Nombre');
+        $normalizedNames=[];
+        foreach (self::DASHBOARD_OBJECTIVES as [$id,$name]) $normalizedNames[$id]=$name;
+        foreach ($rows as &$row) if (isset($normalizedNames[(int)$row['Codigo']])) $row['Nombre']=$normalizedNames[(int)$row['Codigo']];
+        unset($row);
+        return $rows;
     }
 
     /** Resumen por marca frente a objetivos y terminales disponibles. */
@@ -159,11 +164,12 @@ class InventarioUrovoModel extends Model {
     public function stationReport(?int $stationId=null): array {
         $where="t.ubicacion_tipo='estacion' AND t.estacion_codigo IS NOT NULL"; $params=[];
         if ($stationId!==null) { $where.=' AND t.estacion_codigo=?'; $params[]=$stationId; }
-        return $this->sql->select("SELECT t.id,s.Codigo AS station_id,s.Nombre AS station_name,t.tipo_terminal,
+        $rows=$this->sql->select("SELECT t.id,s.Codigo AS station_id,s.Nombre AS station_name,e.den AS station_company,t.tipo_terminal,
                 t.numero_serie,t.condicion,openIncident.ticket_mojo_id AS open_ticket_mojo_id,
                 CASE WHEN openIncident.ticket_mojo_id IS NOT NULL THEN 1 ELSE 0 END AS tiene_tickets_abiertos
             FROM [TG].[dbo].[inv_urovo_terminales] t
             INNER JOIN [TG].[dbo].[Estaciones] s ON s.Codigo=t.estacion_codigo
+            LEFT JOIN [SG12].[dbo].[Empresas] e ON e.cod=s.codemp
             OUTER APPLY (
                     SELECT TOP (1) i.ticket_mojo_id
                     FROM [TG].[dbo].[inv_ter_incidencias] i
@@ -178,7 +184,18 @@ class InventarioUrovoModel extends Model {
                         i.fecha_apertura_mojo DESC,i.id DESC
             ) openIncident
             WHERE $where
-            ORDER BY s.Nombre,t.tipo_terminal,t.numero_serie,t.id",$params);
+            ORDER BY e.den,s.Nombre,t.tipo_terminal,t.numero_serie,t.id",$params);
+        $normalizedNames=[];
+        foreach (self::DASHBOARD_OBJECTIVES as [$id,$name]) $normalizedNames[$id]=$name;
+        foreach ($rows as &$row) if (isset($normalizedNames[(int)$row['station_id']])) $row['station_name']=$normalizedNames[(int)$row['station_id']];
+        unset($row);
+        usort($rows,static function(array $left,array $right): int {
+            return strnatcasecmp((string)($left['station_company']??''),(string)($right['station_company']??''))
+                ?: strnatcasecmp((string)$left['station_name'],(string)$right['station_name'])
+                ?: strnatcasecmp((string)$left['tipo_terminal'],(string)$right['tipo_terminal'])
+                ?: strnatcasecmp((string)($left['numero_serie']??''),(string)($right['numero_serie']??''));
+        });
+        return $rows;
     }
 
     /** Detalle bajo demanda para una estación activa. */

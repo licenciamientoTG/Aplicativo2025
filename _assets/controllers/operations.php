@@ -1721,6 +1721,208 @@ class Operations{
 
     }
 
+    public function cash_sales(): void {
+        if (!authorized(37)) {
+            http_response_code(403);
+            echo 'No tienes permiso para acceder a esta sección';
+            return;
+        }
+
+        $stations = array_values(array_filter(
+            $this->gasolinerasModel->get_active_stations() ?: [],
+            static fn(array $station): bool => (int)$station['cod'] > 0
+        ));
+        foreach ($stations as &$station) {
+            $station['label'] = trim(preg_replace('/^\s*\d+\s*/u', '', (string)$station['abr']) ?? (string)$station['abr']);
+        }
+        unset($station);
+        $year = (string)($_GET['year'] ?? date('Y'));
+        if (!preg_match('/^\d{4}$/', $year) || (int)$year < 2000 || (int)$year > 2100) {
+            $year = date('Y');
+        }
+        $month = filter_var($_GET['month'] ?? date('n'), FILTER_VALIDATE_INT);
+        if ($month === false || $month < 1 || $month > 12) {
+            $month = (int)date('n');
+        }
+        $consulted = ($_GET['consultar'] ?? '') === '1';
+
+        $selectedStation = filter_var($_GET['codgas'] ?? '0', FILTER_VALIDATE_INT);
+        $stationCodes = array_map(static fn(array $station): int => (int)$station['cod'], $stations);
+        if ($selectedStation === false || ($selectedStation !== 0 && !in_array($selectedStation, $stationCodes, true))) {
+            $selectedStation = 0;
+        }
+
+        $monthNames = [1 => 'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+        $monthName = $monthNames[$month];
+        $monthStart = DateTimeImmutable::createFromFormat('!Y-n-j', $year . '-' . $month . '-1');
+        $monthEnd = $monthStart->modify('last day of this month');
+        $dayCount = (int)$monthEnd->format('j');
+        $daily = [];
+        $weekTables = [];
+        $chartLabels = [];
+        $chartValues = [];
+        $turnChartLabels = ['T1', 'T2', 'T3', 'T4'];
+        $turnChartValues = [0.0, 0.0, 0.0, 0.0];
+        $weekdayLabels = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
+        $weekdayTotals = array_fill(0, 7, 0.0);
+        $monthTotal = 0.0;
+        $averagePerDay = 0.0;
+        $peakDay = ['label' => '—', 'amount' => 0.0];
+        $topTurn = ['label' => '—', 'amount' => 0.0, 'share' => 0.0];
+
+        if ($consulted) {
+            if ($selectedStation === 0) {
+                $cachedMonth = $this->despachosModel->get_cached_cash_sales_month((int)$year, (int)$month);
+                $rows = $cachedMonth['rows'] ?? $this->despachosModel->get_cash_sales_by_day_turn(
+                    dateToInt($monthStart->format('Y-m-d')),
+                    dateToInt($monthEnd->format('Y-m-d'))
+                );
+            } else {
+                $rows = $this->despachosModel->get_cash_sales_by_day_turn(
+                    dateToInt($monthStart->format('Y-m-d')),
+                    dateToInt($monthEnd->format('Y-m-d')),
+                    $selectedStation
+                );
+            }
+            foreach ($rows as $row) {
+                $date = intToDate((int)$row['fecha']);
+                $turn = (int)$row['turno'];
+                $amount = (float)$row['monto'];
+                $daily[$date][$turn] = ($daily[$date][$turn] ?? 0.0) + $amount;
+            }
+
+            $turnTotals = array_fill(1, 4, 0.0);
+            $weekdayNames = [1 => 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+            for ($day = $monthStart; $day <= $monthEnd; $day = $day->modify('+1 day')) {
+                $date = $day->format('Y-m-d');
+                $amounts = array_map(static fn(int $turn): float => $daily[$date][$turn] ?? 0.0, [1, 2, 3, 4]);
+                $dayTotal = array_sum($amounts);
+                $weekKey = $day->modify('monday this week')->format('Y-m-d');
+                if (!isset($weekTables[$weekKey])) {
+                    $weekTables[$weekKey] = ['label' => 'Semana ' . (count($weekTables) + 1), 'days' => [], 'total' => 0.0, 'turns' => array_fill(1, 4, 0.0)];
+                }
+                $weekdayNumber = (int)$day->format('N');
+                $weekTables[$weekKey]['days'][] = [
+                    'label' => $weekdayNames[$weekdayNumber] . ' ' . $day->format('d'),
+                    'amounts' => $amounts,
+                    'total' => $dayTotal,
+                ];
+                $weekTables[$weekKey]['total'] += $dayTotal;
+                $weekdayTotals[$weekdayNumber - 1] += $dayTotal;
+                foreach ($amounts as $index => $amount) {
+                    $turn = $index + 1;
+                    $weekTables[$weekKey]['turns'][$turn] += $amount;
+                    $turnTotals[$turn] += $amount;
+                }
+                $monthTotal += $dayTotal;
+                $chartLabels[] = $day->format('d');
+                $chartValues[] = $dayTotal;
+                if ($dayTotal > $peakDay['amount']) {
+                    $peakDay = ['label' => $weekdayNames[$weekdayNumber] . ' ' . $day->format('d/m'), 'amount' => $dayTotal];
+                }
+            }
+            $averagePerDay = $dayCount ? $monthTotal / $dayCount : 0.0;
+            $turnChartValues = array_values($turnTotals);
+            arsort($turnTotals);
+            $topTurnNumber = (int)array_key_first($turnTotals);
+            $topTurnAmount = $turnTotals[$topTurnNumber];
+            if ($monthTotal > 0) {
+                $topTurn = [
+                    'label' => 'T' . $topTurnNumber,
+                    'amount' => $topTurnAmount,
+                    'share' => ($topTurnAmount / $monthTotal) * 100,
+                ];
+            }
+        }
+        $stationLabel = 'Total';
+        foreach ($stations as $station) {
+            if ((int)$station['cod'] === $selectedStation) {
+                $stationLabel = $station['label'];
+                break;
+            }
+        }
+        echo $this->twig->render($this->route . 'reports/cash_sales.html', compact(
+            'stations', 'year', 'month', 'monthName', 'consulted', 'selectedStation',
+            'stationLabel', 'weekTables', 'monthTotal', 'averagePerDay',
+            'peakDay', 'topTurn', 'chartLabels', 'chartValues', 'weekdayLabels', 'weekdayTotals',
+            'turnChartLabels', 'turnChartValues'
+        ));
+    }
+
+    public function cash_sales_annual_table(): void {
+        if (!authorized(37)) {
+            http_response_code(403);
+            json_output(['success' => false, 'message' => 'Sin autorización.']);
+            return;
+        }
+
+        $year = filter_var($_GET['year'] ?? null, FILTER_VALIDATE_INT);
+        if ($year === false || $year < 2000 || $year > 2100) {
+            http_response_code(400);
+            json_output(['success' => false, 'message' => 'Año inválido.']);
+            return;
+        }
+        $stations = array_values(array_filter(
+            $this->gasolinerasModel->get_active_stations() ?: [],
+            static fn(array $station): bool => (int)$station['cod'] > 0
+        ));
+        $codgas = filter_var($_GET['codgas'] ?? '0', FILTER_VALIDATE_INT);
+        $stationCodes = array_map(static fn(array $station): int => (int)$station['cod'], $stations);
+        if ($codgas === false || ($codgas !== 0 && !in_array($codgas, $stationCodes, true))) {
+            http_response_code(400);
+            json_output(['success' => false, 'message' => 'Estación inválida.']);
+            return;
+        }
+
+        $monthly = array_fill(1, 12, array_fill(1, 4, 0.0));
+        $cacheHits = 0;
+        if ($codgas === 0) {
+            $currentYear = (int)date('Y');
+            $lastMonth = (int)$year < $currentYear ? 12 : ((int)$year === $currentYear ? (int)date('n') : 0);
+            for ($monthNumber = 1; $monthNumber <= $lastMonth; $monthNumber++) {
+                $cachedMonth = $this->despachosModel->get_cached_cash_sales_month((int)$year, $monthNumber);
+                if ($cachedMonth === null) {
+                    $monthStart = DateTimeImmutable::createFromFormat('!Y-n-j', $year . '-' . $monthNumber . '-1');
+                    $monthEnd = $monthStart->modify('last day of this month');
+                    $rows = $this->despachosModel->get_cash_sales_by_day_turn(
+                        dateToInt($monthStart->format('Y-m-d')),
+                        dateToInt($monthEnd->format('Y-m-d'))
+                    );
+                } else {
+                    $rows = $cachedMonth['rows'];
+                    $cacheHits += $cachedMonth['cache_hit'] ? 1 : 0;
+                }
+                foreach ($rows as $row) {
+                    $date = intToDate((int)$row['fecha']);
+                    $monthNumberFromDate = (int)substr($date, 5, 2);
+                    $monthly[$monthNumberFromDate][(int)$row['turno']] += (float)$row['monto'];
+                }
+            }
+        } else {
+            $yearStart = DateTimeImmutable::createFromFormat('!Y-m-d', $year . '-01-01');
+            $yearEnd = DateTimeImmutable::createFromFormat('!Y-m-d', $year . '-12-31');
+            $rows = $this->despachosModel->get_cash_sales_by_month_turn(
+                dateToInt($yearStart->format('Y-m-d')),
+                dateToInt($yearEnd->format('Y-m-d')),
+                $codgas
+            );
+            foreach ($rows as $row) {
+                $monthly[(int)$row['mes']][(int)$row['turno']] += (float)$row['monto'];
+            }
+        }
+
+        $monthNames = [1 => 'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+        $monthlyRows = [];
+        $turnTotals = array_fill(1, 4, 0.0);
+        foreach ($monthly as $monthNumber => $turns) {
+            foreach ($turns as $turn => $amount) {
+                $turnTotals[$turn] += $amount;
+            }
+            $monthlyRows[] = ['label' => $monthNames[$monthNumber], 'amounts' => array_values($turns)];
+        }
+        json_output(['success' => true, 'months' => $monthlyRows, 'turns' => array_values($turnTotals), 'total' => array_sum($turnTotals), 'cached_months' => $cacheHits]);
+    }
+
     function product_inventory(): void {
         $stations = $this->gasolinerasModel->get_active_stations();
         $codgas = isset($_GET['codgas']) ? (int)$_GET['codgas'] : 0;
