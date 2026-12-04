@@ -3,102 +3,191 @@
 {% block menutitle %}Ventas de efectivo{% endblock %}
 {% block content %}
 <style>
-  .cash-sales { --cs-blue:#188ae2; --cs-border:#e2e9f0; }
-  .cash-sales .cs-card { background:#fff; border:1px solid var(--cs-border); border-radius:.8rem; box-shadow:0 4px 18px rgba(31,55,78,.05); }
-  .cash-sales .cs-heading { border-left:4px solid var(--cs-blue); padding-left:1rem; }
-  .cash-sales .cs-kicker { color:#64748b; font-size:.75rem; font-weight:700; letter-spacing:.08em; text-transform:uppercase; }
-  .cash-sales .cs-total { color:#126fbd; font-size:1.25rem; font-weight:700; }
-  .cash-sales .table-wrap { max-width:100%; overflow:auto; }
-  .cash-sales table { min-width:700px; }
-  .cash-sales thead th { background:#eef6fd; color:#24445f; white-space:nowrap; }
-  .cash-sales tfoot th, .cash-sales tfoot td { background:#f7fbff; font-weight:700; }
-  .cash-sales .turn-label { color:#64748b; font-size:.78rem; }
-  @media (prefers-reduced-motion: no-preference) {
-    .cash-sales .cs-card { animation:cs-enter .22s ease-out both; }
-    @keyframes cs-enter { from { opacity:0; transform:translateY(4px); } to { opacity:1; transform:translateY(0); } }
+  .cash-sales { --cs-ink:#18334b; --cs-muted:#687c8d; --cs-line:#dce6ed; --cs-blue:#187fc1; --cs-cyan:#31a7be; color:var(--cs-ink); }
+  .cash-sales .cs-hero { background:linear-gradient(112deg,#123b5d,#176e94); color:#fff; border-radius:1rem; padding:1.5rem 1.75rem; position:relative; overflow:hidden; }
+  .cash-sales .cs-hero::after { content:""; position:absolute; width:19rem; height:19rem; border:1px solid rgba(255,255,255,.16); border-radius:50%; right:-5rem; top:-12rem; box-shadow:0 0 0 2.4rem rgba(255,255,255,.035),0 0 0 4.8rem rgba(255,255,255,.025); pointer-events:none; }
+  .cash-sales .cs-hero h1 { font-size:clamp(1.5rem,3vw,2.15rem); font-weight:650; letter-spacing:-.025em; margin:0; }
+  .cash-sales .cs-hero p { color:rgba(255,255,255,.78); margin:.45rem 0 0; max-width:42rem; }
+  .cash-sales .cs-surface { background:#fff; border:1px solid var(--cs-line); border-radius:.85rem; box-shadow:0 8px 28px rgba(22,54,79,.055); }
+  .cash-sales .cs-filter { border-top:3px solid var(--cs-cyan); }
+  .cash-sales .form-label { color:#425d72; font-size:.85rem; font-weight:600; }
+  .cash-sales .cs-section-title { color:var(--cs-ink); font-size:1.05rem; font-weight:650; letter-spacing:-.01em; }
+  .cash-sales .cs-section-note { color:var(--cs-muted); font-size:.84rem; }
+  .cash-sales .cs-kpi { border-top:3px solid var(--cs-blue); min-height:118px; }
+  .cash-sales .cs-kpi:nth-child(2) { border-top-color:#35a6a0; }
+  .cash-sales .cs-kpi:nth-child(3) { border-top-color:#c48b35; }
+  .cash-sales .cs-kpi:nth-child(4) { border-top-color:#765ba8; }
+  .cash-sales .cs-kpi-label { color:var(--cs-muted); font-size:.78rem; font-weight:650; }
+  .cash-sales .cs-kpi-value { color:var(--cs-ink); font-size:clamp(1.3rem,2.3vw,1.8rem); font-variant-numeric:tabular-nums; font-weight:700; letter-spacing:-.035em; line-height:1.2; }
+  .cash-sales .cs-kpi-meta { color:var(--cs-muted); font-size:.76rem; }
+  .cash-sales .cs-chart { min-height:310px; position:relative; }
+  .cash-sales .cs-progress { width:100%; height:.45rem; accent-color:var(--cs-cyan); }
+  .cash-sales .cs-loading { color:#426179; font-size:.88rem; }
+  .cash-sales .cs-loading[hidden] { display:none; }
+  .cash-sales .cs-table-wrap { width:100%; max-width:100%; max-height:none; height:auto; overflow:visible; }
+  .cash-sales table { width:100%; margin:0; border-color:#e5edf2; font-variant-numeric:tabular-nums; }
+  .cash-sales thead th { background:#edf5f9; color:#31516a; font-size:.78rem; font-weight:650; white-space:nowrap; }
+  .cash-sales .cs-time { color:#627c8f; display:block; font-size:.7rem; font-weight:500; margin-top:.15rem; }
+  .cash-sales tbody th { color:#29485f; font-weight:600; }
+  .cash-sales tbody td, .cash-sales tfoot td { text-align:right; white-space:nowrap; }
+  .cash-sales tfoot th, .cash-sales tfoot td { background:#f2f8fb; border-top:2px solid #c7dce8; font-weight:700; }
+  .cash-sales .cs-week { border-left:3px solid var(--cs-cyan); }
+  .cash-sales .cs-week-heading { align-items:baseline; display:flex; flex-wrap:wrap; gap:.5rem 1rem; justify-content:space-between; }
+  .cash-sales .cs-week-total { color:#146e9f; font-size:1.1rem; font-variant-numeric:tabular-nums; font-weight:700; }
+  .cash-sales .cs-total-row th { color:#17668e; }
+  .cash-sales .cs-empty { background:#f7fafc; border:1px dashed #c8d8e2; border-radius:.8rem; color:#526b7f; padding:2rem; text-align:center; }
+  .cash-sales .cs-focus:focus-visible, .cash-sales button:focus-visible, .cash-sales input:focus-visible, .cash-sales select:focus-visible { outline:3px solid #5bbbe2; outline-offset:2px; }
+  @media (max-width:767.98px) {
+    .cash-sales .cs-hero { border-radius:.8rem; padding:1.2rem; }
+    .cash-sales .cs-table-wrap { overflow-x:auto; overflow-y:clip; }
+    .cash-sales table { min-width:650px; }
   }
+  @media (prefers-reduced-motion:reduce) { .cash-sales *, .cash-sales *::before, .cash-sales *::after { scroll-behavior:auto!important; animation-duration:.01ms!important; transition-duration:.01ms!important; } }
 </style>
 
 <main class="cash-sales container-fluid py-2">
-  <header class="d-flex flex-wrap justify-content-between align-items-end gap-3 mb-4">
-    <div class="cs-heading">
-      <div class="cs-kicker">Operaciones · Reportes</div>
-      <h1 class="h3 mb-1">Ventas de efectivo</h1>
-      <div class="text-muted">Importe de despachos contado por día y turno.</div>
-    </div>
-    <span class="badge rounded-pill bg-light text-primary border px-3 py-2">{{ stationLabel }} · {{ year }}</span>
+  <header class="cs-hero mb-4">
+    <h1>Ventas de efectivo</h1>
+    <p>Lectura mensual por estación, turno y día para revisar el comportamiento de las ventas.</p>
   </header>
 
-  <form class="cs-card p-3 p-lg-4 mb-4" method="get" action="/operations/cash_sales">
+  <form id="cash-sales-form" class="cs-surface cs-filter p-3 p-lg-4 mb-4" method="get" action="/operations/cash_sales">
     <div class="row g-3 align-items-end">
-      <div class="col-12 col-md-4 col-xl-3">
+      <div class="col-12 col-md-5 col-xl-4">
         <label class="form-label" for="codgas">Estación</label>
         <select class="form-select" id="codgas" name="codgas">
-          <option value="0" {{ selectedStation == 0 ? 'selected' : '' }}>Total (todas las estaciones)</option>
+          <option value="0" {{ selectedStation == 0 ? 'selected' : '' }}>Total · todas las estaciones</option>
           {% for station in stations %}
             <option value="{{ station.cod }}" {{ selectedStation == station.cod ? 'selected' : '' }}>{{ station.abr }} · {{ station.den }}</option>
           {% endfor %}
         </select>
       </div>
-      <div class="col-12 col-md-4 col-xl-3">
-        <label class="form-label" for="year">Año del resumen mensual</label>
+      <div class="col-6 col-md-3 col-xl-2">
+        <label class="form-label" for="month">Mes</label>
+        <select class="form-select" id="month" name="month">
+          {% for number, name in {1:'Enero',2:'Febrero',3:'Marzo',4:'Abril',5:'Mayo',6:'Junio',7:'Julio',8:'Agosto',9:'Septiembre',10:'Octubre',11:'Noviembre',12:'Diciembre'} %}
+            <option value="{{ number }}" {{ month == number ? 'selected' : '' }}>{{ name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-6 col-md-2 col-xl-2">
+        <label class="form-label" for="year">Año</label>
         <input class="form-control" type="number" id="year" name="year" min="2000" max="2100" value="{{ year }}" required>
       </div>
-      <div class="col-12 col-md-4 col-xl-3">
-        <label class="form-label" for="week">Semana a mostrar</label>
-        <input class="form-control" type="date" id="week" name="week" value="{{ weekDate }}" required>
-      </div>
-      <div class="col-12 col-xl-3">
-        <button class="btn btn-primary w-100" type="submit">Consultar</button>
+      <div class="col-12 col-md-2 col-xl-2">
+        <input type="hidden" name="consultar" value="1">
+        <button id="cash-sales-submit" class="btn btn-primary w-100" type="submit">Consultar</button>
       </div>
     </div>
-    <p class="small text-muted mt-3 mb-0">Turnos: T1 00:00–05:59 · T2 06:00–13:59 · T3 14:00–21:59 · T4 22:00–23:59. Se considera la fecha del despacho.</p>
+    <div id="cash-sales-loading" class="cs-loading mt-3" role="status" aria-live="polite" hidden>
+      <div class="d-flex align-items-center gap-2 mb-2"><span class="spinner-border spinner-border-sm" aria-hidden="true"></span><span>Consultando ventas y preparando el dashboard…</span></div>
+      <progress class="cs-progress" aria-label="Consulta de ventas en curso"></progress>
+    </div>
+    <p class="cs-section-note mt-3 mb-0">Turnos por hora de despacho: T1 00:00–05:59 · T2 06:00–13:59 · T3 14:00–21:59 · T4 22:00–23:59.</p>
   </form>
 
-  <section class="cs-card p-3 p-lg-4 mb-4" aria-labelledby="weekly-title">
-    <div class="d-flex flex-wrap justify-content-between align-items-baseline gap-2 mb-3">
-      <div><div class="cs-kicker">Detalle diario</div><h2 class="h5 mb-0" id="weekly-title">Semana {{ weekStart|date('d/m') }} – {{ weekEnd|date('d/m/Y') }}</h2></div>
-      <div class="cs-total">${{ weekDays|reduce((sum, day) => sum + day.amounts|reduce((subtotal, amount) => subtotal + amount, 0), 0)|number_format(2, '.', ',') }}</div>
+  {% if not consulted %}
+    <div class="cs-empty"><strong>Selecciona estación, mes y año.</strong><br>El reporte se consultará al pulsar “Consultar”.</div>
+  {% else %}
+    <div class="d-flex flex-wrap justify-content-between align-items-end gap-2 mb-3">
+      <div><div class="cs-section-title">{{ monthName }} {{ year }}</div><div class="cs-section-note">{{ stationLabel }} · Importes de despachos en efectivo</div></div>
+      <div class="cs-section-note">Periodo: 00:00–23:59 · Fecha de despacho</div>
     </div>
-    <div class="table-wrap" tabindex="0" role="region" aria-label="Tabla semanal de ventas de efectivo; desplazable horizontalmente">
-      <table class="table table-bordered table-hover align-middle mb-0 text-end">
-        <caption class="visually-hidden">Ventas de efectivo por día y turno para {{ stationLabel }}</caption>
-        <thead><tr><th scope="col" class="text-start">Día</th><th scope="col">T1<br><span class="turn-label">00–06 h</span></th><th scope="col">T2<br><span class="turn-label">06–14 h</span></th><th scope="col">T3<br><span class="turn-label">14–22 h</span></th><th scope="col">T4<br><span class="turn-label">22–24 h</span></th><th scope="col">Total del día</th></tr></thead>
-        <tbody>
-          {% for day in weekDays %}
-            {% set dayTotal = day.amounts|reduce((sum, amount) => sum + amount, 0) %}
-            <tr><th scope="row" class="text-start">{{ day.label }}</th>
-              {% for amount in day.amounts %}<td>${{ amount|number_format(2, '.', ',') }}</td>{% endfor %}
-              <td class="fw-semibold">${{ dayTotal|number_format(2, '.', ',') }}</td>
-            </tr>
-          {% endfor %}
-        </tbody>
-        <tfoot><tr><th scope="row" class="text-start">Total semanal</th>
-          {% for turn in 1..4 %}<td>${{ weekDays|reduce((sum, day) => sum + day.amounts[turn - 1], 0)|number_format(2, '.', ',') }}</td>{% endfor %}
-          <td>${{ weekDays|reduce((sum, day) => sum + day.amounts|reduce((subtotal, amount) => subtotal + amount, 0), 0)|number_format(2, '.', ',') }}</td>
-        </tr></tfoot>
-      </table>
-    </div>
-  </section>
 
-  <section class="cs-card p-3 p-lg-4" aria-labelledby="monthly-title">
-    <div class="d-flex flex-wrap justify-content-between align-items-baseline gap-2 mb-3">
-      <div><div class="cs-kicker">Concentrado por mes</div><h2 class="h5 mb-0" id="monthly-title">{{ year }}</h2></div>
-      <div class="cs-total">${{ monthlyRows|reduce((sum, row) => sum + row.amounts|reduce((subtotal, amount) => subtotal + amount, 0), 0)|number_format(2, '.', ',') }}</div>
-    </div>
-    <div class="table-wrap" tabindex="0" role="region" aria-label="Tabla mensual de ventas de efectivo; desplazable horizontalmente">
-      <table class="table table-bordered align-middle mb-0 text-end">
-        <caption class="visually-hidden">Ventas mensuales de efectivo por turno durante {{ year }} para {{ stationLabel }}</caption>
-        <thead><tr><th scope="col" class="text-start">Mes</th><th scope="col">T1</th><th scope="col">T2</th><th scope="col">T3</th><th scope="col">T4</th><th scope="col">Total mensual</th></tr></thead>
-        <tbody>
-          {% for monthRow in monthlyRows %}
-            {% set monthTotal = monthRow.amounts|reduce((sum, amount) => sum + amount, 0) %}
-            <tr><th scope="row" class="text-start">{{ monthRow.label }}</th>{% for amount in monthRow.amounts %}<td>${{ amount|number_format(2, '.', ',') }}</td>{% endfor %}<td class="fw-semibold">${{ monthTotal|number_format(2, '.', ',') }}</td></tr>
-          {% endfor %}
-        </tbody>
-        <tfoot><tr><th scope="row" class="text-start">Total anual</th>{% for turn in 1..4 %}<td>${{ monthlyRows|reduce((sum, row) => sum + row.amounts[turn - 1], 0)|number_format(2, '.', ',') }}</td>{% endfor %}<td>${{ monthlyRows|reduce((sum, row) => sum + row.amounts|reduce((subtotal, amount) => subtotal + amount, 0), 0)|number_format(2, '.', ',') }}</td></tr></tfoot>
-      </table>
-    </div>
-  </section>
+    <section class="row g-3 mb-4" aria-label="Indicadores del mes">
+      <div class="col-12 col-sm-6 col-xl-3"><article class="cs-surface cs-kpi p-3 h-100"><div class="cs-kpi-label">Total del mes</div><div class="cs-kpi-value">${{ monthTotal|number_format(2, '.', ',') }}</div><div class="cs-kpi-meta">{{ monthName }} {{ year }}</div></article></div>
+      <div class="col-12 col-sm-6 col-xl-3"><article class="cs-surface cs-kpi p-3 h-100"><div class="cs-kpi-label">Promedio por día calendario</div><div class="cs-kpi-value">${{ averagePerDay|number_format(2, '.', ',') }}</div><div class="cs-kpi-meta">Total del mes ÷ días del mes</div></article></div>
+      <div class="col-12 col-sm-6 col-xl-3"><article class="cs-surface cs-kpi p-3 h-100"><div class="cs-kpi-label">Día con más ventas</div><div class="cs-kpi-value">{{ peakDay.label }}</div><div class="cs-kpi-meta">${{ peakDay.amount|number_format(2, '.', ',') }}</div></article></div>
+      <div class="col-12 col-sm-6 col-xl-3"><article class="cs-surface cs-kpi p-3 h-100"><div class="cs-kpi-label">Turno con más ventas</div><div class="cs-kpi-value">{{ topTurn.label }} <span class="fs-6 fw-normal">· {{ topTurn.share|number_format(1, '.', ',') }}%</span></div><div class="cs-kpi-meta">${{ topTurn.amount|number_format(2, '.', ',') }} en el mes</div></article></div>
+    </section>
+
+    <section class="cs-surface p-3 p-lg-4 mb-4" aria-labelledby="daily-chart-title">
+      <div class="mb-3"><h2 id="daily-chart-title" class="cs-section-title mb-1">Ventas por día</h2><div class="cs-section-note">Importe diario de {{ monthName }}; los días sin ventas se muestran en cero.</div></div>
+      <div class="cs-chart"><canvas id="cash-sales-daily-chart" role="img" aria-label="Gráfica de ventas de efectivo por día"></canvas></div>
+      <p class="visually-hidden">La gráfica presenta {{ chartValues|length }} días del mes seleccionado.</p>
+    </section>
+
+    <section class="mb-4" aria-labelledby="weekly-tables-title">
+      <div class="mb-3"><h2 id="weekly-tables-title" class="cs-section-title mb-1">Detalle por semana</h2><div class="cs-section-note">Cada semana incluye solo los días que pertenecen al mes seleccionado.</div></div>
+      <div class="row g-3">
+        {% for week in weekTables %}
+          <div class="col-12">
+            <article class="cs-surface cs-week p-3 p-lg-4">
+              <div class="cs-week-heading mb-3"><h3 class="h6 mb-0">{{ week.label }}</h3><div class="cs-week-total">${{ week.total|number_format(2, '.', ',') }}</div></div>
+              <div class="cs-table-wrap">
+                <table class="table table-sm table-bordered table-hover align-middle">
+                  <caption class="visually-hidden">{{ week.label }} de {{ monthName }} {{ year }}, ventas por turno</caption>
+                  <thead><tr><th scope="col">Día</th><th scope="col">T1<span class="cs-time">00:00–05:59</span></th><th scope="col">T2<span class="cs-time">06:00–13:59</span></th><th scope="col">T3<span class="cs-time">14:00–21:59</span></th><th scope="col">T4<span class="cs-time">22:00–23:59</span></th><th scope="col">Total del día</th></tr></thead>
+                  <tbody>
+                    {% for day in week.days %}<tr><th scope="row">{{ day.label }}</th>{% for amount in day.amounts %}<td>${{ amount|number_format(2, '.', ',') }}</td>{% endfor %}<td class="fw-semibold">${{ day.total|number_format(2, '.', ',') }}</td></tr>{% endfor %}
+                  </tbody>
+                  <tfoot><tr class="cs-total-row"><th scope="row">Total semanal</th>{% for amount in week.turns %}<td>${{ amount|number_format(2, '.', ',') }}</td>{% endfor %}<td>${{ week.total|number_format(2, '.', ',') }}</td></tr></tfoot>
+                </table>
+              </div>
+            </article>
+          </div>
+        {% endfor %}
+      </div>
+    </section>
+
+    <section class="cs-surface p-3 p-lg-4 mb-4" aria-labelledby="monthly-title">
+      <div class="d-flex flex-wrap justify-content-between align-items-end gap-2 mb-3"><div><h2 class="cs-section-title mb-1" id="monthly-title">Comparativo anual por mes</h2><div class="cs-section-note">Ventas de efectivo por turno · {{ year }}</div></div><div class="cs-week-total">Total anual: ${{ monthlyRows|reduce((sum, row) => sum + row.amounts|reduce((subtotal, amount) => subtotal + amount, 0), 0)|number_format(2, '.', ',') }}</div></div>
+      <div class="cs-table-wrap">
+        <table class="table table-sm table-bordered table-hover align-middle">
+          <caption class="visually-hidden">Comparativo mensual de ventas de efectivo por turno para {{ stationLabel }} en {{ year }}</caption>
+          <thead><tr><th scope="col">Mes</th><th scope="col">T1<span class="cs-time">00:00–05:59</span></th><th scope="col">T2<span class="cs-time">06:00–13:59</span></th><th scope="col">T3<span class="cs-time">14:00–21:59</span></th><th scope="col">T4<span class="cs-time">22:00–23:59</span></th><th scope="col">Total mensual</th></tr></thead>
+          <tbody>{% for monthRow in monthlyRows %}{% set monthTotal = monthRow.amounts|reduce((sum, amount) => sum + amount, 0) %}<tr><th scope="row">{{ monthRow.label }}</th>{% for amount in monthRow.amounts %}<td>${{ amount|number_format(2, '.', ',') }}</td>{% endfor %}<td class="fw-semibold">${{ monthTotal|number_format(2, '.', ',') }}</td></tr>{% endfor %}</tbody>
+          <tfoot><tr class="cs-total-row"><th scope="row">Total anual</th>{% for turn in 1..4 %}<td>${{ monthlyRows|reduce((sum, row) => sum + row.amounts[turn - 1], 0)|number_format(2, '.', ',') }}</td>{% endfor %}<td>${{ monthlyRows|reduce((sum, row) => sum + row.amounts|reduce((subtotal, amount) => subtotal + amount, 0), 0)|number_format(2, '.', ',') }}</td></tr></tfoot>
+        </table>
+      </div>
+    </section>
+  {% endif %}
 </main>
+{% if consulted %}<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>{% endif %}
+<script>
+(() => {
+  const form = document.getElementById('cash-sales-form');
+  const loading = document.getElementById('cash-sales-loading');
+  const submit = document.getElementById('cash-sales-submit');
+  form?.addEventListener('submit', () => {
+    loading.hidden = false;
+    form.setAttribute('aria-busy', 'true');
+    submit.disabled = true;
+    submit.textContent = 'Consultando…';
+  });
+
+  {% if consulted %}
+  const canvas = document.getElementById('cash-sales-daily-chart');
+  if (canvas && window.Chart) {
+    new Chart(canvas, {
+      type: 'bar',
+      data: {
+        labels: {{ chartLabels|json_encode|raw }},
+        datasets: [{
+          label: 'Venta diaria',
+          data: {{ chartValues|json_encode|raw }},
+          backgroundColor: 'rgba(24,127,193,.78)',
+          borderColor: '#176f9f',
+          borderWidth: 1,
+          borderRadius: 4,
+          maxBarThickness: 26
+        }]
+      },
+      options: {
+        maintainAspectRatio: false,
+        responsive: true,
+        plugins: {
+          legend: { display: false },
+          tooltip: { callbacks: { label: context => new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(context.raw) } }
+        },
+        scales: {
+          x: { title: { display: true, text: 'Día del mes' }, grid: { display: false } },
+          y: { beginAtZero: true, ticks: { callback: value => '$' + new Intl.NumberFormat('es-MX', { notation: 'compact', maximumFractionDigits: 1 }).format(value) } }
+        }
+      }
+    });
+  }
+  {% endif %}
+})();
+</script>
 {% endblock %}

@@ -1736,19 +1736,11 @@ class Operations{
         if (!preg_match('/^\d{4}$/', $year) || (int)$year < 2000 || (int)$year > 2100) {
             $year = date('Y');
         }
-        $firstDay = DateTimeImmutable::createFromFormat('!Y-m-d', $year . '-01-01');
-        $lastDay = DateTimeImmutable::createFromFormat('!Y-m-d', $year . '-12-31');
-        $weekDate = (string)($_GET['week'] ?? date('Y-m-d'));
-        $parsedWeekDate = DateTimeImmutable::createFromFormat('!Y-m-d', $weekDate);
-        if (!$parsedWeekDate || $parsedWeekDate->format('Y-m-d') !== $weekDate
-            || $parsedWeekDate->format('Y') !== $year) {
-            $parsedWeekDate = $firstDay;
-            $weekDate = $parsedWeekDate->format('Y-m-d');
+        $month = filter_var($_GET['month'] ?? date('n'), FILTER_VALIDATE_INT);
+        if ($month === false || $month < 1 || $month > 12) {
+            $month = (int)date('n');
         }
-        $weekStart = $parsedWeekDate->modify('monday this week');
-        $weekEnd = $weekStart->modify('+6 days');
-        $from = min($firstDay, $weekStart);
-        $until = max($lastDay, $weekEnd);
+        $consulted = ($_GET['consultar'] ?? '') === '1';
 
         $selectedStation = filter_var($_GET['codgas'] ?? '0', FILTER_VALIDATE_INT);
         $stationCodes = array_map(static fn(array $station): int => (int)$station['cod'], $stations);
@@ -1756,35 +1748,79 @@ class Operations{
             $selectedStation = 0;
         }
 
-        $rows = $this->despachosModel->get_cash_sales_by_day_turn(
-            dateToInt($from->format('Y-m-d')),
-            dateToInt($until->format('Y-m-d')),
-            $selectedStation === 0 ? null : $selectedStation
-        );
-        $daily = [];
+        $monthNames = [1 => 'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+        $monthName = $monthNames[$month];
+        $monthStart = DateTimeImmutable::createFromFormat('!Y-n-j', $year . '-' . $month . '-1');
+        $monthEnd = $monthStart->modify('last day of this month');
+        $dayCount = (int)$monthEnd->format('j');
         $monthly = array_fill(1, 12, array_fill(1, 4, 0.0));
-        foreach ($rows as $row) {
-            $date = (new DateTimeImmutable('1900-01-01'))->modify('+' . ((int)$row['fecha'] - 1) . ' days')->format('Y-m-d');
-            $turn = (int)$row['turno'];
-            $amount = (float)$row['monto'];
-            $daily[$date][$turn] = ($daily[$date][$turn] ?? 0.0) + $amount;
-            if (substr($date, 0, 4) === $year) {
+        $daily = [];
+        $weekTables = [];
+        $chartLabels = [];
+        $chartValues = [];
+        $monthTotal = 0.0;
+        $averagePerDay = 0.0;
+        $peakDay = ['label' => '—', 'amount' => 0.0];
+        $topTurn = ['label' => '—', 'amount' => 0.0, 'share' => 0.0];
+
+        if ($consulted) {
+            $yearStart = DateTimeImmutable::createFromFormat('!Y-m-d', $year . '-01-01');
+            $yearEnd = DateTimeImmutable::createFromFormat('!Y-m-d', $year . '-12-31');
+            $rows = $this->despachosModel->get_cash_sales_by_day_turn(
+                dateToInt($yearStart->format('Y-m-d')),
+                dateToInt($yearEnd->format('Y-m-d')),
+                $selectedStation === 0 ? null : $selectedStation
+            );
+            foreach ($rows as $row) {
+                $date = intToDate((int)$row['fecha']);
+                $turn = (int)$row['turno'];
+                $amount = (float)$row['monto'];
+                $daily[$date][$turn] = ($daily[$date][$turn] ?? 0.0) + $amount;
                 $monthNumber = (int)substr($date, 5, 2);
                 $monthly[$monthNumber][$turn] += $amount;
             }
-        }
-        $weekDays = [];
-        $weekdayNames = [1 => 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
-        for ($day = $weekStart; $day <= $weekEnd; $day = $day->modify('+1 day')) {
-            $date = $day->format('Y-m-d');
-            $weekDays[] = [
-                'date' => $date,
-                'label' => $weekdayNames[(int)$day->format('N')] . ' ' . $day->format('d/m'),
-                'amounts' => array_map(static fn(int $turn): float => $daily[$date][$turn] ?? 0.0, [1, 2, 3, 4]),
-            ];
+
+            $turnTotals = array_fill(1, 4, 0.0);
+            $weekdayNames = [1 => 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+            for ($day = $monthStart; $day <= $monthEnd; $day = $day->modify('+1 day')) {
+                $date = $day->format('Y-m-d');
+                $amounts = array_map(static fn(int $turn): float => $daily[$date][$turn] ?? 0.0, [1, 2, 3, 4]);
+                $dayTotal = array_sum($amounts);
+                $weekKey = $day->modify('monday this week')->format('Y-m-d');
+                if (!isset($weekTables[$weekKey])) {
+                    $weekTables[$weekKey] = ['label' => 'Semana ' . (count($weekTables) + 1), 'days' => [], 'total' => 0.0, 'turns' => array_fill(1, 4, 0.0)];
+                }
+                $weekTables[$weekKey]['days'][] = [
+                    'label' => $weekdayNames[(int)$day->format('N')] . ' ' . $day->format('d'),
+                    'amounts' => $amounts,
+                    'total' => $dayTotal,
+                ];
+                $weekTables[$weekKey]['total'] += $dayTotal;
+                foreach ($amounts as $index => $amount) {
+                    $turn = $index + 1;
+                    $weekTables[$weekKey]['turns'][$turn] += $amount;
+                    $turnTotals[$turn] += $amount;
+                }
+                $monthTotal += $dayTotal;
+                $chartLabels[] = $day->format('d');
+                $chartValues[] = $dayTotal;
+                if ($dayTotal > $peakDay['amount']) {
+                    $peakDay = ['label' => $weekdayNames[(int)$day->format('N')] . ' ' . $day->format('d/m'), 'amount' => $dayTotal];
+                }
+            }
+            $averagePerDay = $dayCount ? $monthTotal / $dayCount : 0.0;
+            arsort($turnTotals);
+            $topTurnNumber = (int)array_key_first($turnTotals);
+            $topTurnAmount = $turnTotals[$topTurnNumber];
+            if ($monthTotal > 0) {
+                $topTurn = [
+                    'label' => 'T' . $topTurnNumber,
+                    'amount' => $topTurnAmount,
+                    'share' => ($topTurnAmount / $monthTotal) * 100,
+                ];
+            }
         }
         $monthlyRows = [];
-        $monthNames = [1 => 'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
         foreach ($monthly as $monthNumber => $turns) {
             $monthlyRows[] = ['label' => $monthNames[$monthNumber], 'amounts' => array_values($turns)];
         }
@@ -1796,8 +1832,9 @@ class Operations{
             }
         }
         echo $this->twig->render($this->route . 'reports/cash_sales.html', compact(
-            'stations', 'year', 'weekDate', 'weekStart', 'weekEnd', 'selectedStation',
-            'stationLabel', 'weekDays', 'monthlyRows'
+            'stations', 'year', 'month', 'monthName', 'consulted', 'selectedStation',
+            'stationLabel', 'weekTables', 'monthlyRows', 'monthTotal', 'averagePerDay',
+            'peakDay', 'topTurn', 'chartLabels', 'chartValues'
         ));
     }
 
