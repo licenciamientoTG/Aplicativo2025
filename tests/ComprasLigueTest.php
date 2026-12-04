@@ -240,6 +240,16 @@ foreach ([rem(['liga_marca' => 'manual_sin']), rem(['liga_marca' => 'disputada']
     check('causa ' . ComprasLigue::causa($caso) . ' está en CAUSAS', in_array(ComprasLigue::causa($caso), ComprasLigue::CAUSAS, true));
 }
 
+// ---- diferenciaManual(): qué enlaces agregar y quitar cuando el usuario guarda el selector de remisiones de una factura
+$d = ComprasLigue::diferenciaManual([1, 2], [2, 3]);
+check('diferenciaManual: agrega lo nuevo y quita lo desmarcado', $d === ['agregar' => [3], 'quitar' => [1]]);
+$d = ComprasLigue::diferenciaManual([1, 2], []);
+check('diferenciaManual: sin selección quita todo', $d === ['agregar' => [], 'quitar' => [1, 2]]);
+$d = ComprasLigue::diferenciaManual([], ['5', 5, 7, 0, -1, 'x']);
+check('diferenciaManual: ids como texto, repetidos, cero o negativos se normalizan', $d === ['agregar' => [5, 7], 'quitar' => []]);
+$d = ComprasLigue::diferenciaManual([4], [4]);
+check('diferenciaManual: sin cambios no hace nada', $d === ['agregar' => [], 'quitar' => []]);
+
 // ---- resumirEnlaces(): qué remisión se muestra en la fila de la factura
 check('resumirEnlaces: sin filas es null', ComprasLigue::resumirEnlaces([]) === null);
 $cp = ['id' => 5, 'tipo' => 'carta_porte_pemex', 'origen' => 'exacta', 'correo_fecha' => '2026-11-30 10:00:00'];

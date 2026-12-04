@@ -180,6 +180,19 @@ final class ComprasLigue
     }
 
     /**
+     * Al guardar el selector de remisiones de una factura: compara las remisiones que tiene ligadas con las que el usuario dejó
+     * marcadas. Los ids se normalizan (enteros positivos, sin repetir).
+     * @return array ['agregar' => int[], 'quitar' => int[]]
+     */
+    public static function diferenciaManual(array $actuales, array $deseados): array
+    {
+        $norm = fn(array $v) => array_values(array_unique(array_filter(array_map('intval', $v), fn($i) => $i > 0)));
+        $a = $norm($actuales);
+        $d = $norm($deseados);
+        return ['agregar' => array_values(array_diff($d, $a)), 'quitar' => array_values(array_diff($a, $d))];
+    }
+
+    /**
      * De las remisiones ligadas a una factura (filas de ComprasLigueModel::ligadasPorUuid) elige la que se muestra:
      * primero las ligadas a mano, luego carta porte antes que remisión del proveedor, luego el correo más reciente.
      * @return array|null ['principal' => fila, 'origen' => string, 'manual' => bool, 'ids' => int[]] o null si no hay filas

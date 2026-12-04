@@ -187,7 +187,7 @@ class ComprasRegistroModel extends Model
     {
         $vacio = ['remision_estado' => null, 'remision_id' => null, 'remision_bol' => null,
                   'remision_placas' => null, 'remision_transportista' => null, 'remision_aviso' => false,
-                  'remision_origen' => null, 'remision_manual' => false, 'remision_ids' => []];
+                  'remision_origen' => null, 'remision_manual' => false, 'remision_ids' => [], 'remision_guardado' => false];
         if (!$this->remisionesEstado()['tabla']) {
             return array_map(fn($r) => $r + $vacio, $rows);
         }
@@ -236,6 +236,7 @@ class ComprasRegistroModel extends Model
             if ($r['origen'] !== 'factura') {
                 continue;
             }
+            $r['remision_guardado'] = true;
             $res = ComprasLigue::resumirEnlaces($guardado[strtoupper((string)$r['uuid'])] ?? []);
             if ($res === null) {
                 $r['remision_estado'] = ComprasLigue::estadoSinLigue($r);

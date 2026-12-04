@@ -244,6 +244,83 @@ class ComprasLigueModel extends Model
         return $rows;
     }
 
+    /** UUID tal como está guardado en FacturasRecibidas (mayúsculas/minúsculas del CFDI) o null si la factura no existe. */
+    public function uuidFactura(string $uuid): ?string
+    {
+        $r = $this->sql->selectSafe("SELECT TOP 1 f.UUID AS uuid FROM TG.dbo.FacturasRecibidas f WITH (NOLOCK) WHERE f.UUID = ?", [$uuid]);
+        return !empty($r) ? (string)$r[0]['uuid'] : null;
+    }
+
+    /** Remisiones vigentes de una factura: [['id' => int, 'origen' => string], ...] (sin los pares 'quitada'). */
+    public function remisionesDeFactura(string $uuid): array
+    {
+        $r = $this->sql->selectSafe(
+            "SELECT l.RemisionId AS id, l.Origen AS origen FROM " . static::ENLACES . " l WITH (NOLOCK)
+              WHERE l.UuidFactura = ? AND l.Origen <> 'quitada' ORDER BY l.RemisionId", [$uuid]);
+        return $r === false ? [] : array_map(fn($x) => ['id' => (int)$x['id'], 'origen' => $x['origen']], $r);
+    }
+
+    /**
+     * «Devolver al automático» una factura: borra sus enlaces manuales y los pares quitados; el proceso automático la vuelve a evaluar.
+     * Los enlaces automáticos no se tocan.
+     */
+    public function soltarFactura(string $uuid): void
+    {
+        $this->ejecutar("DELETE FROM " . static::ENLACES . " WHERE UuidFactura = ? AND Origen IN ('manual','quitada')", [$uuid]);
+    }
+
+    /**
+     * Remisiones que se pueden ligar a mano a una factura (selector): válidas, de la estación de la factura (o de todas con
+     * $ampliar) y con correo cerca de su fecha. Cada una trae las facturas a las que ya está ligada y si lo está a esta.
+     * Orden: las de esta factura, luego las libres, luego las ya ligadas a otra; dentro, por fecha.
+     * @return array|false
+     */
+    public function candidatasParaFactura(string $uuid, string $fecha, ?int $codgas, bool $ampliar = false)
+    {
+        $dias  = $ampliar ? 45 : ComprasLigue::VENTANA_DESPUES;
+        $antes = $ampliar ? 45 : ComprasLigue::VENTANA_ANTES;
+        $d = $this->fechaSql(date('Y-m-d', strtotime($fecha . " -$antes days")));
+        $h = $this->fechaSql(date('Y-m-d', strtotime($fecha . " +$dias days")));
+        $params = [];
+        $filtroEst = '';
+        if (!$ampliar && $codgas !== null) {
+            $filtroEst = 'AND r.Codgas = ?';
+            $params[] = $codgas;
+        }
+        $rows = $this->sql->selectSafe("
+            SELECT TOP 300 r.Id AS id, r.Codgas AS codgas, r.TipoDocumento AS tipo, r.Estado AS estado, r.Bol AS bol,
+                   r.NombreOriginal AS nombre, CONVERT(varchar(10), r.CorreoFecha, 23) AS fecha, e.Nombre AS estacion
+            FROM " . static::REMISIONES . " r WITH (NOLOCK)
+            LEFT JOIN TG.dbo.Estaciones e ON e.Codigo = r.Codgas
+            WHERE r.CorreoFecha >= $d AND r.CorreoFecha < DATEADD(day, 1, $h) $filtroEst
+              AND r.TipoDocumento IN (" . self::TIPOS . ") AND r.Estado IN ('leida','por_revisar')
+            ORDER BY r.CorreoFecha, r.Id", $params);
+        if ($rows === false) {
+            return false;
+        }
+        $porRem = [];
+        if ($rows) {
+            $ids = implode(',', array_map(fn($x) => (int)$x['id'], $rows));
+            $en = $this->sql->selectSafe("
+                SELECT l.RemisionId AS rid, l.UuidFactura AS uuid, l.Origen AS origen, f.Serie AS serie, f.Folio AS folio
+                FROM " . static::ENLACES . " l WITH (NOLOCK)
+                LEFT JOIN TG.dbo.FacturasRecibidas f WITH (NOLOCK) ON f.UUID = l.UuidFactura
+                WHERE l.RemisionId IN ($ids) AND l.Origen <> 'quitada'");
+            foreach ($en === false ? [] : $en as $x) {
+                $porRem[(int)$x['rid']][] = ['uuid' => $x['uuid'], 'origen' => $x['origen'], 'folio' => trim(($x['serie'] ?? '') . ' ' . ($x['folio'] ?? ''))];
+            }
+        }
+        foreach ($rows as &$x) {
+            $x['id']       = (int)$x['id'];
+            $x['facturas'] = $porRem[$x['id']] ?? [];
+            $x['propia']   = (bool)array_filter($x['facturas'], fn($f) => strcasecmp($f['uuid'], $uuid) === 0);
+        }
+        unset($x);
+        usort($rows, fn($a, $b) =>
+            [$a['propia'] ? 0 : ($a['facturas'] ? 2 : 1), $a['fecha'], $a['id']] <=> [$b['propia'] ? 0 : ($b['facturas'] ? 2 : 1), $b['fecha'], $b['id']]);
+        return $rows;
+    }
+
     /** Enlaces vigentes y marca de una remisión: ['marca' => ?string, 'enlaces' => [['uuid','origen'], ...]] o null si no existe. */
     public function ligueDeRemision(int $id): ?array
     {
