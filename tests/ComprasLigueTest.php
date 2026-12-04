@@ -234,6 +234,18 @@ check('estadoSinLigue: Petrotal es no_aplica', ComprasLigue::estadoSinLigue(fact
 check('estadoSinLigue: sin BOL es sin_llave', ComprasLigue::estadoSinLigue(fact(['remision' => null])) === 'sin_llave');
 check('estadoSinLigue: con BOL es ninguna', ComprasLigue::estadoSinLigue(fact(['remision' => '1267929'])) === 'ninguna');
 
+// ---- resumirEnlaces(): qué remisión se muestra en la fila de la factura
+check('resumirEnlaces: sin filas es null', ComprasLigue::resumirEnlaces([]) === null);
+$cp = ['id' => 5, 'tipo' => 'carta_porte_pemex', 'origen' => 'exacta', 'correo_fecha' => '2026-11-30 10:00:00'];
+$rp = ['id' => 6, 'tipo' => 'remision_proveedor', 'origen' => 'exacta', 'correo_fecha' => '2026-11-30 11:00:00'];
+$x = ComprasLigue::resumirEnlaces([$rp, $cp]);
+check('resumirEnlaces: carta porte antes que remisión del proveedor', $x['principal']['id'] === 5 && $x['ids'] === [5, 6] && $x['manual'] === false && $x['origen'] === 'exacta');
+$cp2 = ['id' => 7, 'tipo' => 'carta_porte_pemex', 'origen' => 'exacta', 'correo_fecha' => '2026-12-01 10:00:00'];
+check('resumirEnlaces: entre dos cartas porte, el correo más reciente', ComprasLigue::resumirEnlaces([$cp, $cp2])['principal']['id'] === 7);
+$man = ['id' => 8, 'tipo' => 'remision_proveedor', 'origen' => 'manual', 'correo_fecha' => '2026-11-01 10:00:00'];
+$x = ComprasLigue::resumirEnlaces([$cp, $man]);
+check('resumirEnlaces: lo ligado a mano gana y marca manual', $x['principal']['id'] === 8 && $x['manual'] === true && $x['origen'] === 'manual');
+
 // ---- Rendimiento: 3,000 facturas x 6,000 remisiones deben planearse en pocos segundos
 $fs = [];
 $rs = [];

@@ -34,12 +34,13 @@
     function remisionLeida(v, t, r) {
         if (t === 'sort' || t === 'type') return v || '';
         var bol = r.remision_bol ? String(r.remision_bol) : '';
-        var texto = { ligada: 'ligada ' + bol, varias: 'varias candidatas', ninguna: r.remision_aviso ? 'sin remisión' : 'pendiente', no_aplica: '' }[v];
+        var texto = { ligada: 'ligada ' + bol + (r.remision_manual ? ' manual' : ''), varias: 'varias candidatas', ninguna: r.remision_aviso ? 'sin remisión' : 'pendiente', no_aplica: '' }[v];
         if (texto === undefined || v === null || v === undefined) return '';
         if (t === 'filter') return texto;
         if (v === 'ligada') {
             return '<a href="' + escHtml(routeUrl('compras.remision_archivo', { id: r.remision_id })) + '" target="_blank" rel="noopener" title="Abrir la remisión">' +
-                '<i class="fas fa-file-alt"></i> ' + escHtml(bol || 'Ver') + '</a>';
+                '<i class="fas fa-file-alt"></i> ' + escHtml(bol || 'Ver') + '</a>' +
+                (r.remision_manual ? ' <span class="badge bg-secondary" title="Ligada a mano">manual</span>' : '');
         }
         if (v === 'varias') return '<span class="badge bg-warning text-dark" title="Más de una remisión con ese BOL: revisar a mano">varias</span>';
         if (v === 'ninguna') {

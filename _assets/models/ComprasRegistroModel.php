@@ -172,12 +172,31 @@ class ComprasRegistroModel extends Model
         return !empty($r) ? $r[0] : null;
     }
 
-    /** Agrega a cada renglón de factura su remisión (si hay) y el aviso «factura sin remisión». Nunca tumba el registro. */
+    private ?ComprasLigueModel $ligue = null;
+
+    private function ligue(): ComprasLigueModel
+    {
+        return $this->ligue ??= new ComprasLigueModel();
+    }
+
+    /**
+     * Agrega a cada renglón de factura su remisión (si hay) y el aviso «factura sin remisión». Nunca tumba el registro.
+     * Si ya existe el ligue guardado (docs/sql/compras_ligue_remisiones_2026-12-03.sql) se lee de ahí; si no, se calcula como antes.
+     */
     private function conRemisiones(array $rows, string $desde, string $hasta): array
     {
         $vacio = ['remision_estado' => null, 'remision_id' => null, 'remision_bol' => null,
-                  'remision_placas' => null, 'remision_transportista' => null, 'remision_aviso' => false];
-        $rem = $this->remisionesEstado()['tabla'] ? $this->remisionesDelRango($desde, $hasta, 7, 21) : false;
+                  'remision_placas' => null, 'remision_transportista' => null, 'remision_aviso' => false,
+                  'remision_origen' => null, 'remision_manual' => false, 'remision_ids' => []];
+        if (!$this->remisionesEstado()['tabla']) {
+            return array_map(fn($r) => $r + $vacio, $rows);
+        }
+        $guardado = $this->ligue()->disponible() ? $this->ligue()->ligadasPorUuid($desde, $hasta) : false;
+        if (is_array($guardado)) {
+            return $this->conLigueGuardado($rows, $guardado, $vacio);
+        }
+
+        $rem = $this->remisionesDelRango($desde, $hasta, 7, 21);
         if ($rem === false) {
             return array_map(fn($r) => $r + $vacio, $rows);
         }
@@ -199,29 +218,64 @@ class ComprasRegistroModel extends Model
             $res = $this->cruzarFactura($r, $porEst, $porRp);
             $r['remision_estado'] = $res['estado'];
             if ($res['estado'] === 'ligada') {
-                $x = $res['remision'];
-                $r['remision_id'] = (int)$x['id'];
-                if ($res['por'] === 'candidato') {
-                    // El correo solo lista este BOL: la remisión es de otra pipa; no se copian sus datos (BOL, placas, transportista).
-                    $r['remision_bol'] = ComprasRemisionCruce::normalizarBol($r['remision']);
-                } else {
-                    $r['remision_bol']           = $x['bol'];
-                    $r['remision_placas']        = $x['placas'];
-                    $r['remision_transportista'] = $x['transportista'];
-                    // Lo capturado a mano gana: la remisión solo rellena vacíos.
-                    foreach (['bol' => 'bol', 'placas' => 'placas', 'transportista' => 'transportista'] as $campo => $de) {
-                        if (($r[$campo] ?? '') === '' || $r[$campo] === null) {
-                            $r[$campo] = $x[$de];
-                        }
-                    }
-                }
+                $r['remision_origen'] = $res['por'];
+                $r['remision_ids']    = $res['ids'];
+                $this->copiarRemision($r, $res['remision'], $res['por'] === 'candidato');
             }
-            $r['remision_aviso'] = ComprasRemisionCruce::avisoSinRemision(
-                $res['estado'], (string)($r['fecha_descarga'] ?: $r['fecha']), date('Y-m-d'),
-                self::DIAS_AVISO_SIN_REMISION, self::INICIO_REMISIONES);
+            $r['remision_aviso'] = $this->avisoSinRemision($r, $res['estado']);
         }
         unset($r);
         return $rows;
+    }
+
+    /** Pantalla con el ligue guardado: cada factura muestra las remisiones que tiene enlazadas (sin calcular el cruce). */
+    private function conLigueGuardado(array $rows, array $guardado, array $vacio): array
+    {
+        foreach ($rows as &$r) {
+            $r += $vacio;
+            if ($r['origen'] !== 'factura') {
+                continue;
+            }
+            $res = ComprasLigue::resumirEnlaces($guardado[strtoupper((string)$r['uuid'])] ?? []);
+            if ($res === null) {
+                $r['remision_estado'] = ComprasLigue::estadoSinLigue($r);
+            } else {
+                $r['remision_estado']  = 'ligada';
+                $r['remision_origen']  = $res['origen'];
+                $r['remision_manual']  = $res['manual'];
+                $r['remision_ids']     = $res['ids'];
+                $this->copiarRemision($r, $res['principal'], $res['origen'] === 'candidato');
+            }
+            $r['remision_aviso'] = $this->avisoSinRemision($r, $r['remision_estado']);
+        }
+        unset($r);
+        return $rows;
+    }
+
+    /** Copia al renglón los datos de la remisión ligada. Lo capturado a mano gana: la remisión solo rellena vacíos. */
+    private function copiarRemision(array &$r, array $x, bool $porCandidato): void
+    {
+        $r['remision_id'] = (int)$x['id'];
+        if ($porCandidato) {
+            // El correo solo lista este BOL: la remisión es de otra pipa; no se copian sus datos (BOL, placas, transportista).
+            $r['remision_bol'] = ComprasRemisionCruce::normalizarBol($r['remision']);
+            return;
+        }
+        $r['remision_bol']           = $x['bol'];
+        $r['remision_placas']        = $x['placas'];
+        $r['remision_transportista'] = $x['transportista'];
+        foreach (['bol', 'placas', 'transportista'] as $campo) {
+            if (($r[$campo] ?? '') === '' || $r[$campo] === null) {
+                $r[$campo] = $x[$campo];
+            }
+        }
+    }
+
+    private function avisoSinRemision(array $r, string $estado): bool
+    {
+        return ComprasRemisionCruce::avisoSinRemision(
+            $estado, (string)($r['fecha_descarga'] ?: $r['fecha']), date('Y-m-d'),
+            self::DIAS_AVISO_SIN_REMISION, self::INICIO_REMISIONES);
     }
 
     /** Cruza un renglón de factura con las remisiones indexadas por estación y por RP (índices de conRemisiones). */

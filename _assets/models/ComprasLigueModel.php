@@ -227,7 +227,7 @@ class ComprasLigueModel extends Model
     /**
      * Remisiones ligadas a facturas con fecha en [$desde, $hasta], agrupadas por UUID de factura (sin los pares 'quitada').
      * Cualquier tipo y estado: un ligue manual puede ser de un documento que el automático no usaría.
-     * @return array|false  uuid => [filas con las llaves de la remisión + origen y ligado_por del enlace]
+     * @return array|false  UUID EN MAYÚSCULAS => [filas con las llaves de la remisión + origen y ligado_por del enlace]
      */
     public function ligadasPorUuid(string $desde, string $hasta)
     {
@@ -251,7 +251,7 @@ class ComprasLigueModel extends Model
         }
         $por = [];
         foreach ($rows as $x) {
-            $por[$x['uuid_factura']][] = $x;
+            $por[strtoupper($x['uuid_factura'])][] = $x;
         }
         return $por;
     }

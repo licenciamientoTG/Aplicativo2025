@@ -177,6 +177,30 @@ final class ComprasLigue
     }
 
     /**
+     * De las remisiones ligadas a una factura (filas de ComprasLigueModel::ligadasPorUuid) elige la que se muestra:
+     * primero las ligadas a mano, luego carta porte antes que remisión del proveedor, luego el correo más reciente.
+     * @return array|null ['principal' => fila, 'origen' => string, 'manual' => bool, 'ids' => int[]] o null si no hay filas
+     */
+    public static function resumirEnlaces(array $filas): ?array
+    {
+        if (!$filas) {
+            return null;
+        }
+        $prio = ['carta_porte_pemex' => 0, 'remision_proveedor' => 1];
+        usort($filas, fn($a, $b) =>
+            [($a['origen'] ?? '') === 'manual' ? 0 : 1, $prio[$a['tipo'] ?? ''] ?? 9, $b['correo_fecha'] ?? '']
+            <=> [($b['origen'] ?? '') === 'manual' ? 0 : 1, $prio[$b['tipo'] ?? ''] ?? 9, $a['correo_fecha'] ?? '']);
+        $ids = array_map(fn($f) => (int)$f['id'], $filas);
+        sort($ids);
+        return [
+            'principal' => $filas[0],
+            'origen'    => (string)($filas[0]['origen'] ?? ''),
+            'manual'    => in_array('manual', array_column($filas, 'origen'), true),
+            'ids'       => $ids,
+        ];
+    }
+
+    /**
      * Estado de una factura sin remisión ligada (para la pantalla cuando se lee lo guardado):
      * no_aplica (Petrotal) | sin_llave (no trae con qué cruzar) | ninguna.
      */

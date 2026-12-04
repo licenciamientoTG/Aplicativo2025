@@ -254,15 +254,22 @@ class ClientesModel extends Model{
         // El FULL JOIN contra Clientes/CP en una sola consulta hacía que SQL Server eligiera un plan
         // de minutos (222 s medidos en crédito/Diaz Gas, 1 mes). Cada parte tarda ~1-3 s por separado,
         // así que se consultan por separado y se unen en PHP.
-        $qd = "WITH vx AS (
-                    -- despachos de clientes que hoy son de otro tipo pero el corte cobró con este valor (ValesR.sec = -nrotrn)
-                    SELECT DISTINCT vr.codgas, -vr.sec AS nrotrn
-                    FROM [SG12].[dbo].[ValesR] vr WITH (NOLOCK)
-                    JOIN [SG12].[dbo].[Clientes] vc ON vc.cod = vr.codcli
-                    WHERE vr.fch BETWEEN ? - 1 AND ? + 1
-                        AND vr.codval = ?
-                        AND vc.tipval <> ?
-                )
+        // Despachos: #vx se materializa aparte y se usa con EXISTS. Con el CTE + LEFT JOIN ... OR vx.nrotrn IS NOT NULL
+        // el optimizador no podía usar índices en Despachos: en débito (tipval 4) la consulta pasaba de 400 s con
+        // paralelismo 16 (2026-12-04), tanto en nivel de compatibilidad 110 como en 150. Con tabla temporal: ~5 s.
+        $qd = "SET NOCOUNT ON;
+                DECLARE @d int = ?, @h int = ?, @cli int = ?, @emp int = ?;
+                DROP TABLE IF EXISTS #vx;
+                -- despachos de clientes que hoy son de otro tipo pero el corte cobró con este valor (ValesR.sec = -nrotrn)
+                SELECT DISTINCT vr.codgas, -vr.sec AS nrotrn
+                  INTO #vx
+                  FROM [SG12].[dbo].[ValesR] vr WITH (NOLOCK)
+                  JOIN [SG12].[dbo].[Clientes] vc ON vc.cod = vr.codcli
+                 WHERE vr.fch BETWEEN @d - 1 AND @h + 1
+                   AND vr.codval = {$codval}
+                   AND vc.tipval <> {$tipval}
+                OPTION (RECOMPILE);
+
                 SELECT
                     t1.codcli,
                     COUNT(DISTINCT EMP.cod) AS RazonesSociales,
@@ -276,15 +283,17 @@ class ClientesModel extends Model{
                 JOIN [SG12].[dbo].[Clientes] t2 ON t1.codcli = t2.cod
                 LEFT JOIN [TG].dbo.Estaciones E WITH (NOLOCK) ON E.Codigo = t1.codgas
                 LEFT JOIN [SG12].dbo.Empresas EMP WITH (NOLOCK) ON EMP.cod = E.codemp
-                LEFT JOIN vx ON vx.codgas = t1.codgas AND vx.nrotrn = t1.nrotrn
-                WHERE t1.fchcor BETWEEN ? AND ?   -- fecha de corte, igual que ValesR.fch (un despacho de 23:59 pertenece al corte del día siguiente)
+                WHERE t1.fchcor BETWEEN @d AND @h   -- fecha de corte, igual que ValesR.fch (un despacho de 23:59 pertenece al corte del día siguiente)
                     AND t1.codcli > 0
-                    AND (t2.tipval = ? OR vx.nrotrn IS NOT NULL)
+                    AND (t2.tipval = {$tipval} OR EXISTS (SELECT 1 FROM #vx vx WHERE vx.codgas = t1.codgas AND vx.nrotrn = t1.nrotrn))
                     {$sbt_d}
-                    AND (? = 0 OR t1.codcli = ?)
-                    AND (? = 0 OR (? = -1 AND EMP.cod IS NULL) OR EMP.cod = ?)
+                    AND (@cli = 0 OR t1.codcli = @cli)
+                    AND (@emp = 0 OR (@emp = -1 AND EMP.cod IS NULL) OR EMP.cod = @emp)
                     {$propio_d}
-                GROUP BY t1.codcli";
+                GROUP BY t1.codcli
+                OPTION (RECOMPILE);
+
+                DROP TABLE IF EXISTS #vx;";
         $qr = "SELECT r.codcli, SUM(r.mto) AS MontoCortes
                 FROM [SG12].[dbo].[ValesR] r WITH (NOLOCK)
                 LEFT JOIN [TG].dbo.Estaciones E WITH (NOLOCK) ON E.Codigo = r.codgas
@@ -295,10 +304,7 @@ class ClientesModel extends Model{
                     AND (? = 0 OR (? = -1 AND EMP.cod IS NULL) OR EMP.cod = ?)
                     {$propio_r}
                 GROUP BY r.codcli";
-        $d = $this->sql->select($qd, [
-            $from, $until, $codval, $tipval,
-            $from, $until, $tipval, $codcli, $codcli, $empresa, $empresa, $empresa,
-        ]) ?: [];
+        $d = $this->sql->select($qd, [$from, $until, $codcli, $empresa]) ?: [];
         $r = $this->sql->select($qr, [
             $from, $until, $codval, $codcli, $codcli, $empresa, $empresa, $empresa,
         ]) ?: [];
