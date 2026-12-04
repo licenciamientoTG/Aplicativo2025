@@ -1,0 +1,104 @@
+{% extends "views/layouts/base.html" %}
+{% block title %}Ventas de efectivo{% endblock %}
+{% block menutitle %}Ventas de efectivo{% endblock %}
+{% block content %}
+<style>
+  .cash-sales { --cs-blue:#188ae2; --cs-border:#e2e9f0; }
+  .cash-sales .cs-card { background:#fff; border:1px solid var(--cs-border); border-radius:.8rem; box-shadow:0 4px 18px rgba(31,55,78,.05); }
+  .cash-sales .cs-heading { border-left:4px solid var(--cs-blue); padding-left:1rem; }
+  .cash-sales .cs-kicker { color:#64748b; font-size:.75rem; font-weight:700; letter-spacing:.08em; text-transform:uppercase; }
+  .cash-sales .cs-total { color:#126fbd; font-size:1.25rem; font-weight:700; }
+  .cash-sales .table-wrap { max-width:100%; overflow:auto; }
+  .cash-sales table { min-width:700px; }
+  .cash-sales thead th { background:#eef6fd; color:#24445f; white-space:nowrap; }
+  .cash-sales tfoot th, .cash-sales tfoot td { background:#f7fbff; font-weight:700; }
+  .cash-sales .turn-label { color:#64748b; font-size:.78rem; }
+  @media (prefers-reduced-motion: no-preference) {
+    .cash-sales .cs-card { animation:cs-enter .22s ease-out both; }
+    @keyframes cs-enter { from { opacity:0; transform:translateY(4px); } to { opacity:1; transform:translateY(0); } }
+  }
+</style>
+
+<main class="cash-sales container-fluid py-2">
+  <header class="d-flex flex-wrap justify-content-between align-items-end gap-3 mb-4">
+    <div class="cs-heading">
+      <div class="cs-kicker">Operaciones · Reportes</div>
+      <h1 class="h3 mb-1">Ventas de efectivo</h1>
+      <div class="text-muted">Importe de despachos contado por día y turno.</div>
+    </div>
+    <span class="badge rounded-pill bg-light text-primary border px-3 py-2">{{ stationLabel }} · {{ year }}</span>
+  </header>
+
+  <form class="cs-card p-3 p-lg-4 mb-4" method="get" action="/operations/cash_sales">
+    <div class="row g-3 align-items-end">
+      <div class="col-12 col-md-4 col-xl-3">
+        <label class="form-label" for="codgas">Estación</label>
+        <select class="form-select" id="codgas" name="codgas">
+          <option value="0" {{ selectedStation == 0 ? 'selected' : '' }}>Total (todas las estaciones)</option>
+          {% for station in stations %}
+            <option value="{{ station.cod }}" {{ selectedStation == station.cod ? 'selected' : '' }}>{{ station.abr }} · {{ station.den }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-12 col-md-4 col-xl-3">
+        <label class="form-label" for="year">Año del resumen mensual</label>
+        <input class="form-control" type="number" id="year" name="year" min="2000" max="2100" value="{{ year }}" required>
+      </div>
+      <div class="col-12 col-md-4 col-xl-3">
+        <label class="form-label" for="week">Semana a mostrar</label>
+        <input class="form-control" type="date" id="week" name="week" value="{{ weekDate }}" required>
+      </div>
+      <div class="col-12 col-xl-3">
+        <button class="btn btn-primary w-100" type="submit">Consultar</button>
+      </div>
+    </div>
+    <p class="small text-muted mt-3 mb-0">Turnos: T1 00:00–05:59 · T2 06:00–13:59 · T3 14:00–21:59 · T4 22:00–23:59. Se considera la fecha del despacho.</p>
+  </form>
+
+  <section class="cs-card p-3 p-lg-4 mb-4" aria-labelledby="weekly-title">
+    <div class="d-flex flex-wrap justify-content-between align-items-baseline gap-2 mb-3">
+      <div><div class="cs-kicker">Detalle diario</div><h2 class="h5 mb-0" id="weekly-title">Semana {{ weekStart|date('d/m') }} – {{ weekEnd|date('d/m/Y') }}</h2></div>
+      <div class="cs-total">${{ weekDays|reduce((sum, day) => sum + day.amounts|reduce((subtotal, amount) => subtotal + amount, 0), 0)|number_format(2, '.', ',') }}</div>
+    </div>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="Tabla semanal de ventas de efectivo; desplazable horizontalmente">
+      <table class="table table-bordered table-hover align-middle mb-0 text-end">
+        <caption class="visually-hidden">Ventas de efectivo por día y turno para {{ stationLabel }}</caption>
+        <thead><tr><th scope="col" class="text-start">Día</th><th scope="col">T1<br><span class="turn-label">00–06 h</span></th><th scope="col">T2<br><span class="turn-label">06–14 h</span></th><th scope="col">T3<br><span class="turn-label">14–22 h</span></th><th scope="col">T4<br><span class="turn-label">22–24 h</span></th><th scope="col">Total del día</th></tr></thead>
+        <tbody>
+          {% for day in weekDays %}
+            {% set dayTotal = day.amounts|reduce((sum, amount) => sum + amount, 0) %}
+            <tr><th scope="row" class="text-start">{{ day.label }}</th>
+              {% for amount in day.amounts %}<td>${{ amount|number_format(2, '.', ',') }}</td>{% endfor %}
+              <td class="fw-semibold">${{ dayTotal|number_format(2, '.', ',') }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot><tr><th scope="row" class="text-start">Total semanal</th>
+          {% for turn in 1..4 %}<td>${{ weekDays|reduce((sum, day) => sum + day.amounts[turn - 1], 0)|number_format(2, '.', ',') }}</td>{% endfor %}
+          <td>${{ weekDays|reduce((sum, day) => sum + day.amounts|reduce((subtotal, amount) => subtotal + amount, 0), 0)|number_format(2, '.', ',') }}</td>
+        </tr></tfoot>
+      </table>
+    </div>
+  </section>
+
+  <section class="cs-card p-3 p-lg-4" aria-labelledby="monthly-title">
+    <div class="d-flex flex-wrap justify-content-between align-items-baseline gap-2 mb-3">
+      <div><div class="cs-kicker">Concentrado por mes</div><h2 class="h5 mb-0" id="monthly-title">{{ year }}</h2></div>
+      <div class="cs-total">${{ monthlyRows|reduce((sum, row) => sum + row.amounts|reduce((subtotal, amount) => subtotal + amount, 0), 0)|number_format(2, '.', ',') }}</div>
+    </div>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="Tabla mensual de ventas de efectivo; desplazable horizontalmente">
+      <table class="table table-bordered align-middle mb-0 text-end">
+        <caption class="visually-hidden">Ventas mensuales de efectivo por turno durante {{ year }} para {{ stationLabel }}</caption>
+        <thead><tr><th scope="col" class="text-start">Mes</th><th scope="col">T1</th><th scope="col">T2</th><th scope="col">T3</th><th scope="col">T4</th><th scope="col">Total mensual</th></tr></thead>
+        <tbody>
+          {% for monthRow in monthlyRows %}
+            {% set monthTotal = monthRow.amounts|reduce((sum, amount) => sum + amount, 0) %}
+            <tr><th scope="row" class="text-start">{{ monthRow.label }}</th>{% for amount in monthRow.amounts %}<td>${{ amount|number_format(2, '.', ',') }}</td>{% endfor %}<td class="fw-semibold">${{ monthTotal|number_format(2, '.', ',') }}</td></tr>
+          {% endfor %}
+        </tbody>
+        <tfoot><tr><th scope="row" class="text-start">Total anual</th>{% for turn in 1..4 %}<td>${{ monthlyRows|reduce((sum, row) => sum + row.amounts[turn - 1], 0)|number_format(2, '.', ',') }}</td>{% endfor %}<td>${{ monthlyRows|reduce((sum, row) => sum + row.amounts|reduce((subtotal, amount) => subtotal + amount, 0), 0)|number_format(2, '.', ',') }}</td></tr></tfoot>
+      </table>
+    </div>
+  </section>
+</main>
+{% endblock %}

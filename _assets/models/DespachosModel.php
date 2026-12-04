@@ -2939,6 +2939,49 @@ class DespachosModel extends Model
     }
 
     /**
+     * Efectivo por día y turno, resumido en SQL para evitar transferir cada
+     * despacho a PHP. Un codgas nulo representa el total de estaciones.
+     * hratrn se almacena como hhmm: T1 00-05:59, T2 06-13:59,
+     * T3 14-21:59 y T4 22-23:59.
+     *
+     * @return list<array{fecha:int, turno:int, monto:float}>
+     */
+    public function get_cash_sales_by_day_turn(int $from, int $until, ?int $codgas = null): array
+    {
+        if ($from > $until) {
+            return [];
+        }
+
+        $stationFilter = $codgas !== null ? ' AND d.codgas = ?' : '';
+        $params = $codgas !== null ? [$from, $until, $codgas] : [$from, $until];
+        $query = "
+            SELECT d.fchtrn AS fecha,
+                   CASE
+                       WHEN d.hratrn < 600 THEN 1
+                       WHEN d.hratrn < 1400 THEN 2
+                       WHEN d.hratrn < 2200 THEN 3
+                       ELSE 4
+                   END AS turno,
+                   SUM(d.mto) AS monto
+            FROM [SG12].[dbo].[Despachos] AS d
+            WHERE d.fchtrn BETWEEN ? AND ?
+              AND d.tiptrn = 0
+              AND d.mto > 0
+              {$stationFilter}
+            GROUP BY d.fchtrn,
+                     CASE
+                         WHEN d.hratrn < 600 THEN 1
+                         WHEN d.hratrn < 1400 THEN 2
+                         WHEN d.hratrn < 2200 THEN 3
+                         ELSE 4
+                     END
+            ORDER BY d.fchtrn, turno;
+        ";
+
+        return $this->sql->select($query, $params) ?: [];
+    }
+
+    /**
      * Dashboard crédito/débito: monto, volumen y participación acumulada por cliente.
      *
      * @param int                         $from    Fecha inicial de corte (entero de fecha).

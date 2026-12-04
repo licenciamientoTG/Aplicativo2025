@@ -1721,6 +1721,86 @@ class Operations{
 
     }
 
+    public function cash_sales(): void {
+        if (!authorized(37)) {
+            http_response_code(403);
+            echo 'No tienes permiso para acceder a esta sección';
+            return;
+        }
+
+        $stations = array_values(array_filter(
+            $this->gasolinerasModel->get_active_stations() ?: [],
+            static fn(array $station): bool => (int)$station['cod'] > 0
+        ));
+        $year = (string)($_GET['year'] ?? date('Y'));
+        if (!preg_match('/^\d{4}$/', $year) || (int)$year < 2000 || (int)$year > 2100) {
+            $year = date('Y');
+        }
+        $firstDay = DateTimeImmutable::createFromFormat('!Y-m-d', $year . '-01-01');
+        $lastDay = DateTimeImmutable::createFromFormat('!Y-m-d', $year . '-12-31');
+        $weekDate = (string)($_GET['week'] ?? date('Y-m-d'));
+        $parsedWeekDate = DateTimeImmutable::createFromFormat('!Y-m-d', $weekDate);
+        if (!$parsedWeekDate || $parsedWeekDate->format('Y-m-d') !== $weekDate
+            || $parsedWeekDate->format('Y') !== $year) {
+            $parsedWeekDate = $firstDay;
+            $weekDate = $parsedWeekDate->format('Y-m-d');
+        }
+        $weekStart = $parsedWeekDate->modify('monday this week');
+        $weekEnd = $weekStart->modify('+6 days');
+        $from = min($firstDay, $weekStart);
+        $until = max($lastDay, $weekEnd);
+
+        $selectedStation = filter_var($_GET['codgas'] ?? '0', FILTER_VALIDATE_INT);
+        $stationCodes = array_map(static fn(array $station): int => (int)$station['cod'], $stations);
+        if ($selectedStation === false || ($selectedStation !== 0 && !in_array($selectedStation, $stationCodes, true))) {
+            $selectedStation = 0;
+        }
+
+        $rows = $this->despachosModel->get_cash_sales_by_day_turn(
+            dateToInt($from->format('Y-m-d')),
+            dateToInt($until->format('Y-m-d')),
+            $selectedStation === 0 ? null : $selectedStation
+        );
+        $daily = [];
+        $monthly = array_fill(1, 12, array_fill(1, 4, 0.0));
+        foreach ($rows as $row) {
+            $date = (new DateTimeImmutable('1900-01-01'))->modify('+' . ((int)$row['fecha'] - 1) . ' days')->format('Y-m-d');
+            $turn = (int)$row['turno'];
+            $amount = (float)$row['monto'];
+            $daily[$date][$turn] = ($daily[$date][$turn] ?? 0.0) + $amount;
+            if (substr($date, 0, 4) === $year) {
+                $monthNumber = (int)substr($date, 5, 2);
+                $monthly[$monthNumber][$turn] += $amount;
+            }
+        }
+        $weekDays = [];
+        $weekdayNames = [1 => 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+        for ($day = $weekStart; $day <= $weekEnd; $day = $day->modify('+1 day')) {
+            $date = $day->format('Y-m-d');
+            $weekDays[] = [
+                'date' => $date,
+                'label' => $weekdayNames[(int)$day->format('N')] . ' ' . $day->format('d/m'),
+                'amounts' => array_map(static fn(int $turn): float => $daily[$date][$turn] ?? 0.0, [1, 2, 3, 4]),
+            ];
+        }
+        $monthlyRows = [];
+        $monthNames = [1 => 'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+        foreach ($monthly as $monthNumber => $turns) {
+            $monthlyRows[] = ['label' => $monthNames[$monthNumber], 'amounts' => array_values($turns)];
+        }
+        $stationLabel = 'Total';
+        foreach ($stations as $station) {
+            if ((int)$station['cod'] === $selectedStation) {
+                $stationLabel = $station['abr'];
+                break;
+            }
+        }
+        echo $this->twig->render($this->route . 'reports/cash_sales.html', compact(
+            'stations', 'year', 'weekDate', 'weekStart', 'weekEnd', 'selectedStation',
+            'stationLabel', 'weekDays', 'monthlyRows'
+        ));
+    }
+
     function product_inventory(): void {
         $stations = $this->gasolinerasModel->get_active_stations();
         $codgas = isset($_GET['codgas']) ? (int)$_GET['codgas'] : 0;
