@@ -256,7 +256,7 @@ class ClientesModel extends Model{
         // así que se consultan por separado y se unen en PHP.
         // Despachos: #vx se materializa aparte y se usa con EXISTS. Con el CTE + LEFT JOIN ... OR vx.nrotrn IS NOT NULL
         // el optimizador no podía usar índices en Despachos: en débito (tipval 4) la consulta pasaba de 400 s con
-        // paralelismo 16 (2026-12-04), tanto en nivel de compatibilidad 110 como en 150. Con tabla temporal: ~5 s.
+        // paralelismo 16 (2026-12-04, medido con SG12 ya en nivel de compatibilidad 150). Con tabla temporal: ~5 s.
         $qd = "SET NOCOUNT ON;
                 DECLARE @d int = ?, @h int = ?, @cli int = ?, @emp int = ?;
                 DROP TABLE IF EXISTS #vx;
