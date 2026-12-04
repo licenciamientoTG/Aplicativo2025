@@ -2975,6 +2975,7 @@ class DespachosModel extends Model
                          WHEN d.hratrn < 2200 THEN 3
                          ELSE 4
                      END
+            OPTION (RECOMPILE);
         ";
 
         return $this->sql->select($query, $params) ?: [];
@@ -3007,7 +3008,8 @@ class DespachosModel extends Model
               AND d.tiptrn = 0
               AND d.mto > 0
               {$stationFilter}
-            GROUP BY {$monthExpression}, {$turnExpression};
+            GROUP BY {$monthExpression}, {$turnExpression}
+            OPTION (RECOMPILE);
         ";
 
         return $this->sql->select($query, $params) ?: [];
