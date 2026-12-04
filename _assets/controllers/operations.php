@@ -1753,22 +1753,21 @@ class Operations{
         $monthStart = DateTimeImmutable::createFromFormat('!Y-n-j', $year . '-' . $month . '-1');
         $monthEnd = $monthStart->modify('last day of this month');
         $dayCount = (int)$monthEnd->format('j');
-        $monthly = array_fill(1, 12, array_fill(1, 4, 0.0));
         $daily = [];
         $weekTables = [];
         $chartLabels = [];
         $chartValues = [];
+        $weekdayLabels = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
+        $weekdayTotals = array_fill(1, 7, 0.0);
         $monthTotal = 0.0;
         $averagePerDay = 0.0;
         $peakDay = ['label' => '—', 'amount' => 0.0];
         $topTurn = ['label' => '—', 'amount' => 0.0, 'share' => 0.0];
 
         if ($consulted) {
-            $yearStart = DateTimeImmutable::createFromFormat('!Y-m-d', $year . '-01-01');
-            $yearEnd = DateTimeImmutable::createFromFormat('!Y-m-d', $year . '-12-31');
             $rows = $this->despachosModel->get_cash_sales_by_day_turn(
-                dateToInt($yearStart->format('Y-m-d')),
-                dateToInt($yearEnd->format('Y-m-d')),
+                dateToInt($monthStart->format('Y-m-d')),
+                dateToInt($monthEnd->format('Y-m-d')),
                 $selectedStation === 0 ? null : $selectedStation
             );
             foreach ($rows as $row) {
@@ -1776,8 +1775,6 @@ class Operations{
                 $turn = (int)$row['turno'];
                 $amount = (float)$row['monto'];
                 $daily[$date][$turn] = ($daily[$date][$turn] ?? 0.0) + $amount;
-                $monthNumber = (int)substr($date, 5, 2);
-                $monthly[$monthNumber][$turn] += $amount;
             }
 
             $turnTotals = array_fill(1, 4, 0.0);
@@ -1804,6 +1801,7 @@ class Operations{
                 $monthTotal += $dayTotal;
                 $chartLabels[] = $day->format('d');
                 $chartValues[] = $dayTotal;
+                $weekdayTotals[(int)$day->format('N')] += $dayTotal;
                 if ($dayTotal > $peakDay['amount']) {
                     $peakDay = ['label' => $weekdayNames[(int)$day->format('N')] . ' ' . $day->format('d/m'), 'amount' => $dayTotal];
                 }
@@ -1820,10 +1818,6 @@ class Operations{
                 ];
             }
         }
-        $monthlyRows = [];
-        foreach ($monthly as $monthNumber => $turns) {
-            $monthlyRows[] = ['label' => $monthNames[$monthNumber], 'amounts' => array_values($turns)];
-        }
         $stationLabel = 'Total';
         foreach ($stations as $station) {
             if ((int)$station['cod'] === $selectedStation) {
@@ -1833,9 +1827,59 @@ class Operations{
         }
         echo $this->twig->render($this->route . 'reports/cash_sales.html', compact(
             'stations', 'year', 'month', 'monthName', 'consulted', 'selectedStation',
-            'stationLabel', 'weekTables', 'monthlyRows', 'monthTotal', 'averagePerDay',
-            'peakDay', 'topTurn', 'chartLabels', 'chartValues'
+            'stationLabel', 'weekTables', 'monthTotal', 'averagePerDay',
+            'peakDay', 'topTurn', 'chartLabels', 'chartValues', 'weekdayLabels', 'weekdayTotals'
         ));
+    }
+
+    public function cash_sales_annual_table(): void {
+        if (!authorized(37)) {
+            http_response_code(403);
+            json_output(['success' => false, 'message' => 'Sin autorización.']);
+            return;
+        }
+
+        $year = filter_var($_GET['year'] ?? null, FILTER_VALIDATE_INT);
+        if ($year === false || $year < 2000 || $year > 2100) {
+            http_response_code(400);
+            json_output(['success' => false, 'message' => 'Año inválido.']);
+            return;
+        }
+        $stations = array_values(array_filter(
+            $this->gasolinerasModel->get_active_stations() ?: [],
+            static fn(array $station): bool => (int)$station['cod'] > 0
+        ));
+        $codgas = filter_var($_GET['codgas'] ?? '0', FILTER_VALIDATE_INT);
+        $stationCodes = array_map(static fn(array $station): int => (int)$station['cod'], $stations);
+        if ($codgas === false || ($codgas !== 0 && !in_array($codgas, $stationCodes, true))) {
+            http_response_code(400);
+            json_output(['success' => false, 'message' => 'Estación inválida.']);
+            return;
+        }
+
+        $yearStart = DateTimeImmutable::createFromFormat('!Y-m-d', $year . '-01-01');
+        $yearEnd = DateTimeImmutable::createFromFormat('!Y-m-d', $year . '-12-31');
+        $rows = $this->despachosModel->get_cash_sales_by_day_turn(
+            dateToInt($yearStart->format('Y-m-d')),
+            dateToInt($yearEnd->format('Y-m-d')),
+            $codgas === 0 ? null : $codgas
+        );
+        $monthly = array_fill(1, 12, array_fill(1, 4, 0.0));
+        foreach ($rows as $row) {
+            $monthNumber = (int)substr(intToDate((int)$row['fecha']), 5, 2);
+            $monthly[$monthNumber][(int)$row['turno']] += (float)$row['monto'];
+        }
+
+        $monthNames = [1 => 'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+        $monthlyRows = [];
+        $turnTotals = array_fill(1, 4, 0.0);
+        foreach ($monthly as $monthNumber => $turns) {
+            foreach ($turns as $turn => $amount) {
+                $turnTotals[$turn] += $amount;
+            }
+            $monthlyRows[] = ['label' => $monthNames[$monthNumber], 'amounts' => array_values($turns)];
+        }
+        json_output(['success' => true, 'months' => $monthlyRows, 'turns' => array_values($turnTotals), 'total' => array_sum($turnTotals)]);
     }
 
     function product_inventory(): void {

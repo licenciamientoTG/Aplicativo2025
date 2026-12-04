@@ -6,7 +6,7 @@
   .cash-sales { --cs-ink:#18334b; --cs-muted:#687c8d; --cs-line:#dce6ed; --cs-blue:#187fc1; --cs-cyan:#31a7be; color:var(--cs-ink); }
   .cash-sales .cs-hero { background:linear-gradient(112deg,#123b5d,#176e94); color:#fff; border-radius:1rem; padding:1.5rem 1.75rem; position:relative; overflow:hidden; }
   .cash-sales .cs-hero::after { content:""; position:absolute; width:19rem; height:19rem; border:1px solid rgba(255,255,255,.16); border-radius:50%; right:-5rem; top:-12rem; box-shadow:0 0 0 2.4rem rgba(255,255,255,.035),0 0 0 4.8rem rgba(255,255,255,.025); pointer-events:none; }
-  .cash-sales .cs-hero h1 { font-size:clamp(1.5rem,3vw,2.15rem); font-weight:650; letter-spacing:-.025em; margin:0; }
+  .cash-sales .cs-hero h1 { color:#fff!important; font-size:clamp(1.5rem,3vw,2.15rem); font-weight:650; letter-spacing:-.025em; margin:0; }
   .cash-sales .cs-hero p { color:rgba(255,255,255,.78); margin:.45rem 0 0; max-width:42rem; }
   .cash-sales .cs-surface { background:#fff; border:1px solid var(--cs-line); border-radius:.85rem; box-shadow:0 8px 28px rgba(22,54,79,.055); }
   .cash-sales .cs-filter { border-top:3px solid var(--cs-cyan); }
@@ -34,6 +34,10 @@
   .cash-sales .cs-week { border-left:3px solid var(--cs-cyan); }
   .cash-sales .cs-week-heading { align-items:baseline; display:flex; flex-wrap:wrap; gap:.5rem 1rem; justify-content:space-between; }
   .cash-sales .cs-week-total { color:#146e9f; font-size:1.1rem; font-variant-numeric:tabular-nums; font-weight:700; }
+  .cash-sales .nav-tabs { border-bottom:1px solid var(--cs-line); gap:.35rem; }
+  .cash-sales .nav-tabs .nav-link { border:0; border-bottom:3px solid transparent; color:#587186; font-weight:600; padding:.8rem 1rem; }
+  .cash-sales .nav-tabs .nav-link.active { background:transparent; border-bottom-color:var(--cs-cyan); color:#155c85; }
+  .cash-sales .cs-annual-progress { max-width:32rem; }
   .cash-sales .cs-total-row th { color:#17668e; }
   .cash-sales .cs-empty { background:#f7fafc; border:1px dashed #c8d8e2; border-radius:.8rem; color:#526b7f; padding:2rem; text-align:center; }
   .cash-sales .cs-focus:focus-visible, .cash-sales button:focus-visible, .cash-sales input:focus-visible, .cash-sales select:focus-visible { outline:3px solid #5bbbe2; outline-offset:2px; }
@@ -101,11 +105,16 @@
       <div class="col-12 col-sm-6 col-xl-3"><article class="cs-surface cs-kpi p-3 h-100"><div class="cs-kpi-label">Turno con más ventas</div><div class="cs-kpi-value">{{ topTurn.label }} <span class="fs-6 fw-normal">· {{ topTurn.share|number_format(1, '.', ',') }}%</span></div><div class="cs-kpi-meta">${{ topTurn.amount|number_format(2, '.', ',') }} en el mes</div></article></div>
     </section>
 
-    <section class="cs-surface p-3 p-lg-4 mb-4" aria-labelledby="daily-chart-title">
-      <div class="mb-3"><h2 id="daily-chart-title" class="cs-section-title mb-1">Ventas por día</h2><div class="cs-section-note">Importe diario de {{ monthName }}; los días sin ventas se muestran en cero.</div></div>
-      <div class="cs-chart"><canvas id="cash-sales-daily-chart" role="img" aria-label="Gráfica de ventas de efectivo por día"></canvas></div>
-      <p class="visually-hidden">La gráfica presenta {{ chartValues|length }} días del mes seleccionado.</p>
-    </section>
+    <ul class="nav nav-tabs mb-4" id="cash-sales-tabs" role="tablist" aria-label="Vistas de ventas de efectivo">
+      <li class="nav-item" role="presentation"><button class="nav-link active" id="monthly-detail-tab" data-bs-toggle="tab" data-bs-target="#monthly-detail-panel" type="button" role="tab" aria-controls="monthly-detail-panel" aria-selected="true">Detalle del mes</button></li>
+      <li class="nav-item" role="presentation"><button class="nav-link" id="annual-tab" data-bs-toggle="tab" data-bs-target="#annual-panel" type="button" role="tab" aria-controls="annual-panel" aria-selected="false">Comparativo anual</button></li>
+    </ul>
+    <div class="tab-content">
+      <div class="tab-pane fade show active" id="monthly-detail-panel" role="tabpanel" aria-labelledby="monthly-detail-tab" tabindex="0">
+        <section class="row g-3 mb-4" aria-label="Tendencias diarias del mes">
+          <div class="col-12 col-xl-7"><article class="cs-surface p-3 p-lg-4 h-100" aria-labelledby="daily-chart-title"><div class="mb-3"><h2 id="daily-chart-title" class="cs-section-title mb-1">Ventas por fecha</h2><div class="cs-section-note">Importe de cada día de {{ monthName }}.</div></div><div class="cs-chart"><canvas id="cash-sales-daily-chart" role="img" aria-label="Gráfica de ventas de efectivo por fecha"></canvas></div><p class="visually-hidden">La gráfica presenta {{ chartValues|length }} días del mes seleccionado.</p></article></div>
+          <div class="col-12 col-xl-5"><article class="cs-surface p-3 p-lg-4 h-100" aria-labelledby="weekday-chart-title"><div class="mb-3"><h2 id="weekday-chart-title" class="cs-section-title mb-1">Ventas por día de la semana</h2><div class="cs-section-note">Suma todos los lunes entre sí, todos los martes y así sucesivamente.</div></div><div class="cs-chart"><canvas id="cash-sales-weekday-chart" role="img" aria-label="Ventas acumuladas por día de la semana"></canvas></div></article></div>
+        </section>
 
     <section class="mb-4" aria-labelledby="weekly-tables-title">
       <div class="mb-3"><h2 id="weekly-tables-title" class="cs-section-title mb-1">Detalle por semana</h2><div class="cs-section-note">Cada semana incluye solo los días que pertenecen al mes seleccionado.</div></div>
@@ -130,17 +139,16 @@
       </div>
     </section>
 
-    <section class="cs-surface p-3 p-lg-4 mb-4" aria-labelledby="monthly-title">
-      <div class="d-flex flex-wrap justify-content-between align-items-end gap-2 mb-3"><div><h2 class="cs-section-title mb-1" id="monthly-title">Comparativo anual por mes</h2><div class="cs-section-note">Ventas de efectivo por turno · {{ year }}</div></div><div class="cs-week-total">Total anual: ${{ monthlyRows|reduce((sum, row) => sum + row.amounts|reduce((subtotal, amount) => subtotal + amount, 0), 0)|number_format(2, '.', ',') }}</div></div>
-      <div class="cs-table-wrap">
-        <table class="table table-sm table-bordered table-hover align-middle">
-          <caption class="visually-hidden">Comparativo mensual de ventas de efectivo por turno para {{ stationLabel }} en {{ year }}</caption>
-          <thead><tr><th scope="col">Mes</th><th scope="col">T1<span class="cs-time">00:00–05:59</span></th><th scope="col">T2<span class="cs-time">06:00–13:59</span></th><th scope="col">T3<span class="cs-time">14:00–21:59</span></th><th scope="col">T4<span class="cs-time">22:00–23:59</span></th><th scope="col">Total mensual</th></tr></thead>
-          <tbody>{% for monthRow in monthlyRows %}{% set monthTotal = monthRow.amounts|reduce((sum, amount) => sum + amount, 0) %}<tr><th scope="row">{{ monthRow.label }}</th>{% for amount in monthRow.amounts %}<td>${{ amount|number_format(2, '.', ',') }}</td>{% endfor %}<td class="fw-semibold">${{ monthTotal|number_format(2, '.', ',') }}</td></tr>{% endfor %}</tbody>
-          <tfoot><tr class="cs-total-row"><th scope="row">Total anual</th>{% for turn in 1..4 %}<td>${{ monthlyRows|reduce((sum, row) => sum + row.amounts[turn - 1], 0)|number_format(2, '.', ',') }}</td>{% endfor %}<td>${{ monthlyRows|reduce((sum, row) => sum + row.amounts|reduce((subtotal, amount) => subtotal + amount, 0), 0)|number_format(2, '.', ',') }}</td></tr></tfoot>
-        </table>
       </div>
-    </section>
+      <div class="tab-pane fade" id="annual-panel" role="tabpanel" aria-labelledby="annual-tab" tabindex="0">
+        <section class="cs-surface p-3 p-lg-4" aria-labelledby="annual-title">
+          <div class="d-flex flex-wrap justify-content-between align-items-end gap-2 mb-3"><div><h2 class="cs-section-title mb-1" id="annual-title">Comparativo anual por mes</h2><div class="cs-section-note">Ventas de efectivo por turno · {{ year }} · {{ stationLabel }}</div></div><div id="annual-total" class="cs-week-total"></div></div>
+          <div id="annual-loading" class="cs-loading cs-annual-progress mb-3" role="status" aria-live="polite" hidden><div class="d-flex align-items-center gap-2 mb-2"><span class="spinner-border spinner-border-sm" aria-hidden="true"></span><span>Consultando el comparativo anual…</span></div><progress class="cs-progress" aria-label="Consulta anual en curso"></progress></div>
+          <div id="annual-error" class="alert alert-danger" role="alert" hidden></div>
+          <div id="annual-table-content" class="cs-table-wrap"><div class="cs-empty">Abre esta pestaña para cargar el comparativo anual.</div></div>
+        </section>
+      </div>
+    </div>
   {% endif %}
 </main>
 {% if consulted %}<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>{% endif %}
@@ -157,36 +165,93 @@
   });
 
   {% if consulted %}
-  const canvas = document.getElementById('cash-sales-daily-chart');
-  if (canvas && window.Chart) {
+  const numberFormat = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
+  const createDailyChart = (canvasId, labels, values, horizontal = false) => {
+    const canvas = document.getElementById(canvasId);
+    if (!canvas || !window.Chart) return;
     new Chart(canvas, {
       type: 'bar',
-      data: {
-        labels: {{ chartLabels|json_encode|raw }},
-        datasets: [{
-          label: 'Venta diaria',
-          data: {{ chartValues|json_encode|raw }},
-          backgroundColor: 'rgba(24,127,193,.78)',
-          borderColor: '#176f9f',
-          borderWidth: 1,
-          borderRadius: 4,
-          maxBarThickness: 26
-        }]
-      },
+      data: { labels, datasets: [{ label: 'Venta', data: values, backgroundColor: 'rgba(24,127,193,.78)', borderColor: '#176f9f', borderWidth: 1, borderRadius: 4, maxBarThickness: 26 }] },
       options: {
+        indexAxis: horizontal ? 'y' : 'x',
         maintainAspectRatio: false,
         responsive: true,
-        plugins: {
-          legend: { display: false },
-          tooltip: { callbacks: { label: context => new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(context.raw) } }
-        },
+        plugins: { legend: { display: false }, tooltip: { callbacks: { label: context => numberFormat.format(context.raw) } } },
         scales: {
-          x: { title: { display: true, text: 'Día del mes' }, grid: { display: false } },
-          y: { beginAtZero: true, ticks: { callback: value => '$' + new Intl.NumberFormat('es-MX', { notation: 'compact', maximumFractionDigits: 1 }).format(value) } }
+          x: { beginAtZero: horizontal, title: { display: true, text: horizontal ? 'Importe acumulado' : 'Día del mes' }, ticks: { callback: value => horizontal ? numberFormat.format(value) : (labels[value] ?? value) }, grid: { display: horizontal } },
+          y: { beginAtZero: !horizontal, title: { display: !horizontal, text: 'Importe' }, ticks: { callback: value => horizontal ? (labels[value] ?? value) : '$' + new Intl.NumberFormat('es-MX', { notation: 'compact', maximumFractionDigits: 1 }).format(value) }, grid: { display: !horizontal } }
         }
       }
     });
-  }
+  };
+  createDailyChart('cash-sales-daily-chart', {{ chartLabels|json_encode|raw }}, {{ chartValues|json_encode|raw }});
+  createDailyChart('cash-sales-weekday-chart', {{ weekdayLabels|json_encode|raw }}, {{ weekdayTotals|json_encode|raw }}, true);
+
+  const annualTab = document.getElementById('annual-tab');
+  const annualLoading = document.getElementById('annual-loading');
+  const annualError = document.getElementById('annual-error');
+  const annualContent = document.getElementById('annual-table-content');
+  const annualTotal = document.getElementById('annual-total');
+  let annualLoaded = false;
+  let annualBusy = false;
+  const renderAnnualTable = payload => {
+    const table = document.createElement('table');
+    table.className = 'table table-sm table-bordered table-hover align-middle';
+    const caption = document.createElement('caption');
+    caption.className = 'visually-hidden';
+    caption.textContent = `Comparativo anual de ventas por turno para {{ stationLabel|e('js') }} en {{ year|e('js') }}`;
+    table.append(caption);
+    const labels = ['Mes', 'T1 00:00–05:59', 'T2 06:00–13:59', 'T3 14:00–21:59', 'T4 22:00–23:59', 'Total mensual'];
+    const thead = document.createElement('thead');
+    const headRow = document.createElement('tr');
+    labels.forEach((label, index) => { const th = document.createElement('th'); th.scope = 'col'; th.textContent = label; headRow.append(th); });
+    thead.append(headRow);
+    const tbody = document.createElement('tbody');
+    payload.months.forEach(monthRow => {
+      const tr = document.createElement('tr');
+      const month = document.createElement('th'); month.scope = 'row'; month.textContent = monthRow.label; tr.append(month);
+      let rowTotal = 0;
+      monthRow.amounts.forEach(amount => { rowTotal += Number(amount); const td = document.createElement('td'); td.textContent = numberFormat.format(Number(amount)); tr.append(td); });
+      const totalCell = document.createElement('td'); totalCell.className = 'fw-semibold'; totalCell.textContent = numberFormat.format(rowTotal); tr.append(totalCell);
+      tbody.append(tr);
+    });
+    const tfoot = document.createElement('tfoot');
+    const totalRow = document.createElement('tr'); totalRow.className = 'cs-total-row';
+    const title = document.createElement('th'); title.scope = 'row'; title.textContent = 'Total anual'; totalRow.append(title);
+    payload.turns.forEach(amount => { const td = document.createElement('td'); td.textContent = numberFormat.format(Number(amount)); totalRow.append(td); });
+    const total = document.createElement('td'); total.textContent = numberFormat.format(Number(payload.total)); totalRow.append(total);
+    tfoot.append(totalRow);
+    table.append(thead, tbody, tfoot);
+    annualContent.replaceChildren(table);
+    annualTotal.textContent = 'Total anual: ' + numberFormat.format(Number(payload.total));
+  };
+  const loadAnnual = async () => {
+    if (annualLoaded || annualBusy) return;
+    annualBusy = true;
+    annualLoading.hidden = false;
+    annualError.hidden = true;
+    annualTab.setAttribute('aria-busy', 'true');
+    try {
+      const params = new URLSearchParams({ year: '{{ year|e('js') }}', codgas: '{{ selectedStation }}' });
+      const response = await fetch('/operations/cash_sales_annual_table?' + params.toString(), { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
+      const payload = await response.json();
+      if (!response.ok || !payload.success) throw new Error(payload.message || 'No se pudo cargar el comparativo anual.');
+      renderAnnualTable(payload);
+      annualLoaded = true;
+    } catch (error) {
+      annualError.textContent = error.message || 'No se pudo cargar el comparativo anual.';
+      annualError.hidden = false;
+      const retry = document.createElement('button');
+      retry.type = 'button'; retry.className = 'btn btn-outline-danger btn-sm ms-2'; retry.textContent = 'Reintentar';
+      retry.addEventListener('click', loadAnnual);
+      annualError.append(retry);
+    } finally {
+      annualBusy = false;
+      annualLoading.hidden = true;
+      annualTab.removeAttribute('aria-busy');
+    }
+  };
+  annualTab?.addEventListener('shown.bs.tab', loadAnnual);
   {% endif %}
 })();
 </script>
