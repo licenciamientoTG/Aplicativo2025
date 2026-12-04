@@ -74,7 +74,7 @@ proceso en cada corrida; `manual_sin` bloquea al automático.
 
 ### Reglas del planeador (`ComprasLigue::planear`, clase pura con `tests/ComprasLigueTest.php`)
 
-- Solo **agrega** enlaces; nunca quita ni cambia. Una factura con algún enlace manual y una remisión ligada a mano no reciben nada automático.
+- Solo **agrega** enlaces; nunca quita ni cambia. Una factura que un usuario tocó (algún enlace manual o algún par quitado) y una remisión ligada a mano o descartada no reciben nada automático, hasta que la factura se «devuelva al automático».
 - Para cada factura (tipo I de combustible), candidatas = remisiones de su estación (más las del mismo RP si es MGC) con correo en
   `[fecha − 7 d, fecha + 21 d]`; las ya ligadas a esa factura cuentan en el cruce (una libre con otro BOL no se agrega: no se adivina).
   Un par `quitada` ni se liga ni cuenta como candidata de esa factura.
@@ -95,7 +95,7 @@ Tras escribir, retira las marcas `varias`/`disputada` que ya no aplican.
   cálculo anterior. Una factura muestra la carta porte (o lo ligado a mano) como principal; la ambigüedad («varias candidatas») ya no se ve en la
   fila: se ve en el panel.
 - Con permiso 113 y el SQL corrido, cada fila trae un botón: **selector** con las remisiones de la estación en la ventana (o todas las estaciones y
-  ±45 días): marcar = ligar a mano, desmarcar = quitar (el par queda bloqueado), «Devolver al automático» borra lo manual y lo quitado de esa factura.
+  ±45 días), más lo que la factura ya tiene ligado aunque caiga fuera: marcar = ligar a mano, desmarcar = quitar (el par queda bloqueado; solo se quita lo que el selector mostró), «Devolver al automático» borra lo manual y lo quitado de esa factura. Guardar es todo o nada.
 - El botón «Remisiones sin factura» pasó a **«Remisiones por ligar»**: remisiones desde `DESDE` sin factura, con chips por causa (leída sin factura,
   varias candidatas, disputada, por revisar, sin leer, otro documento, descartada). «Otro documento» y «descartada» vienen ocultas (son ~300 tiras,
   capturas e incrementos que nunca ligan). Con permiso 113 se puede **descartar** una remisión o quitar el descarte.
@@ -119,5 +119,6 @@ quedan «sin remisión», que es lo correcto. Una remisión disputada de verdad.
 3. Llaves débiles nunca comparten ni se agregan a una remisión ya ligada; dos facturas solo con llave débil → ninguna se liga.
 4. Una factura con ligue automático previo solo recibe remisiones **adicionales**; si el lector mejora y el cruce apuntaría a otra, no cambia solo (se corrige a mano).
 5. Desligar bloquea el **par** remisión–factura, no la remisión (la remisión puede ligar a otra factura). «Descartar» sí bloquea la remisión completa.
-6. Frecuencia cada 15 minutos, sin correo de alerta en la primera versión (solo log y panel).
-7. Desde el panel no se puede «ligar a una factura»: se liga desde la fila de la factura (el panel solo descarta / quita el descarte).
+6. Frecuencia cada 15 minutos, sin correo de alerta en la primera versión (solo log y panel). Por default mira como máximo 90 días atrás (`--desde` explícito para rellenos).
+7. Una factura tocada por un usuario queda bloqueada para el automático (aunque solo haya desmarcado una remisión): hay que «devolverla al automático» para que reciba más.
+8. Desde el panel no se puede «ligar a una factura»: se liga desde la fila de la factura (el panel solo descarta / quita el descarte).
