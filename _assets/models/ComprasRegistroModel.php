@@ -296,6 +296,15 @@ class ComprasRegistroModel extends Model
         return $this->enriquecer($rows);
     }
 
+    /**
+     * Facturas de combustible del rango para el proceso de ligue (sin renglones manuales ni filtros).
+     * @return array|false
+     */
+    public function facturasParaLigar(string $desde, string $hasta)
+    {
+        return $this->listarFacturas($desde, $hasta, []);
+    }
+
     // OJO: el join con documentosC va como LEFT HASH JOIN. documentosC no tiene índice por satuid; sin la
     // pista, con la configuración de sesión de PDO (ARITHABORT OFF) SQL Server elige un nested loop que
     // reevalúa el DISTINCT por cada factura (190 M lecturas lógicas, minutos) y el F5 se cuelga.
