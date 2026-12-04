@@ -113,7 +113,7 @@
       <div class="tab-pane fade show active" id="monthly-detail-panel" role="tabpanel" aria-labelledby="monthly-detail-tab" tabindex="0">
         <section class="row g-3 mb-4" aria-label="Tendencias diarias del mes">
           <div class="col-12 col-xl-7"><article class="cs-surface p-3 p-lg-4 h-100" aria-labelledby="daily-chart-title"><div class="mb-3"><h2 id="daily-chart-title" class="cs-section-title mb-1">Ventas por fecha</h2><div class="cs-section-note">Importe de cada día de {{ monthName }}.</div></div><div class="cs-chart"><canvas id="cash-sales-daily-chart" role="img" aria-label="Gráfica de ventas de efectivo por fecha"></canvas></div><p class="visually-hidden">La gráfica presenta {{ chartValues|length }} días del mes seleccionado.</p></article></div>
-          <div class="col-12 col-xl-5"><article class="cs-surface p-3 p-lg-4 h-100" aria-labelledby="weekday-chart-title"><div class="mb-3"><h2 id="weekday-chart-title" class="cs-section-title mb-1">Ventas por día de la semana</h2><div class="cs-section-note">Suma todos los lunes entre sí, todos los martes y así sucesivamente.</div></div><div class="cs-chart"><canvas id="cash-sales-weekday-chart" role="img" aria-label="Ventas acumuladas por día de la semana"></canvas></div></article></div>
+          <div class="col-12 col-xl-5"><article class="cs-surface p-3 p-lg-4 h-100" aria-labelledby="weekday-chart-title"><div class="mb-3"><h2 id="weekday-chart-title" class="cs-section-title mb-1">Ventas por día de la semana</h2><div class="cs-section-note">Cada barra representa una fecha. Los colores separan las semanas para comparar lunes con lunes sin sumarlos.</div></div><div class="cs-chart"><canvas id="cash-sales-weekday-chart" role="img" aria-label="Ventas independientes por día de la semana, separadas por semana"></canvas></div></article></div>
         </section>
 
     <section class="mb-4" aria-labelledby="weekly-tables-title">
@@ -178,14 +178,43 @@
         responsive: true,
         plugins: { legend: { display: false }, tooltip: { callbacks: { label: context => numberFormat.format(context.raw) } } },
         scales: {
-          x: { beginAtZero: horizontal, title: { display: true, text: horizontal ? 'Importe acumulado' : 'Día del mes' }, ticks: { callback: value => horizontal ? numberFormat.format(value) : (labels[value] ?? value) }, grid: { display: horizontal } },
+          x: { beginAtZero: horizontal, title: { display: true, text: horizontal ? 'Importe por fecha (MXN)' : 'Día del mes' }, ticks: { callback: value => horizontal ? numberFormat.format(value) : (labels[value] ?? value) }, grid: { display: horizontal } },
           y: { beginAtZero: !horizontal, title: { display: !horizontal, text: 'Importe' }, ticks: { callback: value => horizontal ? (labels[value] ?? value) : '$' + new Intl.NumberFormat('es-MX', { notation: 'compact', maximumFractionDigits: 1 }).format(value) }, grid: { display: !horizontal } }
         }
       }
     });
   };
   createDailyChart('cash-sales-daily-chart', {{ chartLabels|json_encode|raw }}, {{ chartValues|json_encode|raw }});
-  createDailyChart('cash-sales-weekday-chart', {{ weekdayLabels|json_encode|raw }}, {{ weekdayTotals|json_encode|raw }}, true);
+  const weekdayCanvas = document.getElementById('cash-sales-weekday-chart');
+  const weekColors = ['#187fc1', '#35a6a0', '#c48b35', '#765ba8', '#cf6c61'];
+  if (weekdayCanvas && window.Chart) {
+    new Chart(weekdayCanvas, {
+      type: 'bar',
+      data: {
+        labels: {{ weekdayLabels|json_encode|raw }},
+        datasets: {{ weekdaySeries|json_encode|raw }}.map((week, index) => ({
+          label: week.label,
+          data: week.values,
+          backgroundColor: weekColors[index % weekColors.length],
+          borderRadius: 3,
+          maxBarThickness: 16
+        }))
+      },
+      options: {
+        indexAxis: 'y',
+        maintainAspectRatio: false,
+        responsive: true,
+        plugins: {
+          legend: { display: true, position: 'bottom' },
+          tooltip: { callbacks: { label: context => `${context.dataset.label}: ${numberFormat.format(context.raw ?? 0)}` } }
+        },
+        scales: {
+          x: { beginAtZero: true, title: { display: true, text: 'Importe por fecha · MXN' }, ticks: { callback: value => new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN', notation: 'compact', maximumFractionDigits: 1 }).format(value) } },
+          y: { ticks: { callback: value => {{ weekdayLabels|json_encode|raw }}[value] ?? value } }
+        }
+      }
+    });
+  }
 
   const annualTab = document.getElementById('annual-tab');
   const annualLoading = document.getElementById('annual-loading');
