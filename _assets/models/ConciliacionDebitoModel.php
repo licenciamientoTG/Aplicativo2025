@@ -139,6 +139,9 @@ class ConciliacionDebitoModel extends Model {
             $aplicado[(int)$r['nro']] = (float)$r['aplicado'];
         }
         // Cobros prepago de FUERA del rango (p. ej. emitido el 30/09, cobrado el 01/10) aplicados a estas facturas.
+        // IN (lista) y no BETWEEN min AND max: el rango abarca varias series de factura y traía ~240 mil filas a PHP
+        // cuando solo se usan estas ~2 mil facturas (de 9–14 s a unos 3 s).
+        $lista = implode(',', array_unique($nros));
         $fuera = [];
         $query = "
             SET NOCOUNT ON;
@@ -147,13 +150,13 @@ class ConciliacionDebitoModel extends Model {
               FROM SG12.dbo.DocumentosA a WITH (NOLOCK)
               JOIN SG12.dbo.DocumentosC c WITH (NOLOCK) ON c.nro = a.nro AND c.codgas = a.codgas AND c.tip = a.tip
              WHERE a.tip = 4
-               AND a.nroapl BETWEEN ? AND ?
+               AND a.nroapl IN (" . $lista . ")
                AND c.subope = " . ConciliacionVentaModel::SUBOPE_COBRO_DEBITO . "
                AND (c.fch < ? OR c.fch > ?)
                AND CAST(c.txtref AS varchar(40)) NOT LIKE '@N:CANCELAD%'
              ORDER BY c.fch, c.nro
             OPTION (RECOMPILE);";
-        foreach ($this->sql->select($query, [min($nros), max($nros), $from, $until]) ?: [] as $r) {
+        foreach ($this->sql->select($query, [$from, $until]) ?: [] as $r) {
             $n = (int)$r['nro'];
             $fuera[$n]['monto'] = ($fuera[$n]['monto'] ?? 0.0) + (float)$r['aplicado'];
             $fuera[$n]['ultimo'] = $r['fecha'] . ' · cobro ' . $r['cobro'];   // ordenado por fecha: queda el último
