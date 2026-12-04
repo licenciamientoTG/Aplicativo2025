@@ -29,6 +29,11 @@ class InventarioUrovoModel extends Model {
 
     /** Resumen por marca frente a objetivos y terminales disponibles. */
     public function dashboard(): array {
+        $stationCompanies=$this->sql->select("SELECT s.Codigo AS station_id,e.den AS company_name
+            FROM [TG].[dbo].[Estaciones] s
+            LEFT JOIN [SG12].[dbo].[Empresas] e ON e.cod=s.codemp");
+        $companyByStation=[];
+        foreach ($stationCompanies as $stationCompany) $companyByStation[(int)$stationCompany['station_id']]=(string)($stationCompany['company_name']??'');
         $counts=$this->sql->select("SELECT tipo_terminal,estacion_codigo AS station_id,COUNT(*) AS funcionando
             FROM [TG].[dbo].[inv_urovo_terminales]
             WHERE tipo_terminal IN (?,?) AND ubicacion_tipo=? AND condicion=? AND estacion_codigo IS NOT NULL
@@ -49,7 +54,7 @@ class InventarioUrovoModel extends Model {
         foreach (self::DASHBOARD_OBJECTIVES as [$stationId,$name,$objective]) {
             $urovoFunctioning=$byStation['urovo'][$stationId]??0;
             $verifoneFunctioning=$byStation['verifone'][$stationId]??0;
-            $rows[]=['station_id'=>$stationId,'station_name'=>$name,
+            $rows[]=['station_id'=>$stationId,'station_company'=>$companyByStation[$stationId]??'','station_name'=>$name,
                 'urovo'=>['objetivo'=>$objective,'funcionando'=>$urovoFunctioning,'diferencia'=>$urovoFunctioning-$objective],
                 'verifone'=>['objetivo'=>0,'funcionando'=>$verifoneFunctioning,'diferencia'=>$verifoneFunctioning],
                 'mojo_abierto'=>['urovo'=>$openByStation['urovo'][$stationId]??0,'verifone'=>$openByStation['verifone'][$stationId]??0]];

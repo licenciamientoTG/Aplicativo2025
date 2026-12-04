@@ -97,7 +97,7 @@ class inventario_urovo {
             $data=$this->model->dashboard();
             $spreadsheet=new \PhpOffice\PhpSpreadsheet\Spreadsheet();
             $sheet=$spreadsheet->getActiveSheet(); $sheet->setTitle('Dashboard');
-            $headers=['Estación'];
+            $headers=['Razón social','Estación'];
             foreach (['urovo'=>'Urovo','verifone'=>'Verifone'] as $key=>$label) {
                 if ($type!=='all' && $type!==$key) continue;
                 array_push($headers,$label.' objetivo',$label.' funcionando',$label.' diferencia');
@@ -105,14 +105,14 @@ class inventario_urovo {
             $sheet->fromArray($headers,null,'A1');
             $line=2;
             foreach ($data['rows'] as $row) {
-                $values=[(string)$row['station_name']];
+                $values=[(string)($row['station_company']??''),(string)$row['station_name']];
                 foreach (['urovo','verifone'] as $key) {
                     if ($type!=='all' && $type!==$key) continue;
                     $values[]=(int)$row[$key]['objetivo']; $values[]=(int)$row[$key]['funcionando']; $values[]=(int)$row[$key]['diferencia'];
                 }
                 $sheet->fromArray($values,null,'A'.$line++);
             }
-            $totals=$data['totals']; $values=['Total'];
+            $totals=$data['totals']; $values=['','Total'];
             foreach (['urovo','verifone'] as $key) {
                 if ($type!=='all' && $type!==$key) continue;
                 $objective=(int)$totals[$key]['total_objetivo']; $functioning=(int)$totals[$key]['total_funcionando'];
