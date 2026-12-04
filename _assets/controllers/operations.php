@@ -1868,14 +1868,14 @@ class Operations{
 
         $yearStart = DateTimeImmutable::createFromFormat('!Y-m-d', $year . '-01-01');
         $yearEnd = DateTimeImmutable::createFromFormat('!Y-m-d', $year . '-12-31');
-        $rows = $this->despachosModel->get_cash_sales_by_day_turn(
+        $rows = $this->despachosModel->get_cash_sales_by_month_turn(
             dateToInt($yearStart->format('Y-m-d')),
             dateToInt($yearEnd->format('Y-m-d')),
             $codgas === 0 ? null : $codgas
         );
         $monthly = array_fill(1, 12, array_fill(1, 4, 0.0));
         foreach ($rows as $row) {
-            $monthNumber = (int)substr(intToDate((int)$row['fecha']), 5, 2);
+            $monthNumber = (int)$row['mes'];
             $monthly[$monthNumber][(int)$row['turno']] += (float)$row['monto'];
         }
 

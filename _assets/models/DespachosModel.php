@@ -2975,7 +2975,39 @@ class DespachosModel extends Model
                          WHEN d.hratrn < 2200 THEN 3
                          ELSE 4
                      END
-            ORDER BY d.fchtrn, turno;
+        ";
+
+        return $this->sql->select($query, $params) ?: [];
+    }
+
+    /**
+     * Comparativo anual ya agregado por mes y turno: devuelve hasta 48 filas
+     * en vez del detalle diario usado por la vista mensual.
+     * El filtro de fechas permanece sobre fchtrn sin funciones para conservar
+     * la posibilidad de usar un índice existente, si lo hubiera.
+     *
+     * @return list<array{mes:int, turno:int, monto:float}>
+     */
+    public function get_cash_sales_by_month_turn(int $from, int $until, ?int $codgas = null): array
+    {
+        if ($from > $until) {
+            return [];
+        }
+
+        $stationFilter = $codgas !== null ? ' AND d.codgas = ?' : '';
+        $params = $codgas !== null ? [$from, $until, $codgas] : [$from, $until];
+        $monthExpression = "MONTH(DATEADD(DAY, d.fchtrn - 1, '19000101'))";
+        $turnExpression = 'CASE WHEN d.hratrn < 600 THEN 1 WHEN d.hratrn < 1400 THEN 2 WHEN d.hratrn < 2200 THEN 3 ELSE 4 END';
+        $query = "
+            SELECT {$monthExpression} AS mes,
+                   {$turnExpression} AS turno,
+                   SUM(d.mto) AS monto
+            FROM [SG12].[dbo].[Despachos] AS d
+            WHERE d.fchtrn BETWEEN ? AND ?
+              AND d.tiptrn = 0
+              AND d.mto > 0
+              {$stationFilter}
+            GROUP BY {$monthExpression}, {$turnExpression};
         ";
 
         return $this->sql->select($query, $params) ?: [];
