@@ -30,6 +30,11 @@ check('fisica 13', PldCumplimiento::tipoPersonaPorRfc('VIRM700522JZ8') === 'fisi
 check('genérico nacional => otro', PldCumplimiento::tipoPersonaPorRfc('XAXX010101000') === 'otro');
 check('genérico 001 => otro', PldCumplimiento::tipoPersonaPorRfc('XAXX010101001') === 'otro');
 check('extranjero => otro', PldCumplimiento::tipoPersonaPorRfc('XEXX010101000') === 'otro');
+check('Ñ cuenta como 1 carácter: moral de 12', PldCumplimiento::tipoPersonaPorRfc('muñ800101ab1') === 'moral');
+check('Ñ cuenta como 1 carácter: física de 13', PldCumplimiento::tipoPersonaPorRfc('MUÑO800101AB1') === 'fisica');
+check('normalizarRfc pasa la ñ a mayúscula', PldCumplimiento::normalizarRfc(' muñ800101ab1 ') === 'MUÑ800101AB1');
+check('rfcValido: 12 y 13 caracteres, con & y Ñ', PldCumplimiento::rfcValido('A&B010101AB1') && PldCumplimiento::rfcValido('MUÑO800101AB1') && PldCumplimiento::rfcValido('TRA150709IB0'));
+check('rfcValido: vacío, 11, guiones y espacios internos no', !PldCumplimiento::rfcValido('') && !PldCumplimiento::rfcValido('ABC01010AB1') && !PldCumplimiento::rfcValido('ABC-010101-AB1'));
 check('longitud rara => otro', PldCumplimiento::tipoPersonaPorRfc('ABC') === 'otro');
 check('rfcGenerico XAXX', PldCumplimiento::rfcGenerico('xaxx010101000') === true);
 check('rfcGenerico normal no', PldCumplimiento::rfcGenerico('TRA150709IB0') === false);
@@ -77,6 +82,19 @@ $g = PldCumplimiento::agruparOperaciones([
 ], $umbral);
 check('codcli de prueba excluidos', count($g) === 1 && $g[0]['rfc'] === 'XAXX010101000');
 check('RFC genérico marcado', $g[0]['rfc_generico'] === true);
+// RFC vacío o mal formado: no se mezclan clientes distintos; cada cuenta es su propia fila marcada rfc_valido=false
+$g = PldCumplimiento::agruparOperaciones([
+    $op('', 31, 'SIN RFC UNO', '2026-11-05', 1, 90000.00),
+    $op('  ', 32, 'SIN RFC DOS', '2026-11-06', 2, 95000.00),
+    $op('ABC-010101-AB1', 33, 'GUIONES', '2026-11-07', 3, 80000.00),
+    $op('TRA150709IB0', 34, 'BUENO', '2026-11-08', 4, 85000.00),
+], $umbral);
+check('RFC inválido: una fila por cuenta (3) + 1 válida', count($g) === 4);
+$inval = array_values(array_filter($g, fn($f) => !$f['rfc_valido']));
+check('3 filas con rfc_valido=false', count($inval) === 3);
+check('cada inválida lleva su única cuenta', array_map(fn($f) => $f['cuentas'], $inval) === [[32], [31], [33]] || count(array_unique(array_merge(...array_map(fn($f) => $f['cuentas'], $inval)))) === 3);
+check('la válida conserva rfc_valido=true', array_values(array_filter($g, fn($f) => $f['rfc_valido']))[0]['rfc'] === 'TRA150709IB0');
+check('genérico sigue siendo válido (se marca, no se descarta)', PldCumplimiento::agruparOperaciones([$op('XAXX010101000', 5, 'M', '2026-11-06', 3, 100000.00)], $umbral)[0]['rfc_valido'] === true);
 check('sin operaciones => vacío', PldCumplimiento::agruparOperaciones([], $umbral) === []);
 
 // --- Estado del expediente ---------------------------------------------------
@@ -152,6 +170,30 @@ foreach (['identificacion', 'curp_o_cedula', 'comprobante_domicilio', 'constanci
 }
 $e = PldCumplimiento::estadoExpediente($fisica, $catalogo, $d, $hoy);
 check('física sin datos de representante => completo', $e['estado'] === 'completo' && $e['datos_faltantes'] === []);
+
+// Identificación vencida detectada por la fecha de vencimiento del documento (también personas físicas)
+$d = [];
+foreach (['identificacion', 'curp_o_cedula', 'comprobante_domicilio', 'constancia_beneficiario'] as $c) {
+    $d[$c] = ['subido_at' => '2026-10-01 00:00:00', 'fecha_vencimiento' => null];
+}
+$d['identificacion']['fecha_vencimiento'] = '2022-05-01';
+$e = PldCumplimiento::estadoExpediente($fisica, $catalogo, $d, $hoy);
+check('física con INE vencida en 2022 => id_vencida e incompleto', $e['id_vencida'] === true && $e['estado'] === 'incompleto');
+$d['identificacion']['fecha_vencimiento'] = '2026-01-01';
+$e = PldCumplimiento::estadoExpediente($fisica, $catalogo, $d, $hoy);
+check('física con INE vencida hace 11 meses => sigue válida (< 2 años)', $e['id_vencida'] === false && $e['estado'] === 'completo');
+$d2 = $docs('2026-09-03 00:00:00');
+$d2['identificacion_representante']['fecha_vencimiento'] = '2020-01-01';
+$e = PldCumplimiento::estadoExpediente($expMoral, $catalogo, $d2, $hoy);
+check('moral con ID del representante vencida en el documento => id_vencida', $e['id_vencida'] === true && $e['estado'] === 'incompleto');
+// Datos de moral que quedaron en un expediente que ahora es física no cuentan
+$fisicaConResto = $fisica + ['id_vencimiento' => '2019-01-01'];
+$d3 = [];
+foreach (['identificacion', 'curp_o_cedula', 'comprobante_domicilio', 'constancia_beneficiario'] as $c) {
+    $d3[$c] = ['subido_at' => '2026-10-01 00:00:00', 'fecha_vencimiento' => null];
+}
+$e = PldCumplimiento::estadoExpediente($fisicaConResto, $catalogo, $d3, $hoy);
+check('física: id_vencimiento sobrante de cuando era moral no cuenta', $e['id_vencida'] === false && $e['estado'] === 'completo');
 
 $e = PldCumplimiento::estadoExpediente($expMoral, $catalogo, [], $hoy);
 check('moral sin docs => incompleto con todos faltantes', $e['estado'] === 'incompleto' && count($e['faltan']) === 6);

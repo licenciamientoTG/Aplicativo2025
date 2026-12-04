@@ -10,6 +10,11 @@ require_once __DIR__ . '/common/AttachmentsPath.php';
  * Nada se pisa ni se borra desde aquí salvo borrarHuerfano() para deshacer una subida cuyo
  * registro en BD falló. Sin respaldo local: si la NAS no responde, la subida falla.
  */
+/** La NAS no responde o no deja escribir: el usuario puede reintentar más tarde. */
+class PldNasException extends RuntimeException
+{
+}
+
 final class PldArchivos
 {
     public const RAIZ = '\\\\192.168.0.15\\ClientesPLD\\';
@@ -49,7 +54,7 @@ final class PldArchivos
     public static function guardar(string $origen, string $rfc, string $tipoDoc, string $nombreOriginal, bool $esSubido = true): array
     {
         if (!self::disponible()) {
-            throw new RuntimeException('NAS no disponible');
+            throw new PldNasException('NAS no disponible');
         }
         if (!preg_match('/^[A-Z&Ñ0-9]{12,13}$/u', $rfc)) {
             throw new InvalidArgumentException('RFC inválido para guardar el documento');
@@ -80,7 +85,7 @@ final class PldArchivos
         $dirRel = $rfc . '\\' . $tipoDoc;
         $dir = self::$raiz . $dirRel;
         if (!is_dir($dir) && !@mkdir($dir, 0775, true) && !is_dir($dir)) {
-            throw new RuntimeException('No se pudo crear la carpeta del expediente en la NAS');
+            throw new PldNasException('No se pudo crear la carpeta del expediente en la NAS');
         }
 
         // Reserva el nombre con creación exclusiva ('x'): nunca se pisa un archivo existente.
@@ -88,7 +93,7 @@ final class PldArchivos
         $nombre = $base . '.' . $ext;
         for ($n = 2; ($fh = @fopen($dir . '\\' . $nombre, 'xb')) === false; $n++) {
             if ($n > 99) {
-                throw new RuntimeException('No se pudo reservar un nombre de archivo en la NAS');
+                throw new PldNasException('No se pudo reservar un nombre de archivo en la NAS');
             }
             $nombre = $base . '-' . $n . '.' . $ext;
         }
@@ -102,21 +107,21 @@ final class PldArchivos
                 $parcial = $destino . '.tmp';
                 if (!@copy($origen, $parcial)) {
                     @unlink($parcial);
-                    throw new RuntimeException('No se pudo copiar el archivo a la NAS');
+                    throw new PldNasException('No se pudo copiar el archivo a la NAS');
                 }
                 clearstatcache(true, $parcial);
                 if (@filesize($parcial) !== $tam) {
                     @unlink($parcial);
-                    throw new RuntimeException('La copia quedó incompleta en la NAS');
+                    throw new PldNasException('La copia quedó incompleta en la NAS');
                 }
                 if (!@rename($parcial, $destino)) {
                     @unlink($parcial);
-                    throw new RuntimeException('No se pudo dejar el archivo en la NAS');
+                    throw new PldNasException('No se pudo dejar el archivo en la NAS');
                 }
             }
         } catch (Throwable $e) {
             @unlink($destino);   // quita la reserva vacía
-            throw $e instanceof RuntimeException ? $e : new RuntimeException($e->getMessage(), 0, $e);
+            throw $e instanceof PldNasException ? $e : new PldNasException($e->getMessage(), 0, $e);
         }
 
         return [

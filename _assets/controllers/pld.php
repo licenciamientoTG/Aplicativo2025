@@ -51,9 +51,11 @@ class Pld
             $hoy = new DateTimeImmutable('today');
 
             $resumen = ['clientes' => count($grupos), 'sin_expediente' => 0, 'incompleto' => 0, 'por_actualizar' => 0,
-                        'completo' => 0, 'gestionado_fuera' => 0, 'rfc_generico' => 0];
+                        'completo' => 0, 'gestionado_fuera' => 0, 'rfc_generico' => 0, 'rfc_invalido' => 0];
             foreach ($grupos as &$g) {
-                $est = $this->estadoDeRfc($g['rfc'], $catalogo, $hoy);
+                // RFC vacío o mal formado: no hay expediente posible hasta corregirlo en el catálogo de clientes
+                $est = $g['rfc_valido'] ? $this->estadoDeRfc($g['rfc'], $catalogo, $hoy)
+                                        : ['estado' => 'rfc_invalido', 'faltan' => [], 'por_actualizar' => [], 'datos_faltantes' => [], 'id_vencida' => false];
                 $g['estado'] = $g['rfc_generico'] ? 'rfc_generico' : $est['estado'];
                 $g['faltan'] = $est['faltan'];
                 $g['por_actualizar'] = $est['por_actualizar'];
@@ -63,13 +65,15 @@ class Pld
             }
             unset($g);
 
+            $mesCerrado = $mes < $hoy->format('Y-m');
             $this->json([
                 'status' => 'success',
                 'mes' => $mes,
+                'mes_cerrado' => $mesCerrado,
                 'uma' => $uma,
                 'umbral' => $umbral,
                 'limite_aviso' => PldCumplimiento::limiteAviso($mes),
-                'informe_en_cero' => $grupos === [],
+                'informe_en_cero' => $mesCerrado && $grupos === [],
                 'nombres' => $this->nombresDocumentos($catalogo),
                 'filas' => $grupos,
                 'resumen' => $resumen,
@@ -102,10 +106,10 @@ class Pld
     }
 
     /** HTML del modal del expediente (vista parcial). */
-    public function expediente(string $rfc): void
+    public function expediente(): void
     {
         $this->exigirPermiso(false);
-        $rfc = PldCumplimiento::normalizarRfc($rfc);
+        $rfc = PldCumplimiento::normalizarRfc(is_string($_GET['rfc'] ?? null) ? $_GET['rfc'] : '');
         if (!preg_match(self::RFC_RE, $rfc)) {
             http_response_code(422);
             echo 'RFC inválido';
@@ -199,10 +203,12 @@ class Pld
             $this->json(['status' => 'success', 'documento_id' => $docId]);
         } catch (InvalidArgumentException $e) {
             $this->json(['status' => 'error', 'message' => $e->getMessage()], 422);
-        } catch (RuntimeException $e) {
+        } catch (PldNasException $e) {
             // NAS caída o sin permiso: sin respaldo local, el usuario reintenta más tarde
             error_log('PLD subir documento: ' . $e->getMessage());
             $this->json(['status' => 'error', 'message' => 'No se pudo guardar el documento en el servidor de archivos (NAS). Intenta de nuevo más tarde; no se guardó nada.'], 503);
+        } catch (RuntimeException $e) {
+            $this->json(['status' => 'error', 'message' => $e->getMessage()], 422);
         } catch (Throwable $e) {
             $this->falla($e);
         }
@@ -236,7 +242,10 @@ class Pld
         header('Content-Disposition: ' . ($ver ? 'inline' : 'attachment') . "; filename*=UTF-8''" . rawurlencode((string)$doc['nombre_archivo']));
         header('X-Content-Type-Options: nosniff');
         header('Cache-Control: no-store');
-        header("Content-Security-Policy: sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:");
+        if (strpos((string)$doc['mime_type'], 'image/') === 0) {
+            // El visor de PDF del navegador no funciona bajo sandbox ni con default-src 'none'; el PDF se sirve con MIME validado + nosniff.
+            header("Content-Security-Policy: sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:");
+        }
         readfile($ruta);
         exit;
     }
@@ -298,7 +307,10 @@ class Pld
         $d = [];
         foreach ($campos as $c) {
             if (array_key_exists($c, $in)) {
-                $d[$c] = is_string($in[$c]) ? trim($in[$c]) : $in[$c];
+                if (!is_string($in[$c])) {
+                    throw new InvalidArgumentException('Datos inválidos en el formulario');
+                }
+                $d[$c] = trim($in[$c]);
             }
         }
         if (!array_key_exists('poderes_en_acta', $in)) {
@@ -350,7 +362,7 @@ class Pld
         $this->json(['status' => 'error', 'message' => 'Ocurrió un error inesperado. Intenta de nuevo.'], 500);
     }
 
-    private function json(array $data, int $codigo = 200): never
+    private function json(array $data, int $codigo = 200): void
     {
         while (ob_get_level() > 0) {
             ob_end_clean();

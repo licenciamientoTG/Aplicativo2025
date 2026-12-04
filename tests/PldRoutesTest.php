@@ -16,7 +16,7 @@ $rows = [
     ['pld.mes',                ['GET'],  'pld/mes/2026-11',                  ['Pld', 'mes'],                ['2026-11'],             ['mes' => '2026-11'],                 null],
     ['pld.todos',              ['GET'],  'pld/expedientes',                  ['Pld', 'todos'],              [],                      [],                                   null],
     ['pld.expediente_guardar', ['POST'], 'pld/guardar-expediente',           ['Pld', 'expediente_guardar'], [],                      [],                                   null],
-    ['pld.expediente',         ['GET'],  'pld/expediente/TRA150709IB0',      ['Pld', 'expediente'],         ['TRA150709IB0'],        ['rfc' => 'TRA150709IB0'],            null],
+    ['pld.expediente',         ['GET'],  'pld/expediente',                   ['Pld', 'expediente'],         [],                      [],                                   null],
     ['pld.documento_subir',    ['POST'], 'pld/documento/subir',              ['Pld', 'documento_subir'],    [],                      [],                                   null],
     ['pld.documento_baja',     ['POST'], 'pld/documento/baja',               ['Pld', 'documento_baja'],     [],                      [],                                   null],
     ['pld.documento_historial', ['GET'], 'pld/documento/historial/7/poderes', ['Pld', 'documento_historial'], [7, 'poderes'],         ['expediente_id' => '7', 'tipo' => 'poderes'], null],

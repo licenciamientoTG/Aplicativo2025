@@ -8,12 +8,13 @@
     var MAX_BYTES = 10 * 1024 * 1024;
     var ETIQUETAS = {
         completo: 'Completo', incompleto: 'Incompleto', por_actualizar: 'Por actualizar',
-        sin_expediente: 'Sin expediente', gestionado_fuera: 'Gestionado fuera', rfc_generico: 'RFC genérico'
+        sin_expediente: 'Sin expediente', gestionado_fuera: 'Gestionado fuera', rfc_generico: 'RFC genérico', rfc_invalido: 'RFC inválido'
     };
     var TIPOS = { fisica: 'Persona física', moral: 'Persona moral', derecho_publico: 'Derecho público', otro: 'Otro' };
     var CARDS = [
         ['todos', 'Clientes en el criterio'], ['sin_expediente', 'Sin expediente'], ['incompleto', 'Incompletos'],
-        ['por_actualizar', 'Por actualizar'], ['completo', 'Completos'], ['gestionado_fuera', 'Gestionados fuera'], ['rfc_generico', 'RFC genérico']
+        ['por_actualizar', 'Por actualizar'], ['completo', 'Completos'], ['gestionado_fuera', 'Gestionados fuera'], ['rfc_generico', 'RFC genérico'],
+        ['rfc_invalido', 'RFC inválido']
     ];
     var NOMBRES_COMPLETOS = {
         representante_nombre: 'nombre del representante', representante_rfc_curp: 'RFC/CURP del representante',
@@ -77,6 +78,8 @@
             '<span><span class="text-muted">Fecha límite del aviso</span> <strong>' + escHtml(fechaMx(r.limite_aviso)) + '</strong></span>';
         if (r.informe_en_cero) {
             h += '<span class="text-success"><i class="fas fa-check-circle"></i> Sin operaciones en el criterio: corresponde <strong>informe en cero</strong>.</span>';
+        } else if (!r.mes_cerrado) {
+            h += '<span class="text-muted"><i class="fas fa-hourglass-half"></i> Mes en curso: las operaciones se siguen acumulando hasta el cierre.</span>';
         }
         $('#pld_encabezado').html(h);
     }
@@ -114,12 +117,14 @@
             html += '<tr class="pld-fila" data-i="' + i + '">' +
                 '<td><button type="button" class="pld-exp-btn" title="Ver operaciones"><i class="fas fa-chevron-right"></i></button></td>' +
                 '<td>' + escHtml(f.razon_social) + (pend.length ? '<div class="small text-muted">' + escHtml(pend.join(' · ')) + '</div>' : '') + '</td>' +
-                '<td class="pld-rfc">' + escHtml(f.rfc) + '</td>' +
+                '<td class="pld-rfc">' + escHtml(f.rfc || '(vacío)') + '</td>' +
                 '<td class="text-center">' + escHtml(f.cuentas.length) + '</td>' +
                 '<td class="text-center">' + escHtml(f.n_ops) + '</td>' +
                 '<td class="pld-monto">' + escHtml(dinero(f.mayor)) + '</td>' +
                 '<td>' + badge(f.estado) + '</td>' +
-                '<td class="text-end"><button type="button" class="btn btn-sm btn-outline-primary pld-abrir" data-rfc="' + escHtml(f.rfc) + '"><i class="fas fa-folder-open"></i> Abrir</button></td>' +
+                '<td class="text-end">' + (f.rfc_valido
+                    ? '<button type="button" class="btn btn-sm btn-outline-primary pld-abrir" data-rfc="' + escHtml(f.rfc) + '"><i class="fas fa-folder-open"></i> Abrir</button>'
+                    : '<span class="small text-muted">Corrige el RFC en el catálogo de clientes</span>') + '</td>' +
                 '</tr>';
         });
         $('#pld_filas').html(html);
@@ -169,7 +174,7 @@
     var rfcAbierto = '';
     function abrirModal(rfc, despues) {
         rfcAbierto = rfc;
-        $.ajax({ url: routeUrl('pld.expediente', { rfc: rfc }), type: 'GET', dataType: 'html' })
+        $.ajax({ url: routeUrl('pld.expediente'), data: { rfc: rfc }, type: 'GET', dataType: 'html' })
             .done(function (html) {
                 $('#modal_pld_content').html(html);
                 $('#modal_pld').modal('show');
@@ -237,9 +242,9 @@
             var codigo = $(this).data('codigo');
             var reemplaza = Number($(this).data('reemplaza')) === 1;
             var $fila = $('tr[data-extra="' + codigo + '"]');
-            if (!$fila.hasClass('d-none')) { $fila.addClass('d-none'); return; }
+            if (!$fila.hasClass('d-none') && $fila.data('modo') === 'subir') { $fila.addClass('d-none'); return; }
             $('.pld-fila-extra').addClass('d-none');
-            $fila.removeClass('d-none').children('td').html(
+            $fila.data('modo', 'subir').removeClass('d-none').children('td').html(
                 '<form class="row g-2 pld-form-subir" data-codigo="' + escHtml(codigo) + '">' +
                 '<div class="col-md-4"><label class="form-label small mb-0">Archivo (PDF, JPG o PNG)</label><input type="file" name="archivo" class="form-control form-control-sm" accept=".pdf,.jpg,.jpeg,.png" required></div>' +
                 '<div class="col-md-2"><label class="form-label small mb-0">Fecha de emisión</label><input type="date" name="fecha_emision" class="form-control form-control-sm"></div>' +

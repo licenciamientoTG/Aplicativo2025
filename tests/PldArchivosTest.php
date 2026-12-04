@@ -116,6 +116,7 @@ $caida = $base . DIRECTORY_SEPARATOR . 'nas_caida';
 PldArchivos::setRaiz($caida);
 check('disponible() false si la raíz no existe', PldArchivos::disponible() === false);
 check('NAS caída => RuntimeException', lanza(fn() => PldArchivos::guardar($pdf, 'ZZZ990101AAA', 'acta_constitutiva', 'a.pdf', false), RuntimeException::class));
+check('NAS caída lanza PldNasException (el controlador responde 503)', lanza(fn() => PldArchivos::guardar($pdf, 'ZZZ990101AAA', 'acta_constitutiva', 'a.pdf', false), PldNasException::class));
 check('NAS caída no crea nada', !file_exists($caida));
 
 PldArchivos::setRaiz();

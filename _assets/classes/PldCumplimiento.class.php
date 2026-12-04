@@ -23,6 +23,11 @@ final class PldCumplimiento
 
     private const RFC_GENERICOS = ['XAXX010101000', 'XAXX010101001', 'XEXX010101000'];
 
+    /** Documentos de identificación: su fecha de vencimiento también cuenta (misma regla de 2 años). */
+    private const DOCS_IDENTIFICACION = ['identificacion', 'identificacion_representante', 'identificacion_servidor'];
+
+    private const RFC_RE = '/^[A-Z&Ñ0-9]{12,13}$/u';
+
     private const DATOS_MORAL = [
         'representante_nombre', 'representante_rfc_curp', 'representante_fecha_nacimiento',
         'id_tipo', 'id_autoridad', 'id_numero', 'id_vencimiento',
@@ -52,7 +57,13 @@ final class PldCumplimiento
 
     public static function normalizarRfc(string $rfc): string
     {
-        return strtoupper((string)preg_replace('/\s+/u', '', trim($rfc)));
+        return mb_strtoupper((string)preg_replace('/\s+/u', '', trim($rfc)), 'UTF-8');
+    }
+
+    /** Forma válida de RFC (12 o 13 caracteres alfanuméricos, con & y Ñ), ya normalizado. */
+    public static function rfcValido(string $rfc): bool
+    {
+        return (bool)preg_match(self::RFC_RE, $rfc);
     }
 
     public static function rfcGenerico(string $rfc): bool
@@ -67,7 +78,7 @@ final class PldCumplimiento
         if (self::rfcGenerico($r)) {
             return 'otro';
         }
-        return match (strlen($r)) {
+        return match (mb_strlen($r, 'UTF-8')) {
             12 => 'moral',
             13 => 'fisica',
             default => 'otro',
@@ -91,11 +102,14 @@ final class PldCumplimiento
             $rfc = self::normalizarRfc((string)$op['rfc']);
             $op['rfc'] = $rfc;
             $op['monto'] = $monto;
-            $porRfc[$rfc][] = $op;
+            // RFC vacío o mal formado: no se mezclan clientes distintos, cada cuenta es su propia fila
+            $clave = self::rfcValido($rfc) ? $rfc : 'SINRFC-' . (int)$op['codcli'];
+            $porRfc[$clave][] = $op;
         }
 
         $filas = [];
-        foreach ($porRfc as $rfc => $lista) {
+        foreach ($porRfc as $clave => $lista) {
+            $rfc = $lista[0]['rfc'];
             $recientes = $lista;
             usort($recientes, fn($a, $b) => strcmp((string)$b['fecha'], (string)$a['fecha']));
             $cuentas = array_values(array_unique(array_map(fn($o) => (int)$o['codcli'], $lista)));
@@ -109,6 +123,7 @@ final class PldCumplimiento
                 'n_ops' => count($lista),
                 'mayor' => max($montos),
                 'suma' => round(array_sum($montos), 2),
+                'rfc_valido' => self::rfcValido((string)$rfc),
                 'rfc_generico' => self::rfcGenerico((string)$rfc),
                 'operaciones' => $lista,
             ];
@@ -171,10 +186,22 @@ final class PldCumplimiento
             }
         }
 
+        // Identificación vencida hace 2 años o más: dato del expediente (solo moral) o fecha del documento de identificación vigente
+        $fechasId = [];
+        if ($tipo === 'moral') {
+            $fechasId[] = (string)($expediente['id_vencimiento'] ?? '');
+        }
+        foreach ($catalogo as $doc) {
+            $codigo = (string)$doc['codigo'];
+            if ($doc['aplica_a'] === $tipo && in_array($codigo, self::DOCS_IDENTIFICACION, true) && isset($docsVigentes[$codigo])) {
+                $fechasId[] = (string)($docsVigentes[$codigo]['fecha_vencimiento'] ?? '');
+            }
+        }
         $idVencida = false;
-        $venc = trim((string)($expediente['id_vencimiento'] ?? ''));
-        if ($venc !== '') {
-            $idVencida = (new DateTimeImmutable($venc))->modify('+' . self::ANIOS_ID_VENCIDA . ' years') <= $hoy->setTime(0, 0);
+        foreach ($fechasId as $venc) {
+            if (trim($venc) !== '' && (new DateTimeImmutable($venc))->modify('+' . self::ANIOS_ID_VENCIDA . ' years') <= $hoy->setTime(0, 0)) {
+                $idVencida = true;
+            }
         }
 
         $estado = ($faltan || $datosFaltantes || $idVencida) ? 'incompleto' : ($porActualizar ? 'por_actualizar' : 'completo');
