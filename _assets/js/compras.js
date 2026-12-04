@@ -31,23 +31,30 @@
     function ver(t) { return t === 'display' || t === 'filter'; }
 
     // Remisión leída del correo de la estación y ligada a la factura (R3): enlace al archivo o aviso.
+    // Con permiso de captura y el ligue guardado, un botón abre el selector para ligar a mano, cambiar o desligar.
     function remisionLeida(v, t, r) {
         if (t === 'sort' || t === 'type') return v || '';
         var bol = r.remision_bol ? String(r.remision_bol) : '';
-        var texto = { ligada: 'ligada ' + bol, varias: 'varias candidatas', ninguna: r.remision_aviso ? 'sin remisión' : 'pendiente', no_aplica: '' }[v];
+        var texto = { ligada: 'ligada ' + bol + (r.remision_manual ? ' manual' : ''), varias: 'varias candidatas', ninguna: r.remision_aviso ? 'sin remisión' : 'pendiente', sin_llave: 'sin llave', no_aplica: '' }[v];
         if (texto === undefined || v === null || v === undefined) return '';
         if (t === 'filter') return texto;
+        var html = '';
         if (v === 'ligada') {
-            return '<a href="' + escHtml(routeUrl('compras.remision_archivo', { id: r.remision_id })) + '" target="_blank" rel="noopener" title="Abrir la remisión">' +
-                '<i class="fas fa-file-alt"></i> ' + escHtml(bol || 'Ver') + '</a>';
-        }
-        if (v === 'varias') return '<span class="badge bg-warning text-dark" title="Más de una remisión con ese BOL: revisar a mano">varias</span>';
-        if (v === 'ninguna') {
-            return r.remision_aviso
+            html = '<a href="' + escHtml(routeUrl('compras.remision_archivo', { id: r.remision_id })) + '" target="_blank" rel="noopener" title="Abrir la remisión">' +
+                '<i class="fas fa-file-alt"></i> ' + escHtml(bol || 'Ver') + '</a>' +
+                (r.remision_manual ? ' <span class="badge bg-secondary" title="Ligada a mano">manual</span>' : '');
+        } else if (v === 'varias') {
+            html = '<span class="badge bg-warning text-dark" title="Más de una remisión con ese BOL: revisar a mano">varias</span>';
+        } else if (v === 'ninguna') {
+            html = r.remision_aviso
                 ? '<span class="badge bg-danger" title="Sin remisión leída pasados unos días de la descarga">sin remisión</span>'
                 : '<span class="text-muted">pendiente</span>';
         }
-        return '';
+        if (COMPRAS_CTX.puedeEditar && r.origen === 'factura' && r.remision_guardado) {
+            html += ' <button type="button" class="btn btn-link btn-sm p-0 ms-1 btn-ligue" title="' + (v === 'ligada' ? 'Cambiar o desligar la remisión' : 'Ligar una remisión a mano') + '">' +
+                (v === 'ligada' ? '<i class="fas fa-pen"></i>' : '<i class="fas fa-link"></i> ligar') + '</button>';
+        }
+        return html;
     }
 
     var T = {
@@ -440,23 +447,87 @@
             initComplete: function () { aplicarPerfil(perfilGuardado()); }
         });
 
-        $('#btnSinFactura').on('click', function () {
-            var $cuerpo = $('#sinFacturaCuerpo').html('<tr><td colspan="5" class="text-muted">Consultando…</td></tr>');
-            new bootstrap.Modal(document.getElementById('mdlSinFactura')).show();
-            $.getJSON(routeUrl('compras.remisiones_sin_factura'), { desde: $('#desde').val(), hasta: $('#hasta').val() })
+        // Panel «Remisiones por ligar»: filas con su causa y chips por causa (los documentos que nunca ligan quedan ocultos por defecto).
+        var CAUSAS = {
+            sin_factura:    ['Leída sin factura', 'danger'],
+            varias:         ['Varias candidatas', 'warning'],
+            disputada:      ['Disputada', 'warning'],
+            por_revisar:    ['Por revisar', 'info'],
+            sin_leer:       ['Sin leer', 'secondary'],
+            otro_documento: ['Otro documento', 'light'],
+            manual_sin:     ['Descartada a mano', 'light']
+        };
+        var CAUSAS_OCULTAS = ['otro_documento', 'manual_sin'];
+        var porLigarRows = [];
+        var porLigarVer = {};
+        var porLigarGuardado = false;
+
+        function pintarPorLigar() {
+            var $cuerpo = $('#porLigarCuerpo');
+            var rows = porLigarRows.filter(function (x) { return porLigarVer[x.causa]; });
+            $('#porLigarTotal').text(rows.length);
+            if (!rows.length) { $cuerpo.html('<tr><td colspan="7" class="text-muted">Sin remisiones con las causas elegidas.</td></tr>'); return; }
+            $cuerpo.html(rows.map(function (x) {
+                var c = CAUSAS[x.causa] || [x.causa, 'light'];
+                return '<tr><td>' + escHtml(fecha(x.fecha)) + '</td><td>' + escHtml(x.estacion || '') + '</td><td>' + escHtml(x.bol || '') +
+                    '</td><td>' + escHtml(x.tipo === 'carta_porte_pemex' ? 'Carta porte' : (x.tipo === 'remision_proveedor' ? 'Remisión' : (x.tipo || 'Sin clasificar'))) +
+                    '</td><td><span class="badge bg-' + escHtml(c[1]) + (c[1] === 'light' || c[1] === 'warning' ? ' text-dark' : '') + '">' + escHtml(c[0]) + '</span></td>' +
+                    '<td><a target="_blank" rel="noopener" href="' + escHtml(routeUrl('compras.remision_archivo', { id: x.id })) + '">' + escHtml(x.nombre || 'Abrir') + '</a></td>' + '<td>' + accionPorLigar(x) + '</td></tr>';
+            }).join(''));
+        }
+
+        // Descartar (no es de ninguna factura) o quitar el descarte; solo con permiso de captura y el ligue guardado.
+        function accionPorLigar(x) {
+            if (!COMPRAS_CTX.puedeEditar || !porLigarGuardado) return '';
+            if (x.causa === 'manual_sin') return '<button type="button" class="btn btn-link btn-sm p-0 btn-descarte" data-id="' + escHtml(x.id) + '" data-accion="quitar_descarte">Quitar descarte</button>';
+            return '<button type="button" class="btn btn-link btn-sm p-0 text-muted btn-descarte" data-id="' + escHtml(x.id) + '" data-accion="descartar" title="No es de ninguna factura: el proceso automático no la toca">Descartar</button>';
+        }
+
+        function pintarChips(resumen) {
+            $('#porLigarChips').html(Object.keys(CAUSAS).map(function (k) {
+                var n = resumen[k] || 0;
+                return '<button type="button" class="btn btn-sm btn-' + (porLigarVer[k] ? 'dark' : 'outline-secondary') + '" data-causa="' + escHtml(k) + '">' +
+                    escHtml(CAUSAS[k][0]) + ' <span class="badge bg-light text-dark">' + n + '</span></button>';
+            }).join(''));
+        }
+
+        $('#porLigarChips').on('click', 'button[data-causa]', function () {
+            var k = $(this).data('causa');
+            porLigarVer[k] = !porLigarVer[k];
+            $(this).toggleClass('btn-dark', !!porLigarVer[k]).toggleClass('btn-outline-secondary', !porLigarVer[k]);
+            pintarPorLigar();
+        });
+
+        function cargarPorLigar() {
+            var $cuerpo = $('#porLigarCuerpo').html('<tr><td colspan="7" class="text-muted">Consultando…</td></tr>');
+            $.getJSON(routeUrl('compras.remisiones_por_ligar'), { desde: $('#desde').val(), hasta: $('#hasta').val() })
                 .done(function (resp) {
-                    var rows = resp.data || [];
-                    $('#sinFacturaTotal').text(rows.length);
-                    if (!rows.length) { $cuerpo.html('<tr><td colspan="5" class="text-muted">Sin remisiones pendientes.</td></tr>'); return; }
-                    $cuerpo.html(rows.map(function (x) {
-                        return '<tr><td>' + escHtml(fecha(x.fecha)) + '</td><td>' + escHtml(x.estacion || '') + '</td><td>' + escHtml(x.bol || '') +
-                            '</td><td>' + escHtml(x.tipo === 'carta_porte_pemex' ? 'Carta porte' : 'Remisión') + '</td><td><a target="_blank" rel="noopener" href="' +
-                            escHtml(routeUrl('compras.remision_archivo', { id: x.id })) + '">' + escHtml(x.nombre || 'Abrir') + '</a></td></tr>';
-                    }).join(''));
+                    porLigarRows = resp.data || [];
+                    porLigarGuardado = !!resp.guardado;
+                    Object.keys(CAUSAS).forEach(function (k) { if (!(k in porLigarVer)) porLigarVer[k] = CAUSAS_OCULTAS.indexOf(k) === -1; });
+                    pintarChips(resp.resumen || {});
+                    pintarPorLigar();
                 })
                 .fail(function (xhr) {
                     var msg = (xhr.responseJSON && xhr.responseJSON.error) || 'No se pudo consultar';
-                    $cuerpo.html('<tr><td colspan="5" class="text-danger">' + escHtml(msg) + '</td></tr>');
+                    $cuerpo.html('<tr><td colspan="7" class="text-danger">' + escHtml(msg) + '</td></tr>');
+                });
+        }
+
+        $('#btnPorLigar').on('click', function () {
+            $('#porLigarChips').empty();
+            porLigarVer = {};
+            new bootstrap.Modal(document.getElementById('mdlPorLigar')).show();
+            cargarPorLigar();
+        });
+
+        $('#porLigarCuerpo').on('click', '.btn-descarte', function () {
+            var $b = $(this).prop('disabled', true);
+            $.post(routeUrl('compras.ligue_descartar'), { id: $b.data('id'), accion: $b.data('accion') })
+                .done(cargarPorLigar)
+                .fail(function (xhr) {
+                    $b.prop('disabled', false);
+                    aviso('error', escHtml((xhr.responseJSON && xhr.responseJSON.error) || 'No se pudo guardar'));
                 });
         });
 
@@ -476,6 +547,68 @@
             $.post(COMPRAS_CTX.urlEliminar, { id: r.id })
                 .done(function () { tabla.ajax.reload(null, false); })
                 .fail(function (xhr) { aviso('error', escHtml((xhr.responseJSON && xhr.responseJSON.error) || 'No se pudo eliminar')); });
+        });
+    }
+
+    // Selector de remisiones de una factura (ligue manual): marcar = ligar a mano, desmarcar = quitar.
+    function iniciarLigue() {
+        var modal = new bootstrap.Modal(document.getElementById('mdlLigue'));
+        var factura = null;
+
+        function cargar() {
+            $('#ligueGuardar').prop('disabled', true); // solo se puede guardar con la lista cargada y vista
+            var $cuerpo = $('#ligueCuerpo').html('<tr><td colspan="7" class="text-muted">Consultando…</td></tr>');
+            $.getJSON(routeUrl('compras.ligue_candidatas'), {
+                uuid: factura.uuid, fecha: factura.fecha, codgas: factura.est_codgas === null || factura.est_codgas === undefined ? '' : factura.est_codgas,
+                ampliar: $('#ligueAmpliar').is(':checked') ? 1 : 0
+            }).done(function (resp) {
+                var rows = resp.data || [];
+                if (!rows.length) { $cuerpo.html('<tr><td colspan="7" class="text-muted">No hay remisiones cerca de esta factura. Prueba con «todas las estaciones».</td></tr>'); return; }
+                $('#ligueGuardar').prop('disabled', false);
+                $cuerpo.html(rows.map(function (x) {
+                    var otras = x.facturas.filter(function (f) { return String(f.uuid).toUpperCase() !== String(factura.uuid).toUpperCase(); });
+                    var ligada = x.facturas.length === 0 ? '<span class="text-muted">libre</span>'
+                        : x.facturas.map(function (f) {
+                            var esta = String(f.uuid).toUpperCase() === String(factura.uuid).toUpperCase();
+                            return '<span class="badge bg-' + (esta ? 'success' : 'warning text-dark') + '" title="' + escHtml(f.origen) + '">' + escHtml(esta ? 'esta factura' : (f.folio || 'otra factura')) + (f.origen === 'manual' ? ' · manual' : '') + '</span>';
+                        }).join(' ');
+                    return '<tr' + (otras.length && !x.propia ? ' class="table-warning"' : '') + '><td><input type="checkbox" class="form-check-input ligue-chk" value="' + escHtml(x.id) + '"' + (x.propia ? ' checked' : '') + '></td>' +
+                        '<td>' + escHtml(fecha(x.fecha)) + '</td><td>' + escHtml(x.estacion || '') + '</td><td>' + escHtml(x.bol || '') + '</td>' +
+                        '<td>' + escHtml(x.tipo === 'carta_porte_pemex' ? 'Carta porte' : 'Remisión') + '</td><td>' + ligada + '</td>' +
+                        '<td><a target="_blank" rel="noopener" href="' + escHtml(routeUrl('compras.remision_archivo', { id: x.id })) + '">' + escHtml(x.nombre || 'Abrir') + '</a></td></tr>';
+                }).join(''));
+            }).fail(function (xhr) {
+                $cuerpo.html('<tr><td colspan="7" class="text-danger">' + escHtml((xhr.responseJSON && xhr.responseJSON.error) || 'No se pudo consultar') + '</td></tr>');
+            });
+        }
+
+        $('#tblCompras tbody').on('click', '.btn-ligue', function () {
+            factura = tabla.row($(this).closest('tr')).data();
+            $('#ligueFactura').text([factura.proveedor, factura.folio, fecha(factura.fecha)].filter(Boolean).join(' · '));
+            $('#ligueAmpliar').prop('checked', false);
+            modal.show();
+            cargar();
+        });
+        $('#ligueAmpliar').on('change', cargar);
+
+        $('#ligueGuardar').on('click', function () {
+            // Se manda lo que el selector mostró y lo marcado: lo que no salió en la lista no se toca en el servidor.
+            var mostrados = $('#ligueCuerpo .ligue-chk').map(function () { return this.value; }).get();
+            var ids = $('#ligueCuerpo .ligue-chk:checked').map(function () { return this.value; }).get();
+            var $b = $(this).prop('disabled', true);
+            $.post(routeUrl('compras.ligue_guardar'), { uuid: factura.uuid, mostrados: mostrados, remision_ids: ids })
+                .done(function () { modal.hide(); tabla.ajax.reload(null, false); })
+                .fail(function (xhr) { aviso('error', escHtml((xhr.responseJSON && xhr.responseJSON.error) || 'No se pudo guardar')); })
+                .always(function () { $b.prop('disabled', false); });
+        });
+
+        $('#ligueAutomatico').on('click', function () {
+            if (!window.confirm('Se borra lo ligado a mano y lo quitado de esta factura, y el proceso automático la vuelve a evaluar. ¿Continuar?')) return;
+            var $b = $(this).prop('disabled', true);
+            $.post(routeUrl('compras.ligue_automatico'), { uuid: factura.uuid })
+                .done(function () { modal.hide(); tabla.ajax.reload(null, false); })
+                .fail(function (xhr) { aviso('error', escHtml((xhr.responseJSON && xhr.responseJSON.error) || 'No se pudo guardar')); })
+                .always(function () { $b.prop('disabled', false); });
         });
     }
 
@@ -504,6 +637,7 @@
     $(function () {
         iniciar();
         if (COMPRAS_CTX.puedeEditar && document.getElementById('mdlManual')) iniciarManual();
+        if (COMPRAS_CTX.puedeEditar && document.getElementById('mdlLigue')) iniciarLigue();
         $('#frmCompras').on('submit', function (e) {
             e.preventDefault();
             tabla.ajax.reload();

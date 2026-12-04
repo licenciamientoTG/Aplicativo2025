@@ -49,8 +49,8 @@
                 <button type="submit" class="btn btn-primary" id="btnBuscar">Buscar</button>
             </div>
             <div class="col-auto ms-auto">
-                <button type="button" class="btn btn-outline-secondary" id="btnSinFactura">
-                    <i class="fas fa-file-alt"></i> Remisiones sin factura
+                <button type="button" class="btn btn-outline-secondary" id="btnPorLigar">
+                    <i class="fas fa-file-alt"></i> Remisiones por ligar
                 </button>
             </div>
             {% if puedeEditar and capturaOk %}
@@ -90,21 +90,22 @@
     </div>
 </div>
 
-<div class="modal fade" id="mdlSinFactura" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+<div class="modal fade" id="mdlPorLigar" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
         <div class="modal-content">
             <div class="modal-header">
-                <h5 class="modal-title">Remisiones sin factura (<span id="sinFacturaTotal">0</span>)</h5>
+                <h5 class="modal-title">Remisiones por ligar (<span id="porLigarTotal">0</span>)</h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
             </div>
             <div class="modal-body">
-                <p class="small text-muted">
-                    Remisiones leídas del correo en el rango elegido que ninguna factura reclama todavía (puede faltar la factura).
-                    Las entregas de Petrotal salen aquí mientras no exista su llave de cruce.
+                <p class="small text-muted mb-2">
+                    Documentos del correo de las estaciones, del rango elegido y desde el 21 de noviembre, que todavía no están ligados a una factura.
+                    Elige las causas que quieres ver. Las entregas de Petrotal salen como «Leída sin factura» mientras no exista su llave de cruce.
                 </p>
+                <div class="d-flex flex-wrap gap-2 mb-2" id="porLigarChips"></div>
                 <table class="table table-sm">
-                    <thead><tr><th>Fecha</th><th>Estación</th><th>BOL</th><th>Documento</th><th>Archivo</th></tr></thead>
-                    <tbody id="sinFacturaCuerpo"></tbody>
+                    <thead><tr><th>Fecha</th><th>Estación</th><th>BOL</th><th>Documento</th><th>Causa</th><th>Archivo</th><th></th></tr></thead>
+                    <tbody id="porLigarCuerpo"></tbody>
                 </table>
             </div>
         </div>
@@ -156,6 +157,38 @@
                 <button type="submit" class="btn btn-primary">Guardar</button>
             </div>
         </form>
+    </div>
+</div>
+
+<div class="modal fade" id="mdlLigue" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">Remisiones de la factura <span id="ligueFactura" class="text-muted"></span></h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                <p class="small text-muted mb-2">
+                    Marca las remisiones que corresponden a esta factura. Lo que marques queda ligado «a mano» y el proceso automático ya no lo
+                    cambia; lo que desmarques se quita y no se vuelve a ligar solo. Una remisión puede servir a más de una factura
+                    (una pipa facturada en dos facturas).
+                </p>
+                <div class="form-check mb-2">
+                    <input class="form-check-input" type="checkbox" id="ligueAmpliar">
+                    <label class="form-check-label" for="ligueAmpliar">Buscar en todas las estaciones y ±45 días</label>
+                </div>
+                <table class="table table-sm align-middle">
+                    <thead><tr><th></th><th>Fecha</th><th>Estación</th><th>BOL</th><th>Documento</th><th>Ligada a</th><th>Archivo</th></tr></thead>
+                    <tbody id="ligueCuerpo"></tbody>
+                </table>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary me-auto" id="ligueAutomatico"
+                        title="Borra lo ligado a mano y lo quitado: el proceso automático vuelve a evaluar esta factura">Devolver al automático</button>
+                <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancelar</button>
+                <button type="button" class="btn btn-primary" id="ligueGuardar">Guardar</button>
+            </div>
+        </div>
     </div>
 </div>
 {% endif %}

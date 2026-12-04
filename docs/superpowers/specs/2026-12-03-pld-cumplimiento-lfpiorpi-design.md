@@ -39,7 +39,7 @@ Este documento cubre la **fase 1: control de expedientes**. La fase 2 (generar e
 
 ## 3. Restricciones y hechos del sistema
 
-- Los clientes débito están en `SG12.dbo.Clientes` (`tipval = 4 AND codest <> -1`, 4,826 hoy). Todos tienen RFC (2,807 de 12 caracteres = morales; 2,015 de 13 = físicas). Hay cuentas de prueba con RFC genérico `XAXX010101001` que no deben aparecer.
+- Los clientes débito están en `SG12.dbo.Clientes` (`tipval = 4 AND codest <> -1`, 4,826 hoy). Todos tienen RFC (2,807 de 12 caracteres = morales; 2,015 de 13 = físicas). Un RFC genérico no se excluye: se marca `rfc_generico` (hay que identificarlo). Solo se excluyen los `codcli` de prueba 402300001 y 402300002.
 - Un mismo cliente puede tener varias cuentas (varios `codcli`, por ejemplo "HUMO Z" y "HUMO D"). El expediente es **por RFC**, no por `codcli`.
 - Anticipos: misma regla que la foto diaria (`DebitClientsCierreModel`): `SG12.DocumentosC` + `Documentos`, `mtoiva > 0`, `codprd` fuera de (1,2,3,-64,179,180,181,192,193), `mto > 100`, `flgcon <> 141`, monto = `mtoori + mtoiva` / 100. La **operación** es el documento (`codgas`, `tip`, `nro`), no el total diario: la foto (`debit_clients_cierre`) solo guarda la suma por día y arranca el 10-nov-2026, así que no sirve como fuente.
 - Hay trabajo previo de agosto 2026 sobre este mismo tema ("PLD Prepago", `docs/sql/pld_1_verificacion_facturas_debito.sql`, `pld_2_mapeo_movimientos_debito_2021_2026.sql`, `pld_3_tarjetas_debito_activas.sql`). La consulta 1 ya extrae cada anticipo con el mismo criterio y trae el **UUID fiscal** (`DocumentosC.satuid`); se reutiliza como identificador de la operación en la vista y, en la fase 2, en el aviso. La consulta 3 (tarjetas físicas activas) quedó con pendientes y no se usa en esta fase.
@@ -133,7 +133,7 @@ Aviso al SAT a más tardar el 17-dic-2026
 
 **Decidió el usuario:** los documentos van en el recurso `\\192.168.0.15\ClientesPLD`, no en `FacturasProveedores`.
 
-**Mis decisiones (a revisar):** sin respaldo local si la NAS cae; expediente por RFC con cuentas consolidadas; vista calculada en vivo; un solo permiso; "operación" = documento de anticipo; comparación `≥` umbral; excluir RFC genérico; no exigir actualización anual del comprobante de domicilio; sin correos.
+**Mis decisiones (a revisar):** sin respaldo local si la NAS cae; expediente por RFC con cuentas consolidadas; vista calculada en vivo; un solo permiso; "operación" = documento de anticipo; comparación `≥` umbral; RFC genérico no se excluye, se marca `rfc_generico` (solo se excluyen `codcli` 402300001 y 402300002); no exigir actualización anual del comprobante de domicilio; sin correos.
 
 ### 6.1 Decisiones tomadas tras la revisión del constructor (mías, a revisar)
 
