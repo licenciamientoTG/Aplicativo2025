@@ -89,7 +89,7 @@ $p = ComprasLigue::planear([fact(['remision' => '1267929'])], [
     rem(['id' => 1, 'bol' => '1267929']),
     rem(['id' => 2, 'bol' => '1267929', 'tipo' => 'remision_proveedor']),
 ], [lig(1, 'AAA', 'quitada')]);
-check('par quitado: las otras remisiones de la factura sí se ligan', ids($p) === [2]);
+check('factura que el usuario tocó (par quitado) no recibe más automáticas', $p['ligar'] === []);
 
 // ---- Una pipa facturada en dos facturas (mismo BOL exacto): la remisión se comparte
 $p = ComprasLigue::planear(
@@ -241,14 +241,40 @@ foreach ([rem(['liga_marca' => 'manual_sin']), rem(['liga_marca' => 'disputada']
 }
 
 // ---- diferenciaManual(): qué enlaces agregar y quitar cuando el usuario guarda el selector de remisiones de una factura
-$d = ComprasLigue::diferenciaManual([1, 2], [2, 3]);
+$d = ComprasLigue::diferenciaManual([1, 2], [2, 3], [1, 2, 3]);
 check('diferenciaManual: agrega lo nuevo y quita lo desmarcado', $d === ['agregar' => [3], 'quitar' => [1]]);
-$d = ComprasLigue::diferenciaManual([1, 2], []);
-check('diferenciaManual: sin selección quita todo', $d === ['agregar' => [], 'quitar' => [1, 2]]);
-$d = ComprasLigue::diferenciaManual([], ['5', 5, 7, 0, -1, 'x']);
+$d = ComprasLigue::diferenciaManual([1, 2], [], [1, 2]);
+check('diferenciaManual: sin selección quita todo lo mostrado', $d === ['agregar' => [], 'quitar' => [1, 2]]);
+$d = ComprasLigue::diferenciaManual([], ['5', 5, 7, 0, -1, 'x'], [5, 7]);
 check('diferenciaManual: ids como texto, repetidos, cero o negativos se normalizan', $d === ['agregar' => [5, 7], 'quitar' => []]);
-$d = ComprasLigue::diferenciaManual([4], [4]);
+$d = ComprasLigue::diferenciaManual([4], [4], [4]);
 check('diferenciaManual: sin cambios no hace nada', $d === ['agregar' => [], 'quitar' => []]);
+
+// ---- diferenciaManual con lo mostrado: solo se quita lo que el usuario pudo ver y desmarcar
+$d = ComprasLigue::diferenciaManual([1, 2, 9], [2, 3], [1, 2, 3]);
+check('diferenciaManual: un enlace que no se mostró (9) no se quita', $d === ['agregar' => [3], 'quitar' => [1]]);
+$d = ComprasLigue::diferenciaManual([1, 2], [], []);
+check('diferenciaManual: si no se mostró nada, no hay cambios (lista cargando o con error)', $d === ['agregar' => [], 'quitar' => []]);
+$d = ComprasLigue::diferenciaManual([1], [1, 7], [1]);
+check('diferenciaManual: no se agrega lo que no se mostró', $d === ['agregar' => [], 'quitar' => []]);
+$d = ComprasLigue::diferenciaManual([], [[1], '2x', '3'], [1, 2, 3]);
+check('diferenciaManual: solo enteros en texto o número (arreglos y basura se ignoran)', $d === ['agregar' => [3], 'quitar' => []]);
+
+// ---- resumirEnlaces: manual > llave fuerte > llave débil > tipo > correo
+$cpDebil = ['id' => 10, 'tipo' => 'carta_porte_pemex', 'origen' => 'candidato', 'correo_fecha' => '2026-11-30 10:00:00'];
+$rpFuerte = ['id' => 11, 'tipo' => 'remision_proveedor', 'origen' => 'exacta', 'correo_fecha' => '2026-11-29 10:00:00'];
+check('resumirEnlaces: la llave fuerte gana a la débil aunque la débil sea carta porte', ComprasLigue::resumirEnlaces([$cpDebil, $rpFuerte])['principal']['id'] === 11);
+check('resumirEnlaces: origen del principal fuerte', ComprasLigue::resumirEnlaces([$cpDebil, $rpFuerte])['origen'] === 'exacta');
+
+// ---- estadoSinEnlace: ambigua en vez de «sin remisión» roja
+$amb = [rem(['id' => 1, 'bol' => '1111111', 'pedido' => '4513001', 'liga_marca' => 'varias']), rem(['id' => 2, 'bol' => '2222222', 'pedido' => '4513001', 'liga_marca' => 'varias'])];
+$fm = fact(['proveedor_rfc' => MGC, 'remision' => null, 'no_pedido' => '4513001']);
+check('estadoSinEnlace: varias remisiones marcadas que cruzan = varias', ComprasLigue::estadoSinEnlace($fm, $amb) === 'varias');
+check('estadoSinEnlace: una sola marcada que cruza (disputada) = varias', ComprasLigue::estadoSinEnlace($fm, [rem(['id' => 1, 'bol' => '1111111', 'pedido' => '4513001', 'liga_marca' => 'disputada'])]) === 'varias');
+check('estadoSinEnlace: sin ambiguas cae a ninguna', ComprasLigue::estadoSinEnlace($fm, []) === 'ninguna');
+check('estadoSinEnlace: ambigua de otra estación no cuenta', ComprasLigue::estadoSinEnlace($fm, [rem(['id' => 1, 'codgas' => 9, 'bol' => '1111111', 'pedido' => '4513001'])]) === 'ninguna');
+check('estadoSinEnlace: ambigua fuera de la ventana no cuenta', ComprasLigue::estadoSinEnlace($fm, [rem(['id' => 1, 'bol' => '1111111', 'pedido' => '4513001', 'correo_fecha' => '2026-10-01 10:00:00'])]) === 'ninguna');
+check('estadoSinEnlace: Petrotal sigue no_aplica', ComprasLigue::estadoSinEnlace(fact(['proveedor_rfc' => PETROTAL]), $amb) === 'no_aplica');
 
 // ---- resumirEnlaces(): qué remisión se muestra en la fila de la factura
 check('resumirEnlaces: sin filas es null', ComprasLigue::resumirEnlaces([]) === null);

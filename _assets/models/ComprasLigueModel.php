@@ -13,6 +13,9 @@ class ComprasLigueModel extends Model
     /** Desde cuándo se liga (el día que el lector de remisiones empezó a funcionar). Lo anterior no se reprocesa. */
     public const DESDE = '2026-11-21';
 
+    /** Días hacia atrás que mira por default el proceso automático (acota el costo de cada corrida). */
+    public const VENTANA_DIAS = 90;
+
     /** Tablas (las pruebas las cambian por temporales). */
     protected const REMISIONES = 'TG.dbo.compras_remisiones';
     protected const ENLACES    = 'TG.dbo.compras_remision_factura';
@@ -131,7 +134,7 @@ class ComprasLigueModel extends Model
                 "INSERT INTO $e (RemisionId, UuidFactura, Origen, LigadoPor)
                  SELECT ?, ?, ?, ?
                  WHERE NOT EXISTS (SELECT 1 FROM $e WHERE RemisionId = ? AND UuidFactura = ?)
-                   AND NOT EXISTS (SELECT 1 FROM $e WHERE UuidFactura = ? AND Origen = 'manual')
+                   AND NOT EXISTS (SELECT 1 FROM $e WHERE UuidFactura = ? AND Origen IN ('manual','quitada'))
                    AND NOT EXISTS (SELECT 1 FROM $e WHERE RemisionId = ? AND Origen = 'manual')
                    AND NOT EXISTS (SELECT 1 FROM " . static::REMISIONES . " WHERE Id = ? AND LigaMarca = 'manual_sin')",
                 [$id, $u, (string)$l['origen'], $por, $id, $u, $u, $id, $id]);
@@ -170,25 +173,38 @@ class ComprasLigueModel extends Model
     }
 
     /**
-     * Liga a mano: agrega (o convierte) el enlace de cada remisión con la factura; cambia aunque la remisión ya tuviera
-     * otras facturas o un par 'quitada'. La remisión pierde su marca.
+     * Escribe el origen de un par remisión–factura en una sola sentencia (MERGE con HOLDLOCK: no deja un hueco entre borrar e
+     * insertar donde el proceso automático pueda meter el mismo par). true si quedó escrito.
      */
-    public function ligarManual(string $uuid, array $remisionIds, ?string $usuario): void
+    private function fijarEnlace(int $remisionId, string $uuid, string $origen, ?string $usuario): bool
     {
-        $e = static::ENLACES;
-        foreach (explode(',', $this->listaIds($remisionIds)) as $id) {
-            $this->ejecutar("DELETE FROM $e WHERE RemisionId = ? AND UuidFactura = ?", [(int)$id, $uuid]);
-            $this->ejecutar("INSERT INTO $e (RemisionId, UuidFactura, Origen, LigadoPor) VALUES (?, ?, 'manual', ?)", [(int)$id, $uuid, $usuario]);
-            $this->ejecutar("UPDATE r SET LigaMarca = NULL FROM " . static::REMISIONES . " r WHERE r.Id = ?", [(int)$id]);
-        }
+        $usuario = $usuario === null ? null : mb_substr($usuario, 0, 100);
+        return $this->ejecutar(
+            "MERGE " . static::ENLACES . " WITH (HOLDLOCK) AS t
+             USING (SELECT CAST(? AS BIGINT) AS r, CAST(? AS VARCHAR(50)) AS u) AS s ON t.RemisionId = s.r AND t.UuidFactura = s.u
+             WHEN MATCHED THEN UPDATE SET Origen = ?, LigadoPor = ?, LigadoEn = SYSDATETIME()
+             WHEN NOT MATCHED THEN INSERT (RemisionId, UuidFactura, Origen, LigadoPor) VALUES (s.r, s.u, ?, ?);",
+            [$remisionId, $uuid, $origen, $usuario, $origen, $usuario]) !== false;
     }
 
-    /** Quita a mano el enlace remisión–factura y bloquea el par ('quitada'): el automático no lo vuelve a ligar. */
-    public function quitarEnlace(int $remisionId, string $uuid, ?string $usuario): void
+    /**
+     * Liga a mano: agrega (o convierte) el enlace de cada remisión con la factura; cambia aunque la remisión ya tuviera
+     * otras facturas o un par 'quitada'. La remisión pierde su marca. Devuelve false si algún paso falló.
+     */
+    public function ligarManual(string $uuid, array $remisionIds, ?string $usuario): bool
     {
-        $e = static::ENLACES;
-        $this->ejecutar("DELETE FROM $e WHERE RemisionId = ? AND UuidFactura = ?", [$remisionId, $uuid]);
-        $this->ejecutar("INSERT INTO $e (RemisionId, UuidFactura, Origen, LigadoPor) VALUES (?, ?, 'quitada', ?)", [$remisionId, $uuid, $usuario]);
+        $ok = true;
+        foreach (explode(',', $this->listaIds($remisionIds)) as $id) {
+            $ok = $this->fijarEnlace((int)$id, $uuid, 'manual', $usuario) && $ok;
+            $ok = $this->ejecutar("UPDATE r SET LigaMarca = NULL FROM " . static::REMISIONES . " r WHERE r.Id = ?", [(int)$id]) !== false && $ok;
+        }
+        return $ok;
+    }
+
+    /** Quita a mano el enlace remisión–factura y bloquea el par ('quitada'): el automático no lo vuelve a ligar. false si falló. */
+    public function quitarEnlace(int $remisionId, string $uuid, ?string $usuario): bool
+    {
+        return $this->fijarEnlace($remisionId, $uuid, 'quitada', $usuario);
     }
 
     /** «Devolver al automático»: borra el par (manual o quitada) y el automático vuelve a considerarlo. */
@@ -287,16 +303,35 @@ class ComprasLigueModel extends Model
             $filtroEst = 'AND r.Codgas = ?';
             $params[] = $codgas;
         }
+        $cols = "r.Id AS id, r.Codgas AS codgas, r.TipoDocumento AS tipo, r.Estado AS estado, r.Bol AS bol,
+                   r.NombreOriginal AS nombre, CONVERT(varchar(10), r.CorreoFecha, 23) AS fecha, e.Nombre AS estacion";
+        $f = $this->fechaSql($fecha);
         $rows = $this->sql->selectSafe("
-            SELECT TOP 300 r.Id AS id, r.Codgas AS codgas, r.TipoDocumento AS tipo, r.Estado AS estado, r.Bol AS bol,
-                   r.NombreOriginal AS nombre, CONVERT(varchar(10), r.CorreoFecha, 23) AS fecha, e.Nombre AS estacion
+            SELECT TOP 300 $cols
             FROM " . static::REMISIONES . " r WITH (NOLOCK)
             LEFT JOIN TG.dbo.Estaciones e ON e.Codigo = r.Codgas
             WHERE r.CorreoFecha >= $d AND r.CorreoFecha < DATEADD(day, 1, $h) $filtroEst
               AND r.TipoDocumento IN (" . self::TIPOS . ") AND r.Estado IN ('leida','por_revisar')
-            ORDER BY r.CorreoFecha, r.Id", $params);
+            ORDER BY ABS(DATEDIFF(day, r.CorreoFecha, $f)), r.Id", $params);
         if ($rows === false) {
             return false;
+        }
+        // Lo que la factura ya tiene ligado se muestra siempre (aunque caiga fuera de la estación, la ventana, el tipo o el estado):
+        // si no, el usuario no podría verlo ni conservarlo al guardar.
+        $propias = $this->sql->selectSafe("
+            SELECT $cols
+            FROM " . static::ENLACES . " l WITH (NOLOCK)
+            JOIN " . static::REMISIONES . " r WITH (NOLOCK) ON r.Id = l.RemisionId
+            LEFT JOIN TG.dbo.Estaciones e ON e.Codigo = r.Codgas
+            WHERE l.UuidFactura = ? AND l.Origen <> 'quitada'", [$uuid]);
+        if ($propias === false) {
+            return false;
+        }
+        $vistos = array_flip(array_map(fn($x) => (int)$x['id'], $rows));
+        foreach ($propias as $x) {
+            if (!isset($vistos[(int)$x['id']])) {
+                $rows[] = $x;
+            }
         }
         $porRem = [];
         if ($rows) {
@@ -319,6 +354,27 @@ class ComprasLigueModel extends Model
         usort($rows, fn($a, $b) =>
             [$a['propia'] ? 0 : ($a['facturas'] ? 2 : 1), $a['fecha'], $a['id']] <=> [$b['propia'] ? 0 : ($b['facturas'] ? 2 : 1), $b['fecha'], $b['id']]);
         return $rows;
+    }
+
+    /**
+     * Remisiones marcadas varias/disputada con correo en [$desde, $hasta] (llaves del cruce): la pantalla las usa para mostrar
+     * «varias candidatas» en las facturas sin enlace en vez de «sin remisión».
+     * @return array|false
+     */
+    public function remisionesAmbiguas(string $desde, string $hasta)
+    {
+        if (!$this->disponible()) {
+            return false;
+        }
+        $d = $this->fechaSql($desde);
+        $h = $this->fechaSql($hasta);
+        return $this->sql->selectSafe("
+            SELECT r.Id AS id, r.Codgas AS codgas, r.TipoDocumento AS tipo, r.Estado AS estado, r.Bol AS bol,
+                   r.BolCandidatos AS bol_candidatos, r.BolAsunto AS bol_asunto, r.Pedido AS pedido, r.RemisionRp AS remision_rp,
+                   CONVERT(varchar(19), r.CorreoFecha, 120) AS correo_fecha, r.LigaMarca AS liga_marca
+            FROM " . static::REMISIONES . " r WITH (NOLOCK)
+            WHERE r.LigaMarca IN ('varias','disputada') AND r.CorreoFecha >= $d AND r.CorreoFecha < DATEADD(day, 1, $h)
+              AND r.TipoDocumento IN (" . self::TIPOS . ") AND r.Estado IN ('leida','por_revisar')");
     }
 
     /** Enlaces vigentes y marca de una remisión: ['marca' => ?string, 'enlaces' => [['uuid','origen'], ...]] o null si no existe. */

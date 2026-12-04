@@ -193,7 +193,9 @@ class ComprasRegistroModel extends Model
         }
         $guardado = $this->ligue()->disponible() ? $this->ligue()->ligadasPorUuid($desde, $hasta) : false;
         if (is_array($guardado)) {
-            return $this->conLigueGuardado($rows, $guardado, $vacio);
+            $amb = $this->ligue()->remisionesAmbiguas(date('Y-m-d', strtotime($desde . ' -' . ComprasLigue::VENTANA_ANTES . ' days')),
+                                                      date('Y-m-d', strtotime($hasta . ' +' . ComprasLigue::VENTANA_DESPUES . ' days')));
+            return $this->conLigueGuardado($rows, $guardado, $vacio, $amb === false ? [] : $amb);
         }
 
         $rem = $this->remisionesDelRango($desde, $hasta, 7, 21);
@@ -228,8 +230,11 @@ class ComprasRegistroModel extends Model
         return $rows;
     }
 
-    /** Pantalla con el ligue guardado: cada factura muestra las remisiones que tiene enlazadas (sin calcular el cruce). */
-    private function conLigueGuardado(array $rows, array $guardado, array $vacio): array
+    /**
+     * Pantalla con el ligue guardado: cada factura muestra las remisiones que tiene enlazadas (sin calcular el cruce). Las sin enlace
+     * salen «varias» si hay remisiones marcadas varias/disputada que cruzarían con ellas ($ambiguas), si no «ninguna».
+     */
+    private function conLigueGuardado(array $rows, array $guardado, array $vacio, array $ambiguas = []): array
     {
         foreach ($rows as &$r) {
             $r += $vacio;
@@ -239,7 +244,7 @@ class ComprasRegistroModel extends Model
             $r['remision_guardado'] = true;
             $res = ComprasLigue::resumirEnlaces($guardado[strtoupper((string)$r['uuid'])] ?? []);
             if ($res === null) {
-                $r['remision_estado'] = ComprasLigue::estadoSinLigue($r);
+                $r['remision_estado'] = ComprasLigue::estadoSinEnlace($r, $ambiguas);
             } else {
                 $r['remision_estado']  = 'ligada';
                 $r['remision_origen']  = $res['origen'];

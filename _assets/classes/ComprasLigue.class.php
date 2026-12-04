@@ -10,7 +10,8 @@
  * Reglas de oro (el automático nunca las rompe):
  *   - No toca enlaces existentes: solo agrega. Nunca quita ni cambia uno.
  *   - Una remisión ligada a mano, o descartada a mano (marca manual_sin), no recibe enlaces automáticos.
- *   - Una factura con algún enlace manual no recibe enlaces automáticos.
+ *   - Una factura que un usuario tocó (algún enlace manual o algún par quitado) no recibe enlaces automáticos hasta que se
+ *     «devuelva al automático».
  *   - Un par que el usuario quitó (origen 'quitada') no se vuelve a ligar ni cuenta como candidata de esa factura.
  *   - Llaves fuertes (exacta, rp, rp_bol) pueden compartir una remisión entre varias facturas. Las débiles (pedido,
  *     candidato) nunca comparten ni se agregan a una remisión que ya tiene enlaces; si dos facturas la reclaman solo
@@ -56,6 +57,7 @@ final class ComprasLigue
             $u  = (string)$l['uuid'];
             $pares["$id|$u"] = true;
             if ($l['origen'] === 'quitada') {
+                $manualFac[$u] = true; // el usuario ya tocó esta factura: el automático no le agrega más
                 continue;
             }
             $porRem[$id][] = $l;
@@ -181,20 +183,25 @@ final class ComprasLigue
 
     /**
      * Al guardar el selector de remisiones de una factura: compara las remisiones que tiene ligadas con las que el usuario dejó
-     * marcadas. Los ids se normalizan (enteros positivos, sin repetir).
+     * marcadas. Solo cuenta lo que el selector mostró ($mostrados): un enlace que no salió en la lista (otra estación, otra fecha,
+     * lista aún cargando o con error) ni se quita ni se agrega. Los ids se normalizan (enteros positivos en número o texto de
+     * dígitos, sin repetir; arreglos y basura se ignoran).
      * @return array ['agregar' => int[], 'quitar' => int[]]
      */
-    public static function diferenciaManual(array $actuales, array $deseados): array
+    public static function diferenciaManual(array $actuales, array $deseados, array $mostrados): array
     {
-        $norm = fn(array $v) => array_values(array_unique(array_filter(array_map('intval', $v), fn($i) => $i > 0)));
+        $norm = fn(array $v) => array_values(array_unique(array_filter(
+            array_map(fn($i) => (is_int($i) || (is_string($i) && ctype_digit($i))) ? (int)$i : 0, $v), fn($i) => $i > 0)));
         $a = $norm($actuales);
-        $d = $norm($deseados);
-        return ['agregar' => array_values(array_diff($d, $a)), 'quitar' => array_values(array_diff($a, $d))];
+        $m = $norm($mostrados);
+        $d = array_values(array_intersect($norm($deseados), $m));
+        return ['agregar' => array_values(array_diff($d, $a)), 'quitar' => array_values(array_diff(array_intersect($a, $m), $d))];
     }
 
     /**
      * De las remisiones ligadas a una factura (filas de ComprasLigueModel::ligadasPorUuid) elige la que se muestra:
-     * primero las ligadas a mano, luego carta porte antes que remisión del proveedor, luego el correo más reciente.
+     * primero las ligadas a mano, luego las de llave fuerte (exacta, rp, rp_bol) antes que las débiles (pedido, candidato),
+     * luego carta porte antes que remisión del proveedor y por último el correo más reciente.
      * @return array|null ['principal' => fila, 'origen' => string, 'manual' => bool, 'ids' => int[]] o null si no hay filas
      */
     public static function resumirEnlaces(array $filas): ?array
@@ -202,10 +209,12 @@ final class ComprasLigue
         if (!$filas) {
             return null;
         }
-        $prio = ['carta_porte_pemex' => 0, 'remision_proveedor' => 1];
-        usort($filas, fn($a, $b) =>
-            [($a['origen'] ?? '') === 'manual' ? 0 : 1, $prio[$a['tipo'] ?? ''] ?? 9, $b['correo_fecha'] ?? '']
-            <=> [($b['origen'] ?? '') === 'manual' ? 0 : 1, $prio[$b['tipo'] ?? ''] ?? 9, $a['correo_fecha'] ?? '']);
+        $prio  = ['carta_porte_pemex' => 0, 'remision_proveedor' => 1];
+        $clave = fn($f) => [
+            ($f['origen'] ?? '') === 'manual' ? 0 : (in_array($f['origen'] ?? '', self::LLAVES_FUERTES, true) ? 1 : 2),
+            $prio[$f['tipo'] ?? ''] ?? 9,
+        ];
+        usort($filas, fn($a, $b) => array_merge($clave($a), [$b['correo_fecha'] ?? '']) <=> array_merge($clave($b), [$a['correo_fecha'] ?? '']));
         $ids = array_map(fn($f) => (int)$f['id'], $filas);
         sort($ids);
         return [
@@ -223,6 +232,35 @@ final class ComprasLigue
     public static function estadoSinLigue(array $factura): string
     {
         return ComprasRemisionCruce::cruzar($factura, [])['estado'];
+    }
+
+    /**
+     * Estado de una factura SIN enlaces guardados, mirando las remisiones marcadas varias/disputada: si alguna cruzaría con ella
+     * (misma estación o RP completo de MGC, dentro de la ventana de fechas) la factura es 'varias' (ambigua: la remisión sí llegó) en
+     * lugar de 'ninguna'. Sin ambiguas, igual que estadoSinLigue.
+     * @param array $ambiguas remisiones con liga_marca varias/disputada (llaves de ComprasRemisionCruce)
+     */
+    public static function estadoSinEnlace(array $factura, array $ambiguas): string
+    {
+        $estado = self::estadoSinLigue($factura);
+        if ($estado !== 'ninguna' || !$ambiguas) {
+            return $estado;
+        }
+        $fecha = (string)($factura['fecha'] ?? '');
+        if ($fecha === '') {
+            return $estado;
+        }
+        $desde = date('Y-m-d', strtotime($fecha . ' -' . self::VENTANA_ANTES . ' days'));
+        $hasta = date('Y-m-d', strtotime($fecha . ' +' . self::VENTANA_DESPUES . ' days'));
+        $est   = isset($factura['est_codgas']) && $factura['est_codgas'] !== '' ? (int)$factura['est_codgas'] : null;
+        $rp    = ($factura['proveedor_rfc'] ?? '') === ComprasRemisionCruce::RFC_MGC ? ComprasRemisionCruce::normalizarRp($factura['remision'] ?? null) : null;
+        $pool  = array_values(array_filter($ambiguas, function ($r) use ($est, $rp, $desde, $hasta) {
+            $dia = substr((string)($r['correo_fecha'] ?? ''), 0, 10);
+            $aqui = ($est !== null && (int)($r['codgas'] ?? 0) === $est)
+                || ($rp !== null && ComprasRemisionCruce::normalizarRp($r['remision_rp'] ?? null) === $rp);
+            return $aqui && $dia >= $desde && $dia <= $hasta;
+        }));
+        return ($pool && in_array(ComprasRemisionCruce::cruzar($factura, $pool)['estado'], ['ligada', 'varias'], true)) ? 'varias' : $estado;
     }
 
     /**

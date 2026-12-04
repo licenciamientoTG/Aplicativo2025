@@ -556,6 +556,7 @@
         var factura = null;
 
         function cargar() {
+            $('#ligueGuardar').prop('disabled', true); // solo se puede guardar con la lista cargada y vista
             var $cuerpo = $('#ligueCuerpo').html('<tr><td colspan="7" class="text-muted">Consultando…</td></tr>');
             $.getJSON(routeUrl('compras.ligue_candidatas'), {
                 uuid: factura.uuid, fecha: factura.fecha, codgas: factura.est_codgas === null || factura.est_codgas === undefined ? '' : factura.est_codgas,
@@ -563,6 +564,7 @@
             }).done(function (resp) {
                 var rows = resp.data || [];
                 if (!rows.length) { $cuerpo.html('<tr><td colspan="7" class="text-muted">No hay remisiones cerca de esta factura. Prueba con «todas las estaciones».</td></tr>'); return; }
+                $('#ligueGuardar').prop('disabled', false);
                 $cuerpo.html(rows.map(function (x) {
                     var otras = x.facturas.filter(function (f) { return String(f.uuid).toUpperCase() !== String(factura.uuid).toUpperCase(); });
                     var ligada = x.facturas.length === 0 ? '<span class="text-muted">libre</span>'
@@ -590,9 +592,11 @@
         $('#ligueAmpliar').on('change', cargar);
 
         $('#ligueGuardar').on('click', function () {
+            // Se manda lo que el selector mostró y lo marcado: lo que no salió en la lista no se toca en el servidor.
+            var mostrados = $('#ligueCuerpo .ligue-chk').map(function () { return this.value; }).get();
             var ids = $('#ligueCuerpo .ligue-chk:checked').map(function () { return this.value; }).get();
             var $b = $(this).prop('disabled', true);
-            $.post(routeUrl('compras.ligue_guardar'), { uuid: factura.uuid, remision_ids: ids })
+            $.post(routeUrl('compras.ligue_guardar'), { uuid: factura.uuid, mostrados: mostrados, remision_ids: ids })
                 .done(function () { modal.hide(); tabla.ajax.reload(null, false); })
                 .fail(function (xhr) { aviso('error', escHtml((xhr.responseJSON && xhr.responseJSON.error) || 'No se pudo guardar')); })
                 .always(function () { $b.prop('disabled', false); });

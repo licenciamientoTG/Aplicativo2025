@@ -293,19 +293,21 @@ class Compras
     }
 
     /**
-     * Guarda el selector: la factura queda con exactamente las remisiones marcadas. Lo nuevo se liga como «manual»; lo
-     * desmarcado se quita y el par queda bloqueado (el automático no lo vuelve a ligar). POST uuid, remision_ids[].
+     * Guarda el selector. La factura queda con las remisiones marcadas ENTRE LAS QUE EL SELECTOR MOSTRÓ: lo nuevo se liga como
+     * «manual»; lo desmarcado se quita y el par queda bloqueado (el automático no lo vuelve a ligar). Lo que no se mostró no se toca.
+     * POST uuid, mostrados[] (ids que se pintaron), remision_ids[] (los marcados). Todo o nada: si una escritura falla se revierte.
      */
     public function ligue_guardar(): void
     {
         $ligue = $this->ligueListo();
         $uuid  = $this->uuidDeFactura($ligue, $_POST);
-        $pedidos = $_POST['remision_ids'] ?? [];
-        if (!is_array($pedidos) || count($pedidos) > 20) {
+        $mostrados = $_POST['mostrados'] ?? [];
+        $pedidos   = $_POST['remision_ids'] ?? [];
+        if (!is_array($mostrados) || !is_array($pedidos) || count($mostrados) > 400 || count($pedidos) > 20) {
             $this->fallo(400, 'Máximo 20 remisiones por factura');
         }
         $actuales = array_column($ligue->remisionesDeFactura($uuid), 'id');
-        $dif      = ComprasLigue::diferenciaManual($actuales, $pedidos);
+        $dif      = ComprasLigue::diferenciaManual($actuales, $pedidos, $mostrados);
         foreach ($dif['agregar'] as $id) {
             if ($ligue->ligueDeRemision($id) === null) {
                 $this->fallo(404, "Remisión $id no encontrada");
@@ -318,12 +320,24 @@ class Compras
         $usuario = $this->userNombre();
         $nuevos  = array_values(array_unique(array_merge(array_diff($actuales, $dif['quitar']), $dif['agregar'])));
         sort($nuevos);
+
+        $db = MySqlPdoHandler::getInstance();
+        $db->beginTransaction();
+        $ok = true;
         if ($dif['agregar']) {
-            $ligue->ligarManual($uuid, $dif['agregar'], $usuario);
-            $this->registroModel->auditar('F', $uuid, 'LIGAR', 'remision', implode(',', $actuales), implode(',', $nuevos), $this->userId(), $usuario);
+            $ok = $ligue->ligarManual($uuid, $dif['agregar'], $usuario) && $ok;
         }
         foreach ($dif['quitar'] as $id) {
-            $ligue->quitarEnlace($id, $uuid, $usuario);
+            $ok = $ligue->quitarEnlace($id, $uuid, $usuario) && $ok;
+        }
+        if (!$ok) {
+            $db->rollBack();
+            $this->fallo(500, 'No se pudo guardar el ligue; no se hizo ningún cambio');
+        }
+        $db->commit();
+        // La auditoría solo se registra cuando la escritura quedó confirmada.
+        if ($dif['agregar']) {
+            $this->registroModel->auditar('F', $uuid, 'LIGAR', 'remision', implode(',', $actuales), implode(',', $nuevos), $this->userId(), $usuario);
         }
         if ($dif['quitar']) {
             $this->registroModel->auditar('F', $uuid, 'DESLIGAR', 'remision', implode(',', $actuales), implode(',', $nuevos), $this->userId(), $usuario);

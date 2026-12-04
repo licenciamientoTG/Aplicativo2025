@@ -8,7 +8,8 @@
  * Uso:
  *   php cron\ligar_remisiones.php [--aplicar] [--desde=AAAA-MM-DD] [--hasta=AAAA-MM-DD]
  *   Sin --aplicar solo imprime lo que haría (no escribe nada).
- *   --desde: default ComprasLigueModel::DESDE (el lector empezó el 2026-11-21; lo anterior no se reprocesa).
+ *   --desde: default el mayor entre ComprasLigueModel::DESDE (el lector empezó el 2026-11-21; lo anterior no se reprocesa) y hoy menos
+ *            VENTANA_DIAS (90) días, para que cada corrida cueste lo mismo con los meses.
  *   --hasta: default hoy.
  *   Salida: 0 ok, 1 error (SQL sin correr, BD caída), 2 otra corrida en curso.
  *
@@ -31,7 +32,9 @@ function log_ligue(string $msg): void
     echo '[' . date('Y-m-d H:i:s') . '] ' . $msg . "\n";
 }
 
-$opts = ['aplicar' => false, 'desde' => ComprasLigueModel::DESDE, 'hasta' => date('Y-m-d'), 'espera' => 0];
+// Por default no se mira más atrás de VENTANA_DIAS: el costo de cada corrida no crece con los meses (un relleno viejo se pide con --desde).
+$opts = ['aplicar' => false, 'desde' => max(ComprasLigueModel::DESDE, date('Y-m-d', strtotime('-' . ComprasLigueModel::VENTANA_DIAS . ' days'))),
+         'hasta' => date('Y-m-d'), 'espera' => 0];
 foreach (array_slice($argv ?? [], 1) as $a) {
     if ($a === '--aplicar') {
         $opts['aplicar'] = true;
