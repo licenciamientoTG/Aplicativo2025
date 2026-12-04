@@ -1,0 +1,310 @@
+<?php
+/**
+ * Cumplimiento LFPIORPI: operaciones del mes (SG12, solo lectura), UMA, catálogo,
+ * expedientes por RFC, documentos con historial de versiones y bitácora (TG).
+ *
+ * Los archivos viven en la NAS (PldArchivos); aquí solo metadatos. Nada se borra:
+ * reemplazar o dar de baja marca vigente = 0.
+ */
+class PldExpedientesModel extends Model
+{
+    private const EXP = '[TG].dbo.pld_expedientes';
+    private const DOC = '[TG].dbo.pld_documentos';
+    private const TIPOS = '[TG].dbo.pld_doc_tipos';
+    private const UMA = '[TG].dbo.pld_uma';
+    private const BIT = '[TG].dbo.pld_bitacora';
+
+    private const TIPOS_PERSONA = ['fisica', 'moral', 'derecho_publico', 'otro'];
+
+    /** Campos editables del expediente (lista blanca; el RFC no se edita). */
+    private const CAMPOS_EDITABLES = [
+        'razon_social', 'tipo_persona', 'poderes_en_acta', 'representante_nombre', 'representante_rfc_curp',
+        'representante_fecha_nacimiento', 'id_tipo', 'id_autoridad', 'id_numero', 'id_vencimiento', 'actividad',
+    ];
+    private const CAMPOS_FECHA = ['representante_fecha_nacimiento', 'id_vencimiento'];
+
+    /** Columnas de pld_expedientes con fechas ya formateadas. */
+    private const SELECT_EXP = "id, rfc, razon_social, tipo_persona, riesgo, CAST(poderes_en_acta AS int) AS poderes_en_acta,
+            representante_nombre, representante_rfc_curp, CONVERT(varchar(10), representante_fecha_nacimiento, 23) AS representante_fecha_nacimiento,
+            id_tipo, id_autoridad, id_numero, CONVERT(varchar(10), id_vencimiento, 23) AS id_vencimiento, actividad,
+            creado_por, CONVERT(varchar(19), creado_at, 120) AS creado_at, CONVERT(varchar(19), actualizado_at, 120) AS actualizado_at";
+
+    private const SELECT_DOC = "id, expediente_id, tipo_codigo, ruta_nas, nombre_archivo, mime_type, tamano, sha256,
+            CONVERT(varchar(10), fecha_emision, 23) AS fecha_emision, CONVERT(varchar(10), fecha_vencimiento, 23) AS fecha_vencimiento,
+            subido_por, CONVERT(varchar(19), subido_at, 120) AS subido_at, CAST(vigente AS int) AS vigente,
+            CONVERT(varchar(19), reemplazado_at, 120) AS reemplazado_at, reemplazado_por, motivo_reemplazo";
+
+    // ------------------------------------------------------------------ UMA
+
+    /** UMA vigente el primer día del mes. Sin dato => RuntimeException (nunca se usa otra en silencio). */
+    public function umaDelMes(string $mes): float
+    {
+        $desde = PldCumplimiento::rangoMes($mes)['desde'];
+        $r = $this->sql->select("SELECT TOP 1 valor FROM " . self::UMA . " WHERE vigente_desde <= ? ORDER BY vigente_desde DESC", [$desde]);
+        if (!$r) {
+            throw new RuntimeException("Falta la UMA vigente para $mes en pld_uma");
+        }
+        return (float)$r[0]['valor'];
+    }
+
+    // ------------------------------------------------------ Operaciones (SG12)
+
+    /**
+     * Anticipos de clientes débito del mes cuyo DOCUMENTO (codgas, tip, nro) suma >= $umbral.
+     * Mismas reglas de anticipo que DebitClientsCierreModel::calcularDia.
+     *
+     * @return array<int,array<string,mixed>> filas para PldCumplimiento::agruparOperaciones
+     */
+    public function operacionesMes(string $mes, float $umbral): array
+    {
+        $r = PldCumplimiento::rangoMes($mes);
+        $query = "
+            SELECT UPPER(LTRIM(RTRIM(C.rfc))) AS rfc, C.cod AS codcli, C.den AS cliente,
+                   CONVERT(varchar(10), CAST(t1.fch AS DATETIME) - 1, 23) AS fecha,
+                   t1.codgas, G.abr AS estacion, t1.tip, t1.nro, t1.satuid AS uuid,
+                   CAST(SUM(t2.mtoori + t2.mtoiva) / 100.0 AS decimal(18,2)) AS monto
+              FROM [SG12].dbo.DocumentosC t1 WITH (NOLOCK)
+              JOIN [SG12].dbo.Documentos t2 WITH (NOLOCK)
+                ON t1.nro = t2.nro AND t1.codgas = t2.codgas AND t1.tip = t2.tip
+              JOIN [SG12].dbo.Clientes C WITH (NOLOCK)
+                ON C.cod = t2.codopr AND C.tipval = 4 AND C.codest <> -1
+              LEFT JOIN [SG12].dbo.Gasolineras G WITH (NOLOCK) ON G.cod = t1.codgas
+             WHERE t1.fch BETWEEN ? AND ?
+               AND t2.mtoiva > 0
+               AND t2.codprd NOT IN (1,2,3,-64,179,180,181,192,193)
+               AND t2.mto > 100
+               AND ISNULL(t1.flgcon, 0) <> 141
+             GROUP BY C.rfc, C.cod, C.den, t1.fch, t1.codgas, G.abr, t1.tip, t1.nro, t1.satuid
+            HAVING SUM(t2.mtoori + t2.mtoiva) / 100.0 >= ?
+             ORDER BY monto DESC, t1.fch, t1.codgas, t1.nro
+            OPTION (RECOMPILE)";
+        $rows = $this->sql->select($query, [dateToInt($r['desde']), dateToInt($r['hasta']), round($umbral, 2)]) ?: [];
+        foreach ($rows as &$f) {
+            $f['rfc'] = (string)$f['rfc'];
+            $f['codcli'] = (int)$f['codcli'];
+            $f['codgas'] = (int)$f['codgas'];
+            $f['nro'] = (int)$f['nro'];
+            $f['tip'] = trim((string)$f['tip']);
+            $f['cliente'] = trim((string)$f['cliente']);
+            $f['uuid'] = $f['uuid'] === null ? null : trim((string)$f['uuid']);
+            $f['monto'] = (float)$f['monto'];
+        }
+        unset($f);
+        return $rows;
+    }
+
+    // ---------------------------------------------------- Catálogo y expedientes
+
+    public function catalogoDocumentos(): array
+    {
+        return $this->sql->select("SELECT codigo, nombre, aplica_a, CAST(obligatorio AS int) AS obligatorio FROM " . self::TIPOS . " ORDER BY aplica_a, id") ?: [];
+    }
+
+    public function expedientePorRfc(string $rfc): ?array
+    {
+        $r = $this->sql->select("SELECT " . self::SELECT_EXP . " FROM " . self::EXP . " WHERE rfc = ?", [PldCumplimiento::normalizarRfc($rfc)]);
+        return $r ? $r[0] : null;
+    }
+
+    /** Todos los expedientes (vista de vigilancia de vencimientos). */
+    public function expedientes(): array
+    {
+        return $this->sql->select("SELECT " . self::SELECT_EXP . " FROM " . self::EXP . " ORDER BY razon_social, rfc") ?: [];
+    }
+
+    public function crearExpediente(array $d, int $userId): int
+    {
+        $rfc = PldCumplimiento::normalizarRfc((string)($d['rfc'] ?? ''));
+        if (!preg_match('/^[A-Z&Ñ0-9]{12,13}$/u', $rfc)) {
+            throw new InvalidArgumentException('RFC inválido');
+        }
+        $tipo = (string)($d['tipo_persona'] ?? '');
+        if (!in_array($tipo, self::TIPOS_PERSONA, true)) {
+            throw new InvalidArgumentException('Tipo de persona inválido');
+        }
+        $v = $this->valoresEditables($d);
+        $id = $this->sql->insert(
+            "INSERT INTO " . self::EXP . " (rfc, razon_social, tipo_persona, poderes_en_acta, representante_nombre, representante_rfc_curp,
+                    representante_fecha_nacimiento, id_tipo, id_autoridad, id_numero, id_vencimiento, actividad, creado_por)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            [$rfc, $v['razon_social'], $tipo, $v['poderes_en_acta'] ?? 0, $v['representante_nombre'], $v['representante_rfc_curp'],
+             $v['representante_fecha_nacimiento'], $v['id_tipo'], $v['id_autoridad'], $v['id_numero'], $v['id_vencimiento'], $v['actividad'], $userId]
+        );
+        $id = (int)$id;
+        $this->bitacora($userId, $id, null, 'alta_expediente', $rfc);
+        return $id;
+    }
+
+    /** Actualiza solo los campos presentes en $d (lista blanca). */
+    public function actualizarExpediente(int $id, array $d, int $userId): void
+    {
+        if (isset($d['tipo_persona']) && !in_array((string)$d['tipo_persona'], self::TIPOS_PERSONA, true)) {
+            throw new InvalidArgumentException('Tipo de persona inválido');
+        }
+        $v = $this->valoresEditables($d);
+        $sets = [];
+        $params = [];
+        foreach (self::CAMPOS_EDITABLES as $campo) {
+            if (array_key_exists($campo, $d)) {
+                $sets[] = "$campo = ?";
+                $params[] = $campo === 'tipo_persona' ? (string)$d[$campo] : $v[$campo];
+            }
+        }
+        if (!$sets) {
+            return;
+        }
+        $params[] = $id;
+        $n = $this->sql->updateSafe("UPDATE " . self::EXP . " SET " . implode(', ', $sets) . ", actualizado_at = GETDATE() WHERE id = ?", $params);
+        if ($n === false) {
+            throw new RuntimeException('No se pudo actualizar el expediente');
+        }
+        if ($n === 0) {
+            throw new RuntimeException('Expediente no encontrado');
+        }
+        $this->bitacora($userId, $id, null, 'edita_expediente', implode(', ', array_keys(array_intersect_key($d, array_flip(self::CAMPOS_EDITABLES)))));
+    }
+
+    // ------------------------------------------------------------- Documentos
+
+    /** @return array<string,array<string,mixed>> código => fila vigente */
+    public function documentosVigentes(int $expedienteId): array
+    {
+        $rows = $this->sql->select("SELECT " . self::SELECT_DOC . " FROM " . self::DOC . " WHERE expediente_id = ? AND vigente = 1 ORDER BY id", [$expedienteId]) ?: [];
+        $mapa = [];
+        foreach ($rows as $r) {
+            $mapa[$r['tipo_codigo']] = $r;
+        }
+        return $mapa;
+    }
+
+    /** Todas las versiones de un documento, la más nueva primero. */
+    public function historialDocumento(int $expedienteId, string $tipoCodigo): array
+    {
+        return $this->sql->select("SELECT " . self::SELECT_DOC . " FROM " . self::DOC . " WHERE expediente_id = ? AND tipo_codigo = ? ORDER BY id DESC", [$expedienteId, $tipoCodigo]) ?: [];
+    }
+
+    public function documentoPorId(int $id): ?array
+    {
+        $r = $this->sql->select("SELECT " . self::SELECT_DOC . " FROM " . self::DOC . " WHERE id = ?", [$id]);
+        return $r ? $r[0] : null;
+    }
+
+    /**
+     * Registra un archivo ya guardado en la NAS. En una sola transacción: el vigente anterior del
+     * mismo tipo pasa a vigente = 0 (con motivo), se inserta el nuevo y se anota la bitácora.
+     * Cualquier fallo revierte y borra el archivo huérfano de la NAS.
+     *
+     * @param array $archivo salida de PldArchivos::guardar
+     * @param array $meta ['fecha_emision'=>?, 'fecha_vencimiento'=>?]
+     */
+    public function agregarDocumento(int $expedienteId, string $tipoCodigo, array $archivo, array $meta, int $userId, ?string $motivo): int
+    {
+        $conn = $this->sql->getConnection();
+        $propia = !$conn->inTransaction();
+        $propia ? $this->sql->beginTransaction() : $conn->exec('SAVE TRANSACTION pld_doc');
+        try {
+            $existe = $this->sql->select("SELECT TOP 1 1 AS x FROM " . self::TIPOS . " WHERE codigo = ?", [$tipoCodigo]);
+            if (!$existe) {
+                throw new InvalidArgumentException('Tipo de documento desconocido');
+            }
+            $emision = $this->fechaONull($meta['fecha_emision'] ?? null);
+            $vence = $this->fechaONull($meta['fecha_vencimiento'] ?? null);
+            $motivo = $this->textoONull($motivo);
+
+            $previo = $this->sql->select("SELECT id FROM " . self::DOC . " WHERE expediente_id = ? AND tipo_codigo = ? AND vigente = 1", [$expedienteId, $tipoCodigo]) ?: [];
+            foreach ($previo as $p) {
+                $n = $this->sql->updateSafe("UPDATE " . self::DOC . " SET vigente = 0, reemplazado_at = GETDATE(), reemplazado_por = ?, motivo_reemplazo = ? WHERE id = ?", [$userId, $motivo, (int)$p['id']]);
+                if ($n === false) {
+                    throw new RuntimeException('No se pudo marcar el documento anterior como reemplazado');
+                }
+            }
+            $id = (int)$this->sql->insert(
+                "INSERT INTO " . self::DOC . " (expediente_id, tipo_codigo, ruta_nas, nombre_archivo, mime_type, tamano, sha256, fecha_emision, fecha_vencimiento, subido_por)
+                 VALUES (?,?,?,?,?,?,?,?,?,?)",
+                [$expedienteId, $tipoCodigo, $archivo['ruta_nas'], $archivo['nombre_archivo'], $archivo['mime'], $archivo['tamano'], $archivo['sha256'], $emision, $vence, $userId]
+            );
+            $this->bitacora($userId, $expedienteId, $id, $previo ? 'reemplaza_documento' : 'sube_documento', $tipoCodigo . ($motivo ? ": $motivo" : ''));
+            if ($propia) {
+                $this->sql->commit();
+            }
+            return $id;
+        } catch (Throwable $e) {
+            $propia ? $this->sql->rollBack() : $conn->exec('ROLLBACK TRANSACTION pld_doc');
+            PldArchivos::borrarHuerfano((string)($archivo['ruta_nas'] ?? ''));
+            throw $e;
+        }
+    }
+
+    /** Baja lógica: vigente = 0, sin borrar fila ni archivo. */
+    public function bajaDocumento(int $docId, string $motivo, int $userId): void
+    {
+        $motivo = $this->textoONull($motivo);
+        if ($motivo === null) {
+            throw new InvalidArgumentException('El motivo de la baja es obligatorio');
+        }
+        $doc = $this->documentoPorId($docId);
+        $n = $this->sql->updateSafe("UPDATE " . self::DOC . " SET vigente = 0, reemplazado_at = GETDATE(), reemplazado_por = ?, motivo_reemplazo = ? WHERE id = ? AND vigente = 1", [$userId, $motivo, $docId]);
+        if ($n === false) {
+            throw new RuntimeException('No se pudo dar de baja el documento');
+        }
+        if ($n === 0 || $doc === null) {
+            throw new RuntimeException('Documento no encontrado o ya dado de baja');
+        }
+        $this->bitacora($userId, (int)$doc['expediente_id'], $docId, 'baja_documento', $motivo);
+    }
+
+    /** @param string $accion 've_documento' | 'descarga_documento' */
+    public function registrarAcceso(int $userId, int $docId, string $accion): void
+    {
+        if (!in_array($accion, ['ve_documento', 'descarga_documento'], true)) {
+            throw new InvalidArgumentException('Acción de acceso inválida');
+        }
+        $doc = $this->documentoPorId($docId);
+        $this->bitacora($userId, $doc ? (int)$doc['expediente_id'] : null, $docId, $accion, null);
+    }
+
+    // ---------------------------------------------------------------- Helpers
+
+    private function bitacora(int $userId, ?int $expedienteId, ?int $docId, string $accion, ?string $detalle): void
+    {
+        $this->sql->insert(
+            "INSERT INTO " . self::BIT . " (usuario_id, expediente_id, documento_id, accion, detalle) VALUES (?,?,?,?,?)",
+            [$userId, $expedienteId, $docId, $accion, $detalle === null ? null : mb_substr($detalle, 0, 500)]
+        );
+    }
+
+    /** Valores saneados de los campos editables (los ausentes quedan null). */
+    private function valoresEditables(array $d): array
+    {
+        $v = [];
+        foreach (self::CAMPOS_EDITABLES as $campo) {
+            $x = $d[$campo] ?? null;
+            if (in_array($campo, self::CAMPOS_FECHA, true)) {
+                $v[$campo] = $this->fechaONull($x);
+            } elseif ($campo === 'poderes_en_acta') {
+                $v[$campo] = empty($x) ? 0 : 1;
+            } elseif ($campo !== 'tipo_persona') {
+                $v[$campo] = $this->textoONull($x);
+            }
+        }
+        return $v;
+    }
+
+    private function textoONull($x): ?string
+    {
+        $t = trim((string)($x ?? ''));
+        return $t === '' ? null : $t;
+    }
+
+    private function fechaONull($x): ?string
+    {
+        $t = trim((string)($x ?? ''));
+        if ($t === '') {
+            return null;
+        }
+        if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $t, $m) || !checkdate((int)$m[2], (int)$m[3], (int)$m[1])) {
+            throw new InvalidArgumentException("Fecha inválida: $t");
+        }
+        return $t;
+    }
+}
