@@ -2982,6 +2982,66 @@ class DespachosModel extends Model
     }
 
     /**
+     * Cache mensual de efectivo para el consolidado corporativo (codgas=0).
+     * La tabla vive en TG; toda lectura fuente permanece en SG12.
+     * Devuelve null si falla la tabla auxiliar para permitir fallback a SG12.
+     *
+     * @return array{rows:list<array{fecha:int,turno:int,monto:float}>,updated_at:string,cache_hit:bool}|null
+     */
+    public function get_cached_cash_sales_month(int $year, int $month): ?array
+    {
+        $start = DateTimeImmutable::createFromFormat('!Y-n-j', $year . '-' . $month . '-1');
+        if (!$start) {
+            return null;
+        }
+        $end = $start->modify('last day of this month');
+        $utc = new DateTimeZone('UTC');
+        $now = new DateTimeImmutable('now', $utc);
+        $ttlMinutes = $start->format('Y-m') === $now->format('Y-m') ? 5 : 20160;
+        $cached = $this->sql->selectSafe(
+            'SELECT payload_json, actualizado_utc FROM [TG].[dbo].[ventas_efectivo_cache] WHERE anio = ? AND mes = ?;',
+            [$year, $month]
+        );
+        if ($cached !== false && isset($cached[0])) {
+            $updatedAt = (string)$cached[0]['actualizado_utc'];
+            $payload = json_decode((string)$cached[0]['payload_json'], true);
+            $updated = new DateTimeImmutable($updatedAt, $utc);
+            if (is_array($payload) && $updated->modify('+' . $ttlMinutes . ' minutes') > $now) {
+                return ['rows' => $payload, 'updated_at' => $updatedAt, 'cache_hit' => true];
+            }
+        }
+
+        try {
+            $rows = $this->get_cash_sales_by_day_turn(
+                dateToInt($start->format('Y-m-d')),
+                dateToInt($end->format('Y-m-d'))
+            );
+        } catch (Throwable $error) {
+            error_log('Ventas de efectivo: no se pudo refrescar el mes desde SG12: ' . $error->getMessage());
+            return null;
+        }
+
+        $json = json_encode($rows, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        $updatedAt = gmdate('Y-m-d H:i:s');
+        try {
+            $this->sql->insert(
+                'MERGE [TG].[dbo].[ventas_efectivo_cache] WITH (HOLDLOCK) AS destino
+                 USING (SELECT ? AS anio, ? AS mes, ? AS payload_json, ? AS actualizado_utc) AS origen
+                    ON destino.anio = origen.anio AND destino.mes = origen.mes
+                 WHEN MATCHED THEN UPDATE SET payload_json = origen.payload_json, actualizado_utc = origen.actualizado_utc
+                 WHEN NOT MATCHED THEN INSERT (anio, mes, payload_json, actualizado_utc)
+                    VALUES (origen.anio, origen.mes, origen.payload_json, origen.actualizado_utc);',
+                [$year, $month, $json, $updatedAt]
+            );
+        } catch (Throwable $error) {
+            // La respuesta ya contiene el cálculo fresco; si TG no está listo,
+            // se muestra igual y la siguiente consulta vuelve a intentar guardar.
+            error_log('Ventas de efectivo: no se pudo guardar la caché TG: ' . $error->getMessage());
+        }
+        return ['rows' => $rows, 'updated_at' => $updatedAt, 'cache_hit' => false];
+    }
+
+    /**
      * Comparativo anual ya agregado por mes y turno: devuelve hasta 48 filas
      * en vez del detalle diario usado por la vista mensual.
      * El filtro de fechas permanece sobre fchtrn sin funciones para conservar

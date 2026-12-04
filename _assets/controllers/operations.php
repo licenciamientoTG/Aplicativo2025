@@ -1771,11 +1771,19 @@ class Operations{
         $topTurn = ['label' => '—', 'amount' => 0.0, 'share' => 0.0];
 
         if ($consulted) {
-            $rows = $this->despachosModel->get_cash_sales_by_day_turn(
-                dateToInt($monthStart->format('Y-m-d')),
-                dateToInt($monthEnd->format('Y-m-d')),
-                $selectedStation === 0 ? null : $selectedStation
-            );
+            if ($selectedStation === 0) {
+                $cachedMonth = $this->despachosModel->get_cached_cash_sales_month((int)$year, (int)$month);
+                $rows = $cachedMonth['rows'] ?? $this->despachosModel->get_cash_sales_by_day_turn(
+                    dateToInt($monthStart->format('Y-m-d')),
+                    dateToInt($monthEnd->format('Y-m-d'))
+                );
+            } else {
+                $rows = $this->despachosModel->get_cash_sales_by_day_turn(
+                    dateToInt($monthStart->format('Y-m-d')),
+                    dateToInt($monthEnd->format('Y-m-d')),
+                    $selectedStation
+                );
+            }
             foreach ($rows as $row) {
                 $date = intToDate((int)$row['fecha']);
                 $turn = (int)$row['turno'];
@@ -1866,17 +1874,41 @@ class Operations{
             return;
         }
 
-        $yearStart = DateTimeImmutable::createFromFormat('!Y-m-d', $year . '-01-01');
-        $yearEnd = DateTimeImmutable::createFromFormat('!Y-m-d', $year . '-12-31');
-        $rows = $this->despachosModel->get_cash_sales_by_month_turn(
-            dateToInt($yearStart->format('Y-m-d')),
-            dateToInt($yearEnd->format('Y-m-d')),
-            $codgas === 0 ? null : $codgas
-        );
         $monthly = array_fill(1, 12, array_fill(1, 4, 0.0));
-        foreach ($rows as $row) {
-            $monthNumber = (int)$row['mes'];
-            $monthly[$monthNumber][(int)$row['turno']] += (float)$row['monto'];
+        $cacheHits = 0;
+        if ($codgas === 0) {
+            $currentYear = (int)date('Y');
+            $lastMonth = (int)$year < $currentYear ? 12 : ((int)$year === $currentYear ? (int)date('n') : 0);
+            for ($monthNumber = 1; $monthNumber <= $lastMonth; $monthNumber++) {
+                $cachedMonth = $this->despachosModel->get_cached_cash_sales_month((int)$year, $monthNumber);
+                if ($cachedMonth === null) {
+                    $monthStart = DateTimeImmutable::createFromFormat('!Y-n-j', $year . '-' . $monthNumber . '-1');
+                    $monthEnd = $monthStart->modify('last day of this month');
+                    $rows = $this->despachosModel->get_cash_sales_by_day_turn(
+                        dateToInt($monthStart->format('Y-m-d')),
+                        dateToInt($monthEnd->format('Y-m-d'))
+                    );
+                } else {
+                    $rows = $cachedMonth['rows'];
+                    $cacheHits += $cachedMonth['cache_hit'] ? 1 : 0;
+                }
+                foreach ($rows as $row) {
+                    $date = intToDate((int)$row['fecha']);
+                    $monthNumberFromDate = (int)substr($date, 5, 2);
+                    $monthly[$monthNumberFromDate][(int)$row['turno']] += (float)$row['monto'];
+                }
+            }
+        } else {
+            $yearStart = DateTimeImmutable::createFromFormat('!Y-m-d', $year . '-01-01');
+            $yearEnd = DateTimeImmutable::createFromFormat('!Y-m-d', $year . '-12-31');
+            $rows = $this->despachosModel->get_cash_sales_by_month_turn(
+                dateToInt($yearStart->format('Y-m-d')),
+                dateToInt($yearEnd->format('Y-m-d')),
+                $codgas
+            );
+            foreach ($rows as $row) {
+                $monthly[(int)$row['mes']][(int)$row['turno']] += (float)$row['monto'];
+            }
         }
 
         $monthNames = [1 => 'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
@@ -1888,7 +1920,7 @@ class Operations{
             }
             $monthlyRows[] = ['label' => $monthNames[$monthNumber], 'amounts' => array_values($turns)];
         }
-        json_output(['success' => true, 'months' => $monthlyRows, 'turns' => array_values($turnTotals), 'total' => array_sum($turnTotals)]);
+        json_output(['success' => true, 'months' => $monthlyRows, 'turns' => array_values($turnTotals), 'total' => array_sum($turnTotals), 'cached_months' => $cacheHits]);
     }
 
     function product_inventory(): void {
