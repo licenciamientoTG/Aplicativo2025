@@ -67,6 +67,9 @@ check('nov-2026: 19 cuentas (codcli) distintas', $cuentas === 19);
 check('nov-2026: 18 RFC (dos cuentas HUMO comparten RFC HCE240920BV9)', count($g) === 18);
 check('nov-2026: 53 operaciones', $nOps === 53);
 check('nov-2026: suma ≈ 14,627,991', abs($suma - 14627991.00) < 1.0);
+$cuentasHumo = $m->cuentasPorRfc('hce240920bv9');
+check('cuentasPorRfc agrupa las cuentas de un RFC (HUMO: 3, incluye 1714546 y 1714547)', count($cuentasHumo) === 3 && array_column($cuentasHumo, 'codcli') === [1714237, 1714546, 1714547] && $cuentasHumo[0]['cliente'] !== '');
+check('cuentasPorRfc RFC inexistente => []', $m->cuentasPorRfc('ZZZ000000ZZZ') === []);
 check('mes sin datos (1999-01) => vacío', $m->operacionesMes('1999-01', $umbral) === []);
 
 // --- Escritura dentro de transacción + rollBack ------------------------------
@@ -88,6 +91,8 @@ try {
     ], $USER);
     check('crearExpediente devuelve id', $id > 0);
     $e = $m->expedientePorRfc($RFC);
+    check('expedientePorId lo encuentra', ($m->expedientePorId($id)['rfc'] ?? null) === $RFC);
+    check('expedientePorId inexistente => null', $m->expedientePorId(2000000000) === null);
     check('expedientePorRfc lo encuentra', $e !== null && $e['rfc'] === $RFC && $e['tipo_persona'] === 'moral');
     check('RFC duplicado => excepción', lanza(fn() => $m->crearExpediente(['rfc' => $RFC, 'tipo_persona' => 'moral'], $USER), Exception::class));
     check('tipo_persona inválido => InvalidArgumentException', lanza(fn() => $m->crearExpediente(['rfc' => 'ZZZ990101AAB', 'tipo_persona' => 'marciano'], $USER), InvalidArgumentException::class));

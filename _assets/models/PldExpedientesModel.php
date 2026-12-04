@@ -106,6 +106,27 @@ class PldExpedientesModel extends Model
         return $r ? $r[0] : null;
     }
 
+    public function expedientePorId(int $id): ?array
+    {
+        $r = $this->sql->select("SELECT " . self::SELECT_EXP . " FROM " . self::EXP . " WHERE id = ?", [$id]);
+        return $r ? $r[0] : null;
+    }
+
+    /** Cuentas de clientes débito activas que comparten el RFC (para el encabezado del expediente). */
+    public function cuentasPorRfc(string $rfc): array
+    {
+        $rows = $this->sql->select(
+            "SELECT C.cod AS codcli, C.den AS cliente FROM [SG12].dbo.Clientes C WITH (NOLOCK)
+              WHERE C.tipval = 4 AND C.codest <> -1 AND UPPER(LTRIM(RTRIM(C.rfc))) = ? ORDER BY C.cod",
+            [PldCumplimiento::normalizarRfc($rfc)]
+        ) ?: [];
+        foreach ($rows as &$r) {
+            $r['codcli'] = (int)$r['codcli'];
+            $r['cliente'] = trim((string)$r['cliente']);
+        }
+        return $rows;
+    }
+
     /** Todos los expedientes (vista de vigilancia de vencimientos). */
     public function expedientes(): array
     {

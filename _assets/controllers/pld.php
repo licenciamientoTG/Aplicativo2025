@@ -1,0 +1,363 @@
+<?php
+
+/**
+ * Cumplimiento LFPIORPI: clientes débito con anticipos >= 645 UMA por operación,
+ * expediente por RFC con documentos en la NAS, alertas de 12 meses e historial.
+ *
+ * Spec: docs/superpowers/specs/2026-12-03-pld-cumplimiento-lfpiorpi-design.md
+ * Rutas: routes/pld.php. Permiso: docs/sql/pld_cumplimiento_permisos.sql
+ *
+ * Cada método público valida el permiso por su cuenta (mientras exista el fallback
+ * de rutas antiguas, /pld/<método> también llegaría aquí sin pasar por routes/pld.php).
+ */
+class Pld
+{
+    public const PERMISO = 118;   // Cumplimiento LFPIORPI - Ver
+
+    private const RFC_RE = '/^[A-Z&Ñ0-9]{12,13}$/u';
+
+    private $twig;
+    private $route;
+    private PldExpedientesModel $model;
+
+    public function __construct($twig)
+    {
+        $this->twig = $twig;
+        $this->route = 'views/pld/';
+        $this->model = new PldExpedientesModel();
+    }
+
+    // ---------------------------------------------------------------- Páginas
+
+    public function index(): void
+    {
+        $this->exigirPermiso(false);
+        echo $this->twig->render($this->route . 'index.html', [
+            'mes_default' => (new DateTimeImmutable('first day of last month'))->format('Y-m'),
+            'tableros_csrf' => (string)($_SESSION['tableros_csrf'] ?? ''),
+        ]);
+    }
+
+    /** JSON del mes: umbral, UMA, fecha límite del aviso, filas por RFC con su estado y resumen. */
+    public function mes(string $mes): void
+    {
+        $this->exigirPermiso();
+        try {
+            PldCumplimiento::rangoMes($mes);
+            $uma = $this->model->umaDelMes($mes);
+            $umbral = PldCumplimiento::umbralPesos($uma);
+            $grupos = PldCumplimiento::agruparOperaciones($this->model->operacionesMes($mes, $umbral), $umbral);
+            $catalogo = $this->model->catalogoDocumentos();
+            $hoy = new DateTimeImmutable('today');
+
+            $resumen = ['clientes' => count($grupos), 'sin_expediente' => 0, 'incompleto' => 0, 'por_actualizar' => 0,
+                        'completo' => 0, 'gestionado_fuera' => 0, 'rfc_generico' => 0];
+            foreach ($grupos as &$g) {
+                $est = $this->estadoDeRfc($g['rfc'], $catalogo, $hoy);
+                $g['estado'] = $g['rfc_generico'] ? 'rfc_generico' : $est['estado'];
+                $g['faltan'] = $est['faltan'];
+                $g['por_actualizar'] = $est['por_actualizar'];
+                $g['datos_faltantes'] = $est['datos_faltantes'];
+                $g['id_vencida'] = $est['id_vencida'];
+                $resumen[$g['estado']]++;
+            }
+            unset($g);
+
+            $this->json([
+                'status' => 'success',
+                'mes' => $mes,
+                'uma' => $uma,
+                'umbral' => $umbral,
+                'limite_aviso' => PldCumplimiento::limiteAviso($mes),
+                'informe_en_cero' => $grupos === [],
+                'nombres' => $this->nombresDocumentos($catalogo),
+                'filas' => $grupos,
+                'resumen' => $resumen,
+            ]);
+        } catch (InvalidArgumentException | RuntimeException $e) {
+            $this->json(['status' => 'error', 'message' => $e->getMessage()], 422);
+        } catch (Throwable $e) {
+            $this->falla($e);
+        }
+    }
+
+    /** JSON de todos los expedientes con su estado (vigilancia de vencimientos, independiente del mes). */
+    public function todos(): void
+    {
+        $this->exigirPermiso();
+        try {
+            $catalogo = $this->model->catalogoDocumentos();
+            $hoy = new DateTimeImmutable('today');
+            $filas = [];
+            foreach ($this->model->expedientes() as $e) {
+                $est = PldCumplimiento::estadoExpediente($e, $catalogo, $this->model->documentosVigentes((int)$e['id']), $hoy);
+                $filas[] = [
+                    'rfc' => $e['rfc'], 'razon_social' => $e['razon_social'], 'tipo_persona' => $e['tipo_persona'],
+                ] + $est;
+            }
+            $this->json(['status' => 'success', 'nombres' => $this->nombresDocumentos($catalogo), 'filas' => $filas]);
+        } catch (Throwable $e) {
+            $this->falla($e);
+        }
+    }
+
+    /** HTML del modal del expediente (vista parcial). */
+    public function expediente(string $rfc): void
+    {
+        $this->exigirPermiso(false);
+        $rfc = PldCumplimiento::normalizarRfc($rfc);
+        if (!preg_match(self::RFC_RE, $rfc)) {
+            http_response_code(422);
+            echo 'RFC inválido';
+            exit;
+        }
+        $exp = $this->model->expedientePorRfc($rfc);
+        $catalogo = $this->model->catalogoDocumentos();
+        $vigentes = $exp ? $this->model->documentosVigentes((int)$exp['id']) : [];
+        $estado = PldCumplimiento::estadoExpediente($exp, $catalogo, $vigentes, new DateTimeImmutable('today'));
+        $cuentas = $this->model->cuentasPorRfc($rfc);
+        $tipo = $exp['tipo_persona'] ?? PldCumplimiento::tipoPersonaPorRfc($rfc);
+        $limite = (new DateTimeImmutable('today'))->modify('-' . PldCumplimiento::MESES_ACTUALIZACION . ' months');
+
+        echo $this->twig->render($this->route . 'modals/expediente.html', [
+            'rfc' => $rfc,
+            'expediente' => $exp,
+            'razon_social' => $exp['razon_social'] ?? ($cuentas[0]['cliente'] ?? ''),
+            'cuentas' => $cuentas,
+            'tipo_persona' => $tipo,
+            'rfc_generico' => PldCumplimiento::rfcGenerico($rfc),
+            'documentos' => array_values(array_filter($catalogo, fn($d) => $d['aplica_a'] === $tipo)),
+            'vigentes' => $vigentes,
+            'estado' => $estado,
+            'limite_actualizacion' => $limite->format('Y-m-d'),
+            'sin_alerta_anual' => ['comprobante_domicilio'],
+        ]);
+    }
+
+    // ------------------------------------------------------------ Expediente
+
+    /** Crea el expediente si no existe, o actualiza sus datos. */
+    public function expediente_guardar(): void
+    {
+        $this->exigirPermiso();
+        $this->exigirPost();
+        try {
+            $rfc = PldCumplimiento::normalizarRfc((string)($_POST['rfc'] ?? ''));
+            if (!preg_match(self::RFC_RE, $rfc)) {
+                throw new InvalidArgumentException('RFC inválido');
+            }
+            $d = $this->camposExpediente($_POST);
+            if (trim((string)($d['razon_social'] ?? '')) === '') {
+                throw new InvalidArgumentException('La razón social es obligatoria');
+            }
+            $exp = $this->model->expedientePorRfc($rfc);
+            if ($exp) {
+                $this->model->actualizarExpediente((int)$exp['id'], $d, $this->userId());
+                $id = (int)$exp['id'];
+            } else {
+                $id = $this->model->crearExpediente($d + ['rfc' => $rfc], $this->userId());
+            }
+            $this->json(['status' => 'success', 'expediente_id' => $id]);
+        } catch (InvalidArgumentException | RuntimeException $e) {
+            $this->json(['status' => 'error', 'message' => $e->getMessage()], 422);
+        } catch (Throwable $e) {
+            $this->falla($e);
+        }
+    }
+
+    // ------------------------------------------------------------ Documentos
+
+    /** Sube un documento (o su reemplazo). multipart: expediente_id, tipo_codigo, archivo, fecha_emision, fecha_vencimiento, motivo. */
+    public function documento_subir(): void
+    {
+        $this->exigirPermiso();
+        $this->exigirPost();
+        try {
+            $exp = $this->model->expedientePorId((int)($_POST['expediente_id'] ?? 0));
+            if (!$exp) {
+                throw new InvalidArgumentException('Expediente no encontrado');
+            }
+            $tipoCodigo = (string)($_POST['tipo_codigo'] ?? '');
+            $permitidos = array_column(array_filter($this->model->catalogoDocumentos(), fn($d) => $d['aplica_a'] === $exp['tipo_persona']), 'codigo');
+            if (!in_array($tipoCodigo, $permitidos, true)) {
+                throw new InvalidArgumentException('Ese documento no corresponde al tipo de persona del expediente');
+            }
+            $f = $_FILES['archivo'] ?? null;
+            if (!$f || ($f['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+                throw new InvalidArgumentException($this->errorSubida((int)($f['error'] ?? UPLOAD_ERR_NO_FILE)));
+            }
+            $motivo = trim((string)($_POST['motivo'] ?? ''));
+            if ($motivo === '' && isset($this->model->documentosVigentes((int)$exp['id'])[$tipoCodigo])) {
+                throw new InvalidArgumentException('Indica el motivo del reemplazo');
+            }
+
+            $archivo = PldArchivos::guardar((string)$f['tmp_name'], (string)$exp['rfc'], $tipoCodigo, basename((string)$f['name']), true);
+            $docId = $this->model->agregarDocumento((int)$exp['id'], $tipoCodigo, $archivo, [
+                'fecha_emision' => $_POST['fecha_emision'] ?? null,
+                'fecha_vencimiento' => $_POST['fecha_vencimiento'] ?? null,
+            ], $this->userId(), $motivo !== '' ? $motivo : null);
+            $this->json(['status' => 'success', 'documento_id' => $docId]);
+        } catch (InvalidArgumentException $e) {
+            $this->json(['status' => 'error', 'message' => $e->getMessage()], 422);
+        } catch (RuntimeException $e) {
+            // NAS caída o sin permiso: sin respaldo local, el usuario reintenta más tarde
+            error_log('PLD subir documento: ' . $e->getMessage());
+            $this->json(['status' => 'error', 'message' => 'No se pudo guardar el documento en el servidor de archivos (NAS). Intenta de nuevo más tarde; no se guardó nada.'], 503);
+        } catch (Throwable $e) {
+            $this->falla($e);
+        }
+    }
+
+    /** Descarga (o visualiza con ?ver=1) una versión de un documento. Verifica la integridad con sha256. */
+    public function documento_descargar(int $id): void
+    {
+        $this->exigirPermiso(false);
+        $doc = $this->model->documentoPorId($id);
+        $ruta = $doc ? PldArchivos::resolver((string)$doc['ruta_nas']) : null;
+        if (!$doc || $ruta === null) {
+            http_response_code(404);
+            echo 'Documento no encontrado';
+            exit;
+        }
+        if (!hash_equals((string)$doc['sha256'], (string)hash_file('sha256', $ruta))) {
+            error_log("PLD: sha256 no coincide en documento $id ({$doc['ruta_nas']})");
+            http_response_code(500);
+            echo 'El archivo no pasó la verificación de integridad';
+            exit;
+        }
+        $ver = ($_GET['ver'] ?? '') === '1';
+        $this->model->registrarAcceso($this->userId(), $id, $ver ? 've_documento' : 'descarga_documento');
+
+        while (ob_get_level() > 0) {
+            ob_end_clean();
+        }
+        header('Content-Type: ' . $doc['mime_type']);
+        header('Content-Length: ' . filesize($ruta));
+        header('Content-Disposition: ' . ($ver ? 'inline' : 'attachment') . "; filename*=UTF-8''" . rawurlencode((string)$doc['nombre_archivo']));
+        header('X-Content-Type-Options: nosniff');
+        header('Cache-Control: no-store');
+        header("Content-Security-Policy: sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:");
+        readfile($ruta);
+        exit;
+    }
+
+    /** Baja lógica de la versión vigente (no borra nada). */
+    public function documento_baja(): void
+    {
+        $this->exigirPermiso();
+        $this->exigirPost();
+        try {
+            $this->model->bajaDocumento((int)($_POST['documento_id'] ?? 0), (string)($_POST['motivo'] ?? ''), $this->userId());
+            $this->json(['status' => 'success']);
+        } catch (InvalidArgumentException | RuntimeException $e) {
+            $this->json(['status' => 'error', 'message' => $e->getMessage()], 422);
+        } catch (Throwable $e) {
+            $this->falla($e);
+        }
+    }
+
+    /** JSON con todas las versiones de un documento (sin rutas internas ni hash). */
+    public function documento_historial(int $expediente_id, string $tipo): void
+    {
+        $this->exigirPermiso();
+        try {
+            $filas = array_map(function ($d) {
+                unset($d['ruta_nas'], $d['sha256']);
+                return $d;
+            }, $this->model->historialDocumento($expediente_id, $tipo));
+            $this->json(['status' => 'success', 'versiones' => $filas]);
+        } catch (Throwable $e) {
+            $this->falla($e);
+        }
+    }
+
+    // --------------------------------------------------------------- Helpers
+
+    private function estadoDeRfc(string $rfc, array $catalogo, DateTimeImmutable $hoy): array
+    {
+        $exp = $this->model->expedientePorRfc($rfc);
+        $vigentes = $exp ? $this->model->documentosVigentes((int)$exp['id']) : [];
+        return PldCumplimiento::estadoExpediente($exp, $catalogo, $vigentes, $hoy);
+    }
+
+    /** codigo => nombre legible (un mismo código tiene el mismo nombre en todos los tipos de persona). */
+    private function nombresDocumentos(array $catalogo): array
+    {
+        $n = [];
+        foreach ($catalogo as $d) {
+            $n[$d['codigo']] = $d['nombre'];
+        }
+        return $n;
+    }
+
+    /** Solo los campos del formulario del expediente que existen en la petición. */
+    private function camposExpediente(array $in): array
+    {
+        $campos = ['razon_social', 'tipo_persona', 'poderes_en_acta', 'representante_nombre', 'representante_rfc_curp',
+                   'representante_fecha_nacimiento', 'id_tipo', 'id_autoridad', 'id_numero', 'id_vencimiento', 'actividad'];
+        $d = [];
+        foreach ($campos as $c) {
+            if (array_key_exists($c, $in)) {
+                $d[$c] = is_string($in[$c]) ? trim($in[$c]) : $in[$c];
+            }
+        }
+        if (!array_key_exists('poderes_en_acta', $in)) {
+            $d['poderes_en_acta'] = 0;   // casilla desmarcada no viaja en el formulario
+        }
+        return $d;
+    }
+
+    private function errorSubida(int $codigo): string
+    {
+        return match ($codigo) {
+            UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE => 'El archivo excede el tamaño máximo permitido (10 MB)',
+            UPLOAD_ERR_NO_FILE => 'Selecciona un archivo',
+            default => 'No se pudo recibir el archivo, intenta de nuevo',
+        };
+    }
+
+    private function userId(): int
+    {
+        return (int)($_SESSION['tg_user']['Id'] ?? 0);
+    }
+
+    private function exigirPermiso(bool $json = true): void
+    {
+        if (authorized(self::PERMISO)) {
+            return;
+        }
+        http_response_code(403);
+        if ($json) {
+            $this->json(['status' => 'error', 'message' => 'No tienes permiso para esta sección'], 403);
+        }
+        echo 'No tienes permiso para acceder a esta sección';
+        exit;
+    }
+
+    /** Valida CSRF de las peticiones POST (header X-CSRF-Token contra la sesión). */
+    private function exigirPost(): void
+    {
+        $esperado = $_SESSION['tableros_csrf'] ?? '';
+        $recibido = $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
+        if (!is_string($esperado) || $esperado === '' || !is_string($recibido) || !hash_equals($esperado, $recibido)) {
+            $this->json(['status' => 'error', 'message' => 'Token CSRF inválido. Recarga la página.'], 403);
+        }
+    }
+
+    private function falla(Throwable $e): void
+    {
+        error_log('PLD: ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
+        $this->json(['status' => 'error', 'message' => 'Ocurrió un error inesperado. Intenta de nuevo.'], 500);
+    }
+
+    private function json(array $data, int $codigo = 200): never
+    {
+        while (ob_get_level() > 0) {
+            ob_end_clean();
+        }
+        http_response_code($codigo);
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode($data, JSON_UNESCAPED_UNICODE | JSON_PARTIAL_OUTPUT_ON_ERROR);
+        exit;
+    }
+}
