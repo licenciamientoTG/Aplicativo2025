@@ -1,0 +1,19 @@
+codigo,descripcion
+100,Sin alerta.
+2301,El cliente o usuario realiza operaciones de carga en diferentes tarjetas de forma periódica rebasando el umbral de aviso.
+2302,El cliente o usuario realiza la operación de carga o recarga por montos elevados liquidando en efectivo
+2303,Se observa que el cliente o usuario realiza operaciones de carga o recarga por montos por arriba del umbral de identificación utilizando diversas tarjetas
+2304,El cliente o usuario realiza diversas operaciones de carga o recarga por montos elevados en un periodo corto de tiempo.
+2305,Se observa que diferentes clientes o usuarios realizan operaciones de carga o recarga por arriba del umbral de identificación en la misma tarjeta.
+2306,"Se observa que se realizan operaciones de carga o recarga en diferentes localidades, estados o jurisdicciones por arriba del umbral de identificación en la misma tarjeta"
+2307,El cliente o usuario se rehúsa a proporcionar documentos personales que lo identifiquen.
+2308,"De acuerdo con medios informativos u otras fuentes de información pública, se tiene conocimiento o sospecha de que el cliente, un familiar o persona relacionada, está vinculado con actividades ilícitas o se encuentra bajo proceso de investigación."
+2309,El monto de carga o recarga no es acorde con la actividad económica o giro mercantil declarado por el cliente o usuario.
+2310,"Hay indicios, o certeza, que las partes no están actuando en nombre propio y están tratando de ocultar la identidad del cliente o usuario real"
+2311,Uso de divisas en efectivo sin justificación alguna.
+2312,"El cliente o usuario intenta sobornar, extorsionar o amenaza con el fin de realizar la operación fuera de los parámetros establecidos, o con la finalidad de evitar el envío del Aviso."
+2313,La información y documentación presentada por el cliente o usuario es inconsistente o de difícil verificación por parte del Sujeto Obligado.
+2314,El cliente o usuario no quiere ser relacionado con la operación realizada.
+2315,La operación la paga un tercero sin relación aparente con el cliente o usuario.
+2316,El cliente o usuario liquida la operación por medio de una transferencia proveniente de un país extranjero.
+9999,Otra alerta.

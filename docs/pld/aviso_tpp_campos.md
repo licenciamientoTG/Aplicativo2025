@@ -58,3 +58,31 @@ Supuesto a confirmar: **un aviso por cliente (RFC) y mes**, con una `datos_opera
 3. Definir con legal: `cantidad`, un aviso por cliente-mes, si varios abonos del mismo día son una operación, y el RFC que presenta el aviso.
 4. Resolver de dónde sale `instrumento_monetario` de cada anticipo.
 5. Validar el XML generado contra `tpp.xsd` antes de entregarlo (y contra `tpp2.xsd` desde 2027-06-01).
+
+## Catálogos UIF (descargados 2026-12-04)
+
+Salen de la hoja oculta `Combos` de la plantilla `tarjetasprepago.zip` (TarjetasPrepago_v4_3.xlsm) del SPPLD. Copias en `docs/pld/sat/catalogos/*.csv`.
+
+| Campo XML | Valor para nuestro caso | Catálogo |
+|---|---|---|
+| `prioridad` | `1` (Normal) | `prioridad.csv` |
+| `tipo_alerta` | `100` (Sin alerta). No se permite `100` si la prioridad es 2 | `tipo_alerta.csv` (17 alertas 2301–2316 y 9999 «Otra») |
+| `tipo_operacion` | `231` (Comercialización de tarjetas prepagadas, carga o recarga) | `tipo_operacion.csv` |
+| `moneda` | `1` (Peso mexicano) | `moneda.csv` (184) |
+| `instrumento_monetario` | **depende de cómo pagó el cliente**: 1 Efectivo, 5 Cheque nominativo, 8 Transferencia interbancaria, 9 Transferencia misma institución… | `instrumento_monetario.csv` (16) |
+| `pais_nacionalidad` | `MX` para nacionales | `pais.csv` (249) |
+| `actividad_economica` (persona física) | código de 7 dígitos; `1000000` = No aplica | `actividad_economica_persona_fisica.csv` (167) |
+| `giro_mercantil` (persona moral) | código de 7 dígitos; `1000000` = No aplica | `giro_mercantil_persona_moral.csv` (136) |
+| `codigo_postal` (operación y domicilio) | debe existir en SEPOMEX | `codigos_postales.csv` (31,942) |
+
+`cantidad` y `fecha_pago` no tienen catálogo. Con esto ya solo quedan abiertos `cantidad`, el CP de la operación y el instrumento de pago.
+
+## Cambios del formato nuevo (`instructivo_tpp2.xlsx`, vigente desde 2027-06-01)
+
+El `tpp2.xsd` todavía no está publicado (la URL del SAT devuelve una página de error); el instructivo sí. Diferencias contra el vigente:
+
+- **Nuevos obligatorios:** en persona moral `naturaleza_juridica`, `tipo_persona_moral` (y `otro_pm` opcional); en cada liquidación `forma_pago` y `pago_por_tercero` («¿el pago lo realizó un tercero?»); en el beneficiario controlador `total_fg_juridicas`.
+- **Quitados:** `exento` y los tipos persona moral / fideicomiso del beneficiario (queda solo persona física).
+- **Renombres:** `dueno_beneficiario` pasa a `beneficiario_controlador`; «Apellido paterno/materno» pasa a «Primer/Segundo apellido» (misma etiqueta XML); `descripcion_alerta` exige mínimo 15 caracteres.
+
+Conclusión: conviene capturar desde ahora la naturaleza jurídica y el tipo de persona moral, y registrar quién pagó cada anticipo (cliente o tercero) y la forma de pago.
