@@ -138,12 +138,28 @@
         } else { $v.addClass('d-none'); }
     }
 
+    // Misma lectura que el Estado de cuenta de clientes (ClientesModel): la serie es el rango del
+    // número de documento (1200000000-1299999999 = D) y el folio son los dígitos desde el 4.º.
+    function facturaSerie(tip, nro) {
+        var n = parseInt(nro, 10);
+        var series = [[1100000000, 'C'], [1200000000, 'D'], [1300000000, 'E'], [1500000000, 'G'],
+                      [1700000000, 'I'], [1900000000, 'K'], [2000000000, 'T'], [2100000000, 'Z']];
+        var tope = {1100000000: 1199999999, 1200000000: 1299999999, 1300000000: 1399999999, 1500000000: 1599999999,
+                    1700000000: 1799999999, 1900000000: 1999999999, 2000000000: 2099999999, 2100000000: 2499999999};
+        if (parseInt(tip, 10) === 3 && n > 0) {
+            for (var i = 0; i < series.length; i++) {
+                if (n >= series[i][0] && n <= tope[series[i][0]]) { return series[i][1] + ' ' + String(n).substring(3); }
+            }
+        }
+        return tip + '-' + nro;
+    }
+
     function filaOperaciones(f) {
         var h = '<tr class="pld-ops"><td></td><td colspan="7"><table class="table table-sm mb-0"><thead><tr>' +
-            '<th>Fecha</th><th>Estación</th><th>Folio</th><th>Cuenta</th><th>UUID</th><th class="text-end">Monto</th></tr></thead><tbody>';
+            '<th>Fecha</th><th>Estación</th><th>Factura</th><th>Cuenta</th><th>UUID</th><th class="text-end">Monto</th></tr></thead><tbody>';
         f.operaciones.forEach(function (o) {
             h += '<tr><td>' + escHtml(fechaMx(o.fecha)) + '</td><td>' + escHtml(o.estacion || o.codgas) + '</td>' +
-                '<td>' + escHtml(o.tip + '-' + o.nro) + '</td><td>' + escHtml(o.codcli) + '</td>' +
+                '<td title="Documento ' + escHtml(o.tip + '-' + o.nro) + '">' + escHtml(facturaSerie(o.tip, o.nro)) + '</td><td>' + escHtml(o.codcli) + '</td>' +
                 '<td class="pld-uuid">' + escHtml(o.uuid || '') + '</td><td class="pld-monto">' + escHtml(dinero(o.monto)) + '</td></tr>';
         });
         return h + '</tbody></table></td></tr>';
