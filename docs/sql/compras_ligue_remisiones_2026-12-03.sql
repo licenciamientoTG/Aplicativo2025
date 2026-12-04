@@ -2,42 +2,49 @@
   Ligue guardado remisión <-> factura (compras de combustible). Base: TG. Lo corre el usuario; es idempotente.
   Diseño: docs/superpowers/specs/2026-12-03-compras-ligue-remisiones-design.md
 
-  El ligue se guarda en compras_remisiones.UuidFactura (ya existe, vacía): el UUID de la factura (FacturasRecibidas.UUID).
-  Qué agrega a TG.dbo.compras_remisiones:
-    - LigaOrigen  NULL = nunca procesada por el ligue.
-                  Automático: rp, rp_bol, exacta, candidato, pedido (la regla del cruce que ligó).
-                  Manual:     manual (con UuidFactura)  |  manual_sin (el usuario la desligó o dijo que no es de ninguna factura).
-                  Marcas que el automático reintenta en cada corrida: varias (hay más de una candidata), disputada (dos facturas
-                  la reclaman). Siguen "libres": UuidFactura NULL.
-    - LigadoPor   'ligue-auto' o el nombre del usuario que ligó.
-    - LigadoEn    cuándo se escribió el ligue.
+  Un enlace = (remisión, UUID de la factura). Es muchos a muchos porque pasa en la práctica: una factura tiene varias
+  remisiones (carta porte + remisión del proveedor) y una remisión puede tener varias facturas (una pipa facturada en dos
+  facturas con el mismo BOL: 33 casos en 21-30 nov). Por eso NO se usa compras_remisiones.UuidFactura (queda sin uso).
 
-  El proceso automático (cron\ligar_remisiones.php) solo toma remisiones con UuidFactura NULL y LigaOrigen NULL / varias / disputada.
-  Lo manual y lo ya ligado no se toca. El historial de cambios manuales queda en compras_audit_log.
+  Qué crea:
+    - TG.dbo.compras_remision_factura  los enlaces. Origen:
+        automático:  exacta | rp | rp_bol | candidato | pedido  (la regla del cruce que ligó)
+        manual:      manual   (lo ligó un usuario; el automático ya no toca esa remisión ni esa factura)
+        quitada:     un usuario quitó este par; el automático no lo vuelve a ligar
+    - compras_remisiones.LigaMarca  marca de la remisión (sin enlaces):
+        varias      hay más de una candidata para la factura (el automático reintenta en cada corrida)
+        disputada   dos facturas la reclaman solo con llave débil (pedido/candidato); reintenta
+        manual_sin  un usuario la descartó: no es de ninguna factura; el automático no la toca
+
+  El historial de cambios manuales queda en compras_audit_log. El proceso automático solo AGREGA enlaces
+  (cron\ligar_remisiones.php): nunca quita ni cambia uno.
 */
 USE TG;
 GO
 
-IF COL_LENGTH('dbo.compras_remisiones', 'LigaOrigen') IS NULL
-    ALTER TABLE dbo.compras_remisiones ADD LigaOrigen VARCHAR(20) NULL;
-GO
-IF COL_LENGTH('dbo.compras_remisiones', 'LigadoPor') IS NULL
-    ALTER TABLE dbo.compras_remisiones ADD LigadoPor VARCHAR(100) NULL;
-GO
-IF COL_LENGTH('dbo.compras_remisiones', 'LigadoEn') IS NULL
-    ALTER TABLE dbo.compras_remisiones ADD LigadoEn DATETIME2(0) NULL;
-GO
-
-/* El panel «Remisiones por ligar» y el proceso automático filtran por LigaOrigen y fecha del correo. */
-IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_comprem_liga' AND object_id = OBJECT_ID('dbo.compras_remisiones'))
-    CREATE INDEX IX_comprem_liga ON dbo.compras_remisiones (LigaOrigen, CorreoFecha);
+IF OBJECT_ID('dbo.compras_remision_factura', 'U') IS NULL
+    CREATE TABLE dbo.compras_remision_factura (
+        RemisionId  BIGINT       NOT NULL,
+        UuidFactura VARCHAR(50)  NOT NULL,
+        Origen      VARCHAR(20)  NOT NULL,
+        LigadoPor   VARCHAR(100) NULL,
+        LigadoEn    DATETIME2(0) NOT NULL CONSTRAINT DF_comprem_fac_en DEFAULT SYSDATETIME(),
+        CONSTRAINT PK_compras_remision_factura PRIMARY KEY (RemisionId, UuidFactura)
+    );
 GO
 
-/* Verificación: las 3 columnas existen y la tabla sigue sin ligues (hasta que corra el proceso) */
-SELECT COL_LENGTH('dbo.compras_remisiones', 'LigaOrigen') AS LigaOrigen,
-       COL_LENGTH('dbo.compras_remisiones', 'LigadoPor')  AS LigadoPor,
-       COL_LENGTH('dbo.compras_remisiones', 'LigadoEn')   AS LigadoEn,
-       (SELECT COUNT(*) FROM dbo.compras_remisiones)                              AS remisiones,
-       (SELECT COUNT(UuidFactura) FROM dbo.compras_remisiones)                    AS con_uuid_factura,
-       (SELECT COUNT(*) FROM sys.indexes WHERE name = 'IX_comprem_liga')          AS indice;
+/* La pantalla busca por UUID de factura; el panel y el proceso, por remisión (cubierto por la PK). */
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_comprem_fac_uuid' AND object_id = OBJECT_ID('dbo.compras_remision_factura'))
+    CREATE INDEX IX_comprem_fac_uuid ON dbo.compras_remision_factura (UuidFactura) INCLUDE (RemisionId, Origen);
+GO
+
+IF COL_LENGTH('dbo.compras_remisiones', 'LigaMarca') IS NULL
+    ALTER TABLE dbo.compras_remisiones ADD LigaMarca VARCHAR(20) NULL;
+GO
+
+/* Verificación: existen la tabla y la columna, sin enlaces todavía (hasta que corra el proceso) */
+SELECT OBJECT_ID('dbo.compras_remision_factura', 'U')                    AS tabla_enlaces,
+       COL_LENGTH('dbo.compras_remisiones', 'LigaMarca')                 AS LigaMarca,
+       (SELECT COUNT(*) FROM dbo.compras_remision_factura)               AS enlaces,
+       (SELECT COUNT(*) FROM dbo.compras_remisiones)                     AS remisiones;
 GO

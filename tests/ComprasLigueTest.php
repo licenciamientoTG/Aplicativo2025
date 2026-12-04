@@ -28,7 +28,7 @@ function rem(array $o): array
         'id' => 1, 'codgas' => 7, 'tipo' => 'carta_porte_pemex', 'estado' => 'leida', 'bol' => null,
         'bol_candidatos' => '', 'bol_asunto' => null, 'pedido' => null, 'remision_rp' => null,
         'placas' => null, 'transportista' => null, 'correo_fecha' => '2026-11-30 10:00:00', 'ruta' => 'x',
-        'uuid_factura' => null, 'liga_origen' => null,
+        'liga_marca' => null,
     ];
 }
 
@@ -50,32 +50,93 @@ $p = ComprasLigue::planear([fact(['remision' => '1267929'])], [
 check('carta porte y remisión con el mismo BOL ligan las dos', ids($p) === [1, 2]);
 
 // ---- Lo ya ligado o manual no se toca
-$p = ComprasLigue::planear([fact(['remision' => '1267929'])], [rem(['id' => 1, 'bol' => '1267929', 'uuid_factura' => 'ZZZ', 'liga_origen' => 'exacta'])]);
-check('remisión ya ligada (uuid_factura) no se toca', $p['ligar'] === [] && $p['disputadas'] === []);
+function lig(int $rem, string $uuid, string $origen): array
+{
+    return ['remision_id' => $rem, 'uuid' => $uuid, 'origen' => $origen];
+}
 
-$p = ComprasLigue::planear([fact(['remision' => '1267929'])], [rem(['id' => 1, 'bol' => '1267929', 'liga_origen' => 'manual_sin'])]);
-check('liga_origen manual_sin no se toca', $p['ligar'] === []);
+$p = ComprasLigue::planear([fact(['remision' => '1267929'])], [rem(['id' => 1, 'bol' => '1267929'])], [lig(1, 'AAA', 'exacta')]);
+check('par ya ligado no se vuelve a proponer', $p['ligar'] === []);
 
-$p = ComprasLigue::planear([fact(['remision' => '1267929'])], [rem(['id' => 1, 'bol' => '1267929', 'liga_origen' => 'manual'])]);
-check('liga_origen manual (sin uuid) no se toca', $p['ligar'] === []);
+$p = ComprasLigue::planear([fact(['remision' => '1267929'])], [rem(['id' => 1, 'bol' => '1267929', 'liga_marca' => 'manual_sin'])]);
+check('remisión descartada a mano (manual_sin) no se liga', $p['ligar'] === []);
+
+$p = ComprasLigue::planear([fact(['remision' => '1267929'])], [rem(['id' => 1, 'bol' => '1267929'])], [lig(1, 'ZZZ', 'manual')]);
+check('remisión ligada a mano a otra factura no recibe automáticas', $p['ligar'] === []);
 
 $p = ComprasLigue::planear([fact(['remision' => '1267929'])], [
-    rem(['id' => 1, 'bol' => '5555555', 'uuid_factura' => 'AAA', 'liga_origen' => 'manual']),
+    rem(['id' => 1, 'bol' => '5555555']),
     rem(['id' => 2, 'bol' => '1267929']),
-]);
+], [lig(1, 'AAA', 'manual')]);
 check('factura con ligue manual no recibe automáticas', $p['ligar'] === []);
 
 $p = ComprasLigue::planear([fact(['remision' => '1267929'])], [
-    rem(['id' => 1, 'bol' => '1267929', 'uuid_factura' => 'AAA', 'liga_origen' => 'exacta']),
+    rem(['id' => 1, 'bol' => '1267929']),
     rem(['id' => 2, 'bol' => '1267929', 'tipo' => 'remision_proveedor']),
-]);
-check('factura con ligue automático previo recibe la libre nueva', ids($p) === [2]);
+], [lig(1, 'AAA', 'exacta')]);
+check('factura con ligue automático previo recibe la libre nueva', ids($p) === [2] && $p['ligar'][0]['uuid'] === 'AAA');
 
 $p = ComprasLigue::planear([fact(['remision' => '1267929'])], [
-    rem(['id' => 1, 'bol' => '1267929', 'uuid_factura' => 'AAA', 'liga_origen' => 'exacta']),
+    rem(['id' => 1, 'bol' => '1267929']),
     rem(['id' => 2, 'bol' => '7777777', 'bol_candidatos' => '1267929,7777777']),
-]);
+], [lig(1, 'AAA', 'exacta')]);
 check('ligue previo con otro BOL: la libre distinta no se agrega (no se adivina)', $p['ligar'] === []);
+
+$p = ComprasLigue::planear([fact(['remision' => '1267929'])], [rem(['id' => 1, 'bol' => '1267929'])], [lig(1, 'AAA', 'quitada')]);
+check('par quitado a mano no se vuelve a ligar', $p['ligar'] === [] && $p['varias'] === []);
+
+$p = ComprasLigue::planear([fact(['remision' => '1267929'])], [
+    rem(['id' => 1, 'bol' => '1267929']),
+    rem(['id' => 2, 'bol' => '1267929', 'tipo' => 'remision_proveedor']),
+], [lig(1, 'AAA', 'quitada')]);
+check('par quitado: las otras remisiones de la factura sí se ligan', ids($p) === [2]);
+
+// ---- Una pipa facturada en dos facturas (mismo BOL exacto): la remisión se comparte
+$p = ComprasLigue::planear(
+    [fact(['uuid' => 'AAA', 'remision' => '1267929']), fact(['uuid' => 'BBB', 'remision' => '1267929'])],
+    [rem(['id' => 1, 'bol' => '1267929'])]
+);
+check('dos facturas con el mismo BOL exacto comparten la remisión (no hay disputa)',
+    $p['disputadas'] === [] && count($p['ligar']) === 2 && array_column($p['ligar'], 'uuid') === ['AAA', 'BBB']);
+
+$p = ComprasLigue::planear(
+    [fact(['uuid' => 'BBB', 'remision' => '1267929'])],
+    [rem(['id' => 1, 'bol' => '1267929'])],
+    [lig(1, 'AAA', 'exacta')]
+);
+check('la segunda factura llega después y comparte la remisión ya ligada', $p['ligar'] === [['uuid' => 'BBB', 'remision_id' => 1, 'origen' => 'exacta']]);
+
+// ---- Llave débil contra fuerte (caso Premier: el correo lista el BOL de otra pipa como candidato)
+$p = ComprasLigue::planear(
+    [fact(['uuid' => 'AAA', 'remision' => '1270494']), fact(['uuid' => 'BBB', 'remision' => '1270491'])],
+    [rem(['id' => 1, 'bol' => '1270494', 'bol_candidatos' => '1270491,1270494'])]
+);
+check('exacta gana al candidato: solo liga la exacta y no queda disputa', $p['ligar'] === [['uuid' => 'AAA', 'remision_id' => 1, 'origen' => 'exacta']] && $p['disputadas'] === []);
+
+$p = ComprasLigue::planear(
+    [fact(['uuid' => 'BBB', 'remision' => '1270491'])],
+    [rem(['id' => 1, 'bol' => '1270494', 'bol_candidatos' => '1270491,1270494'])],
+    [lig(1, 'AAA', 'exacta')]
+);
+check('candidato no se agrega a una remisión que ya tiene factura', $p['ligar'] === []);
+
+$p = ComprasLigue::planear(
+    [
+        fact(['uuid' => 'AAA', 'proveedor_rfc' => MGC, 'remision' => 'RP-617-65750-27/11/2026-859562', 'no_pedido' => '55446']),
+        fact(['uuid' => 'BBB', 'proveedor_rfc' => MGC, 'remision' => 'RP-617-65750-27/11/2026-859559', 'no_pedido' => '55447']),
+    ],
+    [rem(['id' => 1, 'bol' => '388049', 'remision_rp' => 'RP-617-65750-27/11/2026-859562', 'pedido' => '55447'])]
+);
+check('RP completo gana al pedido', $p['ligar'] === [['uuid' => 'AAA', 'remision_id' => 1, 'origen' => 'rp']] && $p['disputadas'] === []);
+
+$p = ComprasLigue::planear(
+    [
+        fact(['uuid' => 'AAA', 'proveedor_rfc' => MGC, 'no_pedido' => '55447']),
+        fact(['uuid' => 'BBB', 'proveedor_rfc' => MGC, 'no_pedido' => '55447']),
+    ],
+    [rem(['id' => 1, 'bol' => '388049', 'pedido' => '55447'])]
+);
+check('dos facturas solo con pedido reclaman la misma remisión: no se liga y queda disputada', $p['ligar'] === [] && $p['disputadas'] === [1]);
 
 // ---- Estación y ventana
 $p = ComprasLigue::planear([fact(['remision' => '1267929'])], [rem(['id' => 1, 'bol' => '1267929', 'codgas' => 9])]);
@@ -111,12 +172,6 @@ check('Petrotal no liga', $p['ligar'] === []);
 
 // ---- Disputas y ambigüedad
 $p = ComprasLigue::planear(
-    [fact(['uuid' => 'AAA', 'remision' => '1267929']), fact(['uuid' => 'BBB', 'remision' => '1267929'])],
-    [rem(['id' => 1, 'bol' => '1267929'])]
-);
-check('dos facturas reclaman la misma remisión: no se liga y queda disputada', $p['ligar'] === [] && $p['disputadas'] === [1]);
-
-$p = ComprasLigue::planear(
     [fact(['uuid' => 'AAA', 'remision' => '1267929']), fact(['uuid' => 'BBB', 'remision' => '8888888'])],
     [rem(['id' => 1, 'bol' => '1267929']), rem(['id' => 2, 'bol' => '8888888'])]
 );
@@ -142,11 +197,11 @@ $p = ComprasLigue::planear(
 );
 check('varias candidatas: no liga y las marca', $p['ligar'] === [] && $p['varias'] === [1, 2]);
 
-$p = ComprasLigue::planear([fact(['remision' => '1267929'])], [rem(['id' => 1, 'bol' => '1267929', 'liga_origen' => 'varias'])]);
-check("remisión con liga_origen 'varias' sigue siendo candidata libre", ids($p) === [1]);
+$p = ComprasLigue::planear([fact(['remision' => '1267929'])], [rem(['id' => 1, 'bol' => '1267929', 'liga_marca' => 'varias'])]);
+check("remisión con liga_marca 'varias' sigue siendo candidata libre", ids($p) === [1]);
 
-$p = ComprasLigue::planear([fact(['remision' => '1267929'])], [rem(['id' => 1, 'bol' => '1267929', 'liga_origen' => 'disputada'])]);
-check("remisión con liga_origen 'disputada' sigue siendo candidata libre", ids($p) === [1]);
+$p = ComprasLigue::planear([fact(['remision' => '1267929'])], [rem(['id' => 1, 'bol' => '1267929', 'liga_marca' => 'disputada'])]);
+check("remisión con liga_marca 'disputada' sigue siendo candidata libre", ids($p) === [1]);
 
 // ---- Resumen
 $p = ComprasLigue::planear(
@@ -154,7 +209,7 @@ $p = ComprasLigue::planear(
     [rem(['id' => 1, 'bol' => '1267929', 'tipo' => 'carta_porte_pemex']), rem(['id' => 2, 'bol' => '1267929', 'tipo' => 'remision_proveedor']), rem(['id' => 3, 'bol' => '8888888'])]
 );
 check('resumen cuenta facturas y remisiones ligadas',
-    $p['resumen'] === ['facturas_ligadas' => 2, 'remisiones_ligadas' => 3, 'varias' => 0, 'disputadas' => 0]);
+    $p['resumen'] === ['facturas_ligadas' => 2, 'remisiones_ligadas' => 3, 'ligues' => 3, 'varias' => 0, 'disputadas' => 0]);
 
 // ---- Facturas que no son del registro de combustible
 $p = ComprasLigue::planear([fact(['origen' => 'recepcion', 'remision' => '1267929'])], [rem(['id' => 1, 'bol' => '1267929'])]);
@@ -165,9 +220,9 @@ $p = ComprasLigue::planear([], []);
 check('sin datos: plan vacío', $p['ligar'] === [] && $p['varias'] === [] && $p['disputadas'] === []);
 
 // ---- causa() para el panel
-check('causa: manual_sin gana', ComprasLigue::causa(rem(['liga_origen' => 'manual_sin', 'estado' => 'sin_leer'])) === 'manual_sin');
-check('causa: disputada', ComprasLigue::causa(rem(['liga_origen' => 'disputada'])) === 'disputada');
-check('causa: varias', ComprasLigue::causa(rem(['liga_origen' => 'varias'])) === 'varias');
+check('causa: manual_sin gana', ComprasLigue::causa(rem(['liga_marca' => 'manual_sin', 'estado' => 'sin_leer'])) === 'manual_sin');
+check('causa: disputada', ComprasLigue::causa(rem(['liga_marca' => 'disputada'])) === 'disputada');
+check('causa: varias', ComprasLigue::causa(rem(['liga_marca' => 'varias'])) === 'varias');
 check('causa: sin_leer', ComprasLigue::causa(rem(['estado' => 'sin_leer'])) === 'sin_leer');
 check('causa: por_revisar', ComprasLigue::causa(rem(['estado' => 'por_revisar'])) === 'por_revisar');
 check('causa: otro documento', ComprasLigue::causa(rem(['tipo' => 'otro'])) === 'otro_documento');

@@ -1,15 +1,20 @@
 <?php
 /**
  * Planeador del ligue remisión <-> factura del registro de compras. Sin acceso a BD:
- * recibe facturas y remisiones (con su ligue actual) y decide qué remisión libre se liga a qué factura.
+ * recibe facturas, remisiones y los enlaces ya guardados y decide qué enlaces nuevos agregar.
  * Las reglas de coincidencia viven solo en ComprasRemisionCruce; aquí se decide qué se puede tocar.
  *
+ * Modelo: un enlace = (remisión, UUID de la factura). Una factura puede tener varias remisiones (carta porte + remisión del
+ * proveedor) y una remisión varias facturas (una pipa facturada en dos facturas con el mismo BOL).
+ *
  * Reglas de oro (el automático nunca las rompe):
- *   - Solo toma remisiones LIBRES: sin uuid_factura y liga_origen en null, 'varias' o 'disputada'.
- *     Lo ligado, 'manual' y 'manual_sin' no se toca.
- *   - Una factura con alguna remisión ligada a mano no recibe nada automático.
- *   - Si dos facturas reclaman la misma remisión libre, no se liga a ninguna (queda 'disputada').
- *   - Si una factura ya tiene remisiones ligadas, estas cuentan en el cruce: una libre con otro BOL no se agrega.
+ *   - No toca enlaces existentes: solo agrega. Nunca quita ni cambia uno.
+ *   - Una remisión ligada a mano, o descartada a mano (marca manual_sin), no recibe enlaces automáticos.
+ *   - Una factura con algún enlace manual no recibe enlaces automáticos.
+ *   - Un par que el usuario quitó (origen 'quitada') no se vuelve a ligar ni cuenta como candidata de esa factura.
+ *   - Llaves fuertes (exacta, rp, rp_bol) pueden compartir una remisión entre varias facturas. Las débiles (pedido,
+ *     candidato) nunca comparten ni se agregan a una remisión que ya tiene enlaces; si dos facturas la reclaman solo
+ *     con llave débil, no se liga a ninguna y la remisión queda marcada 'disputada'.
  *
  * Diseño: docs/superpowers/specs/2026-12-03-compras-ligue-remisiones-design.md
  * Prueba: php tests/ComprasLigueTest.php
@@ -20,41 +25,54 @@ final class ComprasLigue
     public const VENTANA_ANTES   = 7;
     public const VENTANA_DESPUES = 21;
 
-    /** Marcas de LigaOrigen que el automático reintenta (la remisión sigue libre). */
+    /** Marcas de compras_remisiones.LigaMarca que el automático reintenta (la remisión sigue libre). */
     public const MARCAS_REINTENTABLES = ['varias', 'disputada'];
 
-    private const TIPOS_VALIDOS = ['carta_porte_pemex', 'remision_proveedor'];
+    /** Llaves que pueden compartir una remisión entre varias facturas. */
+    private const LLAVES_FUERTES = ['exacta', 'rp', 'rp_bol'];
+    private const TIPOS_VALIDOS  = ['carta_porte_pemex', 'remision_proveedor'];
 
     /**
      * @param array $facturas   filas del registro: uuid, fecha (Y-m-d), est_codgas, remision, no_pedido, proveedor_rfc, origen
-     * @param array $remisiones filas de compras_remisiones (llaves de ComprasRemisionCruce) + uuid_factura, liga_origen
+     * @param array $remisiones filas de compras_remisiones (llaves de ComprasRemisionCruce) + liga_marca (?string)
+     * @param array $ligues     enlaces guardados: [['remision_id' => int, 'uuid' => string, 'origen' => string], ...]
+     *                          origen: exacta|rp|rp_bol|candidato|pedido (automático), manual, quitada (par bloqueado)
      * @return array ['ligar' => [['uuid','remision_id','origen']], 'varias' => int[], 'disputadas' => int[],
-     *                'resumen' => ['facturas_ligadas','remisiones_ligadas','varias','disputadas']]
-     *         varias = ids de remisiones que por sí solas cruzan con una factura que tiene más de una candidata.
+     *                'resumen' => ['facturas_ligadas','remisiones_ligadas','ligues','varias','disputadas']]
+     *         varias = ids de remisiones sin enlaces que por sí solas cruzan con una factura con más de una candidata.
      */
-    public static function planear(array $facturas, array $remisiones): array
+    public static function planear(array $facturas, array $remisiones, array $ligues = []): array
     {
-        $libres     = [];   // id => remisión libre
-        $porEstacion = [];  // codgas => [id => remisión libre]
-        $porRp      = [];   // llave RP => [id => remisión libre]
-        $deFactura  = [];   // uuid => remisiones ya ligadas a esa factura
-        $manuales   = [];   // uuid => true (alguna remisión ligada a mano)
-
-        foreach ($remisiones as $r) {
-            $uuid = (string)($r['uuid_factura'] ?? '');
-            $liga = $r['liga_origen'] ?? null;
-            if ($uuid !== '') {
-                $deFactura[$uuid][] = $r;
-                if ($liga === 'manual') {
-                    $manuales[$uuid] = true;
-                }
+        $porRem   = [];  // remision_id => [enlaces vigentes]
+        $pares    = [];  // "id|uuid" => true (vigentes y quitados)
+        $previas  = [];  // uuid => [remision_id] (automáticos vigentes)
+        $manualFac = []; // uuid => true
+        $manualRem = []; // remision_id => true
+        foreach ($ligues as $l) {
+            $id = (int)$l['remision_id'];
+            $u  = (string)$l['uuid'];
+            $pares["$id|$u"] = true;
+            if ($l['origen'] === 'quitada') {
                 continue;
             }
-            if ($liga !== null && $liga !== '' && !in_array($liga, self::MARCAS_REINTENTABLES, true)) {
-                continue; // manual_sin u otra marca definitiva
+            $porRem[$id][] = $l;
+            if ($l['origen'] === 'manual') {
+                $manualFac[$u]  = true;
+                $manualRem[$id] = true;
+            } else {
+                $previas[$u][] = $id;
             }
+        }
+
+        $todas       = [];  // id => remisión (para resolver previas fuera de ventana)
+        $porEstacion = [];  // codgas => [id => remisión elegible]
+        $porRp       = [];  // llave RP => [id => remisión elegible]
+        foreach ($remisiones as $r) {
             $id = (int)$r['id'];
-            $libres[$id] = $r;
+            $todas[$id] = $r;
+            if (($r['liga_marca'] ?? null) === 'manual_sin' || isset($manualRem[$id])) {
+                continue;
+            }
             $porEstacion[(int)($r['codgas'] ?? 0)][$id] = $r;
             $rp = ComprasRemisionCruce::normalizarRp($r['remision_rp'] ?? null);
             if ($rp !== null) {
@@ -62,23 +80,18 @@ final class ComprasLigue
             }
         }
 
-        $reclamos = [];  // remision_id => [[uuid, origen], ...]
+        $reclamos = [];  // remision_id => [[uuid, por], ...]
         $varias   = [];
-        $facturasLigadas = [];
-
         foreach ($facturas as $f) {
             $uuid = (string)($f['uuid'] ?? '');
-            if ($uuid === '' || ($f['origen'] ?? 'factura') !== 'factura' || isset($manuales[$uuid])) {
-                continue;
-            }
             $fecha = (string)($f['fecha'] ?? '');
-            if ($fecha === '') {
+            if ($uuid === '' || $fecha === '' || ($f['origen'] ?? 'factura') !== 'factura' || isset($manualFac[$uuid])) {
                 continue;
             }
             $desde = date('Y-m-d', strtotime($fecha . ' -' . self::VENTANA_ANTES . ' days'));
             $hasta = date('Y-m-d', strtotime($fecha . ' +' . self::VENTANA_DESPUES . ' days'));
 
-            $est = isset($f['est_codgas']) && $f['est_codgas'] !== '' ? (int)$f['est_codgas'] : null;
+            $est  = isset($f['est_codgas']) && $f['est_codgas'] !== '' ? (int)$f['est_codgas'] : null;
             $pool = $est !== null ? ($porEstacion[$est] ?? []) : [];
             if (($f['proveedor_rfc'] ?? '') === ComprasRemisionCruce::RFC_MGC) {
                 $rp = ComprasRemisionCruce::normalizarRp($f['remision'] ?? null);
@@ -89,30 +102,31 @@ final class ComprasLigue
             $candidatas = [];
             foreach ($pool as $id => $r) {
                 $dia = substr((string)($r['correo_fecha'] ?? ''), 0, 10);
-                if ($dia >= $desde && $dia <= $hasta) {
+                $quitada = isset($pares["$id|$uuid"]) && !in_array($uuid, array_column($porRem[$id] ?? [], 'uuid'), true);
+                if ($dia >= $desde && $dia <= $hasta && !$quitada) {
                     $candidatas[$id] = $r;
                 }
             }
-            $previas = $deFactura[$uuid] ?? [];
             if (!$candidatas) {
                 continue;
             }
-
-            $cruce = ComprasRemisionCruce::cruzar($f, array_merge($previas, array_values($candidatas)));
-            if ($cruce['estado'] === 'ligada') {
-                $nuevas = false;
-                foreach ($cruce['ids'] as $id) {
-                    if (isset($candidatas[$id])) {
-                        $reclamos[$id][] = [$uuid, (string)$cruce['por']];
-                        $nuevas = true;
-                    }
+            $propias = [];
+            foreach ($previas[$uuid] ?? [] as $id) {
+                if (isset($todas[$id])) {
+                    $propias[$id] = $todas[$id];
                 }
-                if ($nuevas) {
-                    $facturasLigadas[$uuid] = true;
+            }
+
+            $cruce = ComprasRemisionCruce::cruzar($f, array_values($propias + $candidatas));
+            if ($cruce['estado'] === 'ligada') {
+                foreach ($cruce['ids'] as $id) {
+                    if (isset($candidatas[$id]) && !isset($pares["$id|$uuid"])) {
+                        $reclamos[$id][] = [$uuid, (string)$cruce['por']];
+                    }
                 }
             } elseif ($cruce['estado'] === 'varias') {
                 foreach ($candidatas as $id => $r) {
-                    if (ComprasRemisionCruce::cruzar($f, [$r])['estado'] === 'ligada') {
+                    if (empty($porRem[$id]) && ComprasRemisionCruce::cruzar($f, [$r])['estado'] === 'ligada') {
                         $varias[$id] = true;
                     }
                 }
@@ -123,26 +137,39 @@ final class ComprasLigue
         $disputadas = [];
         ksort($reclamos);
         foreach ($reclamos as $id => $claims) {
-            $uuids = array_unique(array_column($claims, 0));
+            $fuertes = array_values(array_filter($claims, fn($c) => in_array($c[1], self::LLAVES_FUERTES, true)));
+            if ($fuertes) {
+                $vistos = [];
+                foreach ($fuertes as [$u, $por]) {
+                    if (!isset($vistos[$u])) {
+                        $vistos[$u] = true;
+                        $ligar[] = ['uuid' => $u, 'remision_id' => $id, 'origen' => $por];
+                    }
+                }
+                continue;
+            }
+            if (!empty($porRem[$id])) {
+                continue; // solo hay llave débil y la remisión ya tiene facturas: no se agrega
+            }
+            $uuids = array_values(array_unique(array_column($claims, 0)));
             if (count($uuids) > 1) {
                 $disputadas[] = $id;
                 continue;
             }
-            $ligar[] = ['uuid' => $claims[0][0], 'remision_id' => $id, 'origen' => $claims[0][1]];
+            $ligar[] = ['uuid' => $uuids[0], 'remision_id' => $id, 'origen' => $claims[0][1]];
         }
         $reclamadas = array_flip(array_keys($reclamos));
         $variasIds = array_values(array_filter(array_keys($varias), fn($id) => !isset($reclamadas[$id])));
         sort($variasIds);
 
-        // Facturas realmente ligadas = las que conservan al menos una remisión nueva
-        $conLigue = array_unique(array_column($ligar, 'uuid'));
         return [
             'ligar'      => $ligar,
             'varias'     => $variasIds,
             'disputadas' => $disputadas,
             'resumen'    => [
-                'facturas_ligadas'   => count($conLigue),
-                'remisiones_ligadas' => count($ligar),
+                'facturas_ligadas'   => count(array_unique(array_column($ligar, 'uuid'))),
+                'remisiones_ligadas' => count(array_unique(array_column($ligar, 'remision_id'))),
+                'ligues'             => count($ligar),
                 'varias'             => count($variasIds),
                 'disputadas'         => count($disputadas),
             ],
@@ -164,7 +191,7 @@ final class ComprasLigue
      */
     public static function causa(array $r): string
     {
-        $liga = (string)($r['liga_origen'] ?? '');
+        $liga = (string)($r['liga_marca'] ?? '');
         if (in_array($liga, ['manual_sin', 'disputada', 'varias'], true)) {
             return $liga;
         }
