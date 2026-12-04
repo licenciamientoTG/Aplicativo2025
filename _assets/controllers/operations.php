@@ -1758,7 +1758,7 @@ class Operations{
         $chartLabels = [];
         $chartValues = [];
         $weekdayLabels = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
-        $weekdaySeries = [];
+        $weekdayTotals = array_fill(0, 7, 0.0);
         $monthTotal = 0.0;
         $averagePerDay = 0.0;
         $peakDay = ['label' => '—', 'amount' => 0.0];
@@ -1785,7 +1785,7 @@ class Operations{
                 $dayTotal = array_sum($amounts);
                 $weekKey = $day->modify('monday this week')->format('Y-m-d');
                 if (!isset($weekTables[$weekKey])) {
-                    $weekTables[$weekKey] = ['label' => 'Semana ' . (count($weekTables) + 1), 'days' => [], 'total' => 0.0, 'turns' => array_fill(1, 4, 0.0), 'weekdayAmounts' => array_fill(1, 7, null)];
+                    $weekTables[$weekKey] = ['label' => 'Semana ' . (count($weekTables) + 1), 'days' => [], 'total' => 0.0, 'turns' => array_fill(1, 4, 0.0)];
                 }
                 $weekdayNumber = (int)$day->format('N');
                 $weekTables[$weekKey]['days'][] = [
@@ -1794,7 +1794,7 @@ class Operations{
                     'total' => $dayTotal,
                 ];
                 $weekTables[$weekKey]['total'] += $dayTotal;
-                $weekTables[$weekKey]['weekdayAmounts'][$weekdayNumber] = $dayTotal;
+                $weekdayTotals[$weekdayNumber - 1] += $dayTotal;
                 foreach ($amounts as $index => $amount) {
                     $turn = $index + 1;
                     $weekTables[$weekKey]['turns'][$turn] += $amount;
@@ -1806,9 +1806,6 @@ class Operations{
                 if ($dayTotal > $peakDay['amount']) {
                     $peakDay = ['label' => $weekdayNames[$weekdayNumber] . ' ' . $day->format('d/m'), 'amount' => $dayTotal];
                 }
-            }
-            foreach ($weekTables as $week) {
-                $weekdaySeries[] = ['label' => $week['label'], 'values' => array_values($week['weekdayAmounts'])];
             }
             $averagePerDay = $dayCount ? $monthTotal / $dayCount : 0.0;
             arsort($turnTotals);
@@ -1832,7 +1829,7 @@ class Operations{
         echo $this->twig->render($this->route . 'reports/cash_sales.html', compact(
             'stations', 'year', 'month', 'monthName', 'consulted', 'selectedStation',
             'stationLabel', 'weekTables', 'monthTotal', 'averagePerDay',
-            'peakDay', 'topTurn', 'chartLabels', 'chartValues', 'weekdayLabels', 'weekdaySeries'
+            'peakDay', 'topTurn', 'chartLabels', 'chartValues', 'weekdayLabels', 'weekdayTotals'
         ));
     }
 
