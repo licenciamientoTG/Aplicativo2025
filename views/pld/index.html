@@ -1,7 +1,9 @@
 {# views/pld/index.html — Cumplimiento LFPIORPI: clientes débito con anticipos >= 645 UMA por operación, por mes #}
 {% extends "views/layouts/base.html" %}
 {% block title %}Cumplimiento LFPIORPI{% endblock %}
-{% block menutitle %}Cumplimiento LFPIORPI{% endblock %}
+{% block menutitle %}Cumplimiento LFPIORPI
+    <button type="button" class="btn btn-link p-0 ms-1 align-baseline" data-bs-toggle="modal" data-bs-target="#modal_pld_info" title="Qué reglas y qué facturas se analizan" aria-label="Ayuda: reglas y facturas que se analizan"><i class="fas fa-info-circle"></i></button>
+{% endblock %}
 {% block mycss %}
 <style>
     .pld-card { cursor:pointer; border:1px solid #e2e8f0; border-radius:.6rem; padding:.55rem .8rem; background:#fff; min-width:8.5rem; text-align:left; transition:box-shadow .15s, border-color .15s; }
@@ -33,7 +35,6 @@
 <meta name="csrf" content="{{ tableros_csrf }}">
 <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 mb-3">
     <div>
-        <h5 class="mb-0 fw-bold">Cumplimiento LFPIORPI</h5>
         <small class="text-muted">Clientes de débito (tarjeta prepagada) con algún anticipo igual o mayor a 645 UMA <strong>en una sola operación</strong>. Aquí se integra su expediente de identificación.</small>
     </div>
     <div class="d-flex align-items-center gap-2">
@@ -78,6 +79,50 @@
                 <thead><tr><th>Cliente</th><th>RFC</th><th>Tipo</th><th>Estado</th><th>Pendiente</th><th class="text-end">Acciones</th></tr></thead>
                 <tbody id="pld_filas_todos"></tbody>
             </table>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="modal_pld_info" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h6 class="modal-title"><i class="fas fa-info-circle text-primary"></i> Qué estamos viendo en esta pantalla</h6>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body small">
+                <h6 class="fw-bold">1. La regla</h6>
+                <p>La Ley Federal para la Prevención e Identificación de Operaciones con Recursos de Procedencia Ilícita (LFPIORPI), art. 17 fr. II inciso b, obliga a avisar al SAT cuando se comercializan o abonan recursos a <strong>tarjetas prepagadas</strong> por <strong>645 UMA o más en una sola operación</strong>. Nuestros clientes de débito (prepago) caen en este supuesto.</p>
+                <ul>
+                    <li><strong>UMA vigente del mes:</strong> <span id="pld_info_uma">—</span> &nbsp;·&nbsp; <strong>Umbral (645 UMA):</strong> <span id="pld_info_umbral">—</span></li>
+                    <li>La comparación es <strong>mayor o igual</strong> al umbral y se hace <strong>operación por operación</strong>. No se suman las operaciones del mes ni se acumulan 6 meses: eso aplica a otras tarjetas, no a las prepagadas.</li>
+                    <li>El aviso se presenta a más tardar el <strong>día 17 del mes siguiente</strong>. Si un mes no tuvo operaciones en el criterio, se presenta el <strong>informe en cero</strong>.</li>
+                </ul>
+
+                <h6 class="fw-bold mt-3">2. Qué facturas se analizan</h6>
+                <p>Los <strong>anticipos (abonos) de clientes de débito</strong> capturados en ControlGas durante el mes elegido, es decir, el documento de anticipo y su factura (CFDI, cuyo UUID aparece al desplegar cada cliente). Cada documento (estación + tipo + folio) es <strong>una operación</strong>. Se aplican las mismas reglas de anticipos que usa el estado de cuenta de débito:</p>
+                <ul>
+                    <li>Solo clientes de débito activos; las cuentas de prueba (402300001 y 402300002) se excluyen.</li>
+                    <li>Renglones con IVA, de importe mayor a $100 y que no sean combustible ni los conceptos que el estado de cuenta tampoco cuenta como anticipo.</li>
+                    <li>Se excluyen los documentos marcados con contabilización 141.</li>
+                    <li>El monto de la operación es el <strong>importe más IVA</strong> del documento.</li>
+                    <li>Las cuentas del mismo cliente con el <strong>mismo RFC</strong> se agrupan en una sola fila. Un RFC genérico se marca para identificarlo; un RFC vacío o mal formado sale como "RFC inválido" y hay que corregirlo en el catálogo de clientes.</li>
+                </ul>
+                <p class="text-muted mb-0">Los datos se calculan en vivo desde ControlGas al abrir el mes; la foto diaria de saldos no se usa porque suma por día, no por operación.</p>
+
+                <h6 class="fw-bold mt-3">3. El expediente de cada cliente</h6>
+                <p>Todo cliente que entra al criterio debe tener su expediente de identificación, por RFC (se sube una vez y se reutiliza cada mes):</p>
+                <ul>
+                    <li><strong>Persona moral:</strong> acta constitutiva, cédula fiscal, comprobante de domicilio, poderes del representante (salvo que consten en el acta), identificación del representante y constancia de beneficiario controlador, más los datos del representante.</li>
+                    <li><strong>Persona física:</strong> identificación oficial, CURP o cédula fiscal, comprobante de domicilio y constancia de beneficiario controlador.</li>
+                    <li><strong>Derecho público:</strong> identificación y nombramiento del servidor público, comprobante de domicilio y cédula fiscal.</li>
+                </ul>
+                <p><strong>Alertas:</strong> un documento se marca <em>Por actualizar</em> a los <strong>12 meses</strong> de subido; la identificación vencida hace 2 años o más vuelve <em>Incompleto</em> el expediente; el comprobante de domicilio debe tener máximo 3 meses al subirlo. Al reemplazar un documento, el anterior queda en el historial y nunca se borra.</p>
+
+                <h6 class="fw-bold mt-3">4. Alcance de esta fase</h6>
+                <p class="mb-0">Esta pantalla controla los <strong>expedientes</strong>. Todavía no genera ni presenta el aviso en el portal del SAT (SPPLD). Fuentes: LFPIORPI y reglas de carácter general (reforma DOF 07/08/2026).</p>
+            </div>
+            <div class="modal-footer"><button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Cerrar</button></div>
         </div>
     </div>
 </div>

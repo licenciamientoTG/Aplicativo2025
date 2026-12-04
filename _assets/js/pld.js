@@ -82,6 +82,8 @@
             h += '<span class="text-muted"><i class="fas fa-hourglass-half"></i> Mes en curso: las operaciones se siguen acumulando hasta el cierre.</span>';
         }
         $('#pld_encabezado').html(h);
+        $('#pld_info_uma').text(dinero(r.uma));
+        $('#pld_info_umbral').text(dinero(r.umbral));
     }
 
     function pintarCards(resumen) {
