@@ -104,8 +104,12 @@ class Compras
         readfile($real);
     }
 
-    /** JSON: remisiones leídas del rango que ninguna factura reclama (aviso «remisión sin factura»). */
-    public function remisiones_sin_factura(): void
+    /**
+     * JSON del panel «Remisiones por ligar»: remisiones del rango (desde el 2026-11-21) sin factura, cada una con su causa
+     * (leída sin factura, varias candidatas, disputada, por revisar, sin leer, otro documento, descartada) y el conteo por causa.
+     * Si aún no corrió docs/sql/compras_ligue_remisiones_2026-12-03.sql, cae al cálculo anterior (todas «leída sin factura»).
+     */
+    public function remisiones_por_ligar(): void
     {
         header('Content-Type: application/json');
         if (!authorized(self::PERM_VER)) {
@@ -115,13 +119,26 @@ class Compras
         }
         ini_set('max_execution_time', 300);
         [$desde, $hasta] = $this->rango();
-        $rows = $this->registroModel->remisionesSinFactura($desde, $hasta);
+        $ligue    = new ComprasLigueModel();
+        $guardado = $ligue->disponible();
+        if ($guardado) {
+            $rows = $ligue->remisionesPorLigar($desde, $hasta);
+        } else {
+            $rows = $this->registroModel->remisionesSinFactura($desde, $hasta);
+            if ($rows !== false) {
+                $rows = array_map(fn($x) => $x + ['estado' => 'leida', 'liga_marca' => null, 'causa' => 'sin_factura'], $rows);
+            }
+        }
         if ($rows === false) {
             http_response_code(500);
             json_output(['error' => 'No se pudo consultar las remisiones']);
             return;
         }
-        json_output(['data' => $rows]);
+        $resumen = array_fill_keys(ComprasLigue::CAUSAS, 0);
+        foreach ($rows as $x) {
+            $resumen[$x['causa']]++;
+        }
+        json_output(['data' => $rows, 'resumen' => $resumen, 'guardado' => $guardado]);
     }
 
     /* ===================================================================== */

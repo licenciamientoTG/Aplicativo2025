@@ -234,6 +234,12 @@ check('estadoSinLigue: Petrotal es no_aplica', ComprasLigue::estadoSinLigue(fact
 check('estadoSinLigue: sin BOL es sin_llave', ComprasLigue::estadoSinLigue(fact(['remision' => null])) === 'sin_llave');
 check('estadoSinLigue: con BOL es ninguna', ComprasLigue::estadoSinLigue(fact(['remision' => '1267929'])) === 'ninguna');
 
+check('CAUSAS lista todas las causas que devuelve causa()', ComprasLigue::CAUSAS === ['sin_factura', 'varias', 'disputada', 'por_revisar', 'sin_leer', 'otro_documento', 'manual_sin']);
+foreach ([rem(['liga_marca' => 'manual_sin']), rem(['liga_marca' => 'disputada']), rem(['liga_marca' => 'varias']), rem(['estado' => 'sin_leer']),
+          rem(['estado' => 'por_revisar']), rem(['tipo' => 'tira_estacion']), rem([])] as $caso) {
+    check('causa ' . ComprasLigue::causa($caso) . ' está en CAUSAS', in_array(ComprasLigue::causa($caso), ComprasLigue::CAUSAS, true));
+}
+
 // ---- resumirEnlaces(): qué remisión se muestra en la fila de la factura
 check('resumirEnlaces: sin filas es null', ComprasLigue::resumirEnlaces([]) === null);
 $cp = ['id' => 5, 'tipo' => 'carta_porte_pemex', 'origen' => 'exacta', 'correo_fecha' => '2026-11-30 10:00:00'];

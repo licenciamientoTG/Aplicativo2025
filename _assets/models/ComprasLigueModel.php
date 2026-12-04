@@ -211,6 +211,39 @@ class ComprasLigueModel extends Model
         $this->ejecutar("UPDATE r SET LigaMarca = NULL FROM " . static::REMISIONES . " r WHERE r.Id = ? AND r.LigaMarca = 'manual_sin'", [$remisionId]);
     }
 
+    /**
+     * Remisiones (cualquier tipo y estado) con correo en [$desde, $hasta] que no tienen factura: panel «Remisiones por ligar».
+     * Nunca antes de DESDE. Cada fila trae su causa (ComprasLigue::causa) y va ordenada por causa y fecha.
+     * @return array|false
+     */
+    public function remisionesPorLigar(string $desde, string $hasta)
+    {
+        if (!$this->disponible()) {
+            return false;
+        }
+        $d = $this->fechaSql(max($desde, self::DESDE));
+        $h = $this->fechaSql($hasta);
+        $rows = $this->sql->selectSafe("
+            SELECT r.Id AS id, r.TipoDocumento AS tipo, r.Estado AS estado, r.Bol AS bol, r.NombreOriginal AS nombre,
+                   CONVERT(varchar(10), r.CorreoFecha, 23) AS fecha, e.Nombre AS estacion, r.LigaMarca AS liga_marca
+            FROM " . static::REMISIONES . " r WITH (NOLOCK)
+            LEFT JOIN TG.dbo.Estaciones e ON e.Codigo = r.Codgas
+            WHERE r.CorreoFecha >= $d AND r.CorreoFecha < DATEADD(day, 1, $h)
+              AND NOT EXISTS (SELECT 1 FROM " . static::ENLACES . " l WITH (NOLOCK) WHERE l.RemisionId = r.Id AND l.Origen <> 'quitada')
+            ORDER BY r.CorreoFecha, r.Id");
+        if ($rows === false) {
+            return false;
+        }
+        $orden = array_flip(ComprasLigue::CAUSAS);
+        foreach ($rows as &$x) {
+            $x['id']    = (int)$x['id'];
+            $x['causa'] = ComprasLigue::causa($x);
+        }
+        unset($x);
+        usort($rows, fn($a, $b) => [$orden[$a['causa']], $a['fecha'], $a['id']] <=> [$orden[$b['causa']], $b['fecha'], $b['id']]);
+        return $rows;
+    }
+
     /** Enlaces vigentes y marca de una remisión: ['marca' => ?string, 'enlaces' => [['uuid','origen'], ...]] o null si no existe. */
     public function ligueDeRemision(int $id): ?array
     {

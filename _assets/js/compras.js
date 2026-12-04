@@ -441,23 +441,64 @@
             initComplete: function () { aplicarPerfil(perfilGuardado()); }
         });
 
-        $('#btnSinFactura').on('click', function () {
-            var $cuerpo = $('#sinFacturaCuerpo').html('<tr><td colspan="5" class="text-muted">Consultando…</td></tr>');
-            new bootstrap.Modal(document.getElementById('mdlSinFactura')).show();
-            $.getJSON(routeUrl('compras.remisiones_sin_factura'), { desde: $('#desde').val(), hasta: $('#hasta').val() })
+        // Panel «Remisiones por ligar»: filas con su causa y chips por causa (los documentos que nunca ligan quedan ocultos por defecto).
+        var CAUSAS = {
+            sin_factura:    ['Leída sin factura', 'danger'],
+            varias:         ['Varias candidatas', 'warning'],
+            disputada:      ['Disputada', 'warning'],
+            por_revisar:    ['Por revisar', 'info'],
+            sin_leer:       ['Sin leer', 'secondary'],
+            otro_documento: ['Otro documento', 'light'],
+            manual_sin:     ['Descartada a mano', 'light']
+        };
+        var CAUSAS_OCULTAS = ['otro_documento', 'manual_sin'];
+        var porLigarRows = [];
+        var porLigarVer = {};
+
+        function pintarPorLigar() {
+            var $cuerpo = $('#porLigarCuerpo');
+            var rows = porLigarRows.filter(function (x) { return porLigarVer[x.causa]; });
+            $('#porLigarTotal').text(rows.length);
+            if (!rows.length) { $cuerpo.html('<tr><td colspan="6" class="text-muted">Sin remisiones con las causas elegidas.</td></tr>'); return; }
+            $cuerpo.html(rows.map(function (x) {
+                var c = CAUSAS[x.causa] || [x.causa, 'light'];
+                return '<tr><td>' + escHtml(fecha(x.fecha)) + '</td><td>' + escHtml(x.estacion || '') + '</td><td>' + escHtml(x.bol || '') +
+                    '</td><td>' + escHtml(x.tipo === 'carta_porte_pemex' ? 'Carta porte' : (x.tipo === 'remision_proveedor' ? 'Remisión' : (x.tipo || 'Sin clasificar'))) +
+                    '</td><td><span class="badge bg-' + escHtml(c[1]) + (c[1] === 'light' || c[1] === 'warning' ? ' text-dark' : '') + '">' + escHtml(c[0]) + '</span></td>' +
+                    '<td><a target="_blank" rel="noopener" href="' + escHtml(routeUrl('compras.remision_archivo', { id: x.id })) + '">' + escHtml(x.nombre || 'Abrir') + '</a></td></tr>';
+            }).join(''));
+        }
+
+        function pintarChips(resumen) {
+            $('#porLigarChips').html(Object.keys(CAUSAS).map(function (k) {
+                var n = resumen[k] || 0;
+                return '<button type="button" class="btn btn-sm btn-' + (porLigarVer[k] ? 'dark' : 'outline-secondary') + '" data-causa="' + escHtml(k) + '">' +
+                    escHtml(CAUSAS[k][0]) + ' <span class="badge bg-light text-dark">' + n + '</span></button>';
+            }).join(''));
+        }
+
+        $('#porLigarChips').on('click', 'button[data-causa]', function () {
+            var k = $(this).data('causa');
+            porLigarVer[k] = !porLigarVer[k];
+            $(this).toggleClass('btn-dark', !!porLigarVer[k]).toggleClass('btn-outline-secondary', !porLigarVer[k]);
+            pintarPorLigar();
+        });
+
+        $('#btnPorLigar').on('click', function () {
+            var $cuerpo = $('#porLigarCuerpo').html('<tr><td colspan="6" class="text-muted">Consultando…</td></tr>');
+            $('#porLigarChips').empty();
+            new bootstrap.Modal(document.getElementById('mdlPorLigar')).show();
+            $.getJSON(routeUrl('compras.remisiones_por_ligar'), { desde: $('#desde').val(), hasta: $('#hasta').val() })
                 .done(function (resp) {
-                    var rows = resp.data || [];
-                    $('#sinFacturaTotal').text(rows.length);
-                    if (!rows.length) { $cuerpo.html('<tr><td colspan="5" class="text-muted">Sin remisiones pendientes.</td></tr>'); return; }
-                    $cuerpo.html(rows.map(function (x) {
-                        return '<tr><td>' + escHtml(fecha(x.fecha)) + '</td><td>' + escHtml(x.estacion || '') + '</td><td>' + escHtml(x.bol || '') +
-                            '</td><td>' + escHtml(x.tipo === 'carta_porte_pemex' ? 'Carta porte' : 'Remisión') + '</td><td><a target="_blank" rel="noopener" href="' +
-                            escHtml(routeUrl('compras.remision_archivo', { id: x.id })) + '">' + escHtml(x.nombre || 'Abrir') + '</a></td></tr>';
-                    }).join(''));
+                    porLigarRows = resp.data || [];
+                    porLigarVer = {};
+                    Object.keys(CAUSAS).forEach(function (k) { porLigarVer[k] = CAUSAS_OCULTAS.indexOf(k) === -1; });
+                    pintarChips(resp.resumen || {});
+                    pintarPorLigar();
                 })
                 .fail(function (xhr) {
                     var msg = (xhr.responseJSON && xhr.responseJSON.error) || 'No se pudo consultar';
-                    $cuerpo.html('<tr><td colspan="5" class="text-danger">' + escHtml(msg) + '</td></tr>');
+                    $cuerpo.html('<tr><td colspan="6" class="text-danger">' + escHtml(msg) + '</td></tr>');
                 });
         });
 

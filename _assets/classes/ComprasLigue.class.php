@@ -28,6 +28,9 @@ final class ComprasLigue
     /** Marcas de compras_remisiones.LigaMarca que el automático reintenta (la remisión sigue libre). */
     public const MARCAS_REINTENTABLES = ['varias', 'disputada'];
 
+    /** Causas de una remisión sin factura, en el orden en que se muestran en el panel. */
+    public const CAUSAS = ['sin_factura', 'varias', 'disputada', 'por_revisar', 'sin_leer', 'otro_documento', 'manual_sin'];
+
     /** Llaves que pueden compartir una remisión entre varias facturas. */
     private const LLAVES_FUERTES = ['exacta', 'rp', 'rp_bol'];
     private const TIPOS_VALIDOS  = ['carta_porte_pemex', 'remision_proveedor'];
