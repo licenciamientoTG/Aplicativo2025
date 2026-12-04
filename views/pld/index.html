@@ -1,0 +1,92 @@
+{# views/pld/index.html — Cumplimiento LFPIORPI: clientes débito con anticipos >= 645 UMA por operación, por mes #}
+{% extends "views/layouts/base.html" %}
+{% block title %}Cumplimiento LFPIORPI{% endblock %}
+{% block menutitle %}Cumplimiento LFPIORPI{% endblock %}
+{% block mycss %}
+<style>
+    .pld-card { cursor:pointer; border:1px solid #e2e8f0; border-radius:.6rem; padding:.55rem .8rem; background:#fff; min-width:8.5rem; text-align:left; transition:box-shadow .15s, border-color .15s; }
+    .pld-card:hover { box-shadow:0 1px 6px rgba(15,23,42,.12); }
+    .pld-card.activo { border-color:#1C4587; box-shadow:0 0 0 2px rgba(28,69,135,.18); }
+    .pld-card .n { font-size:1.35rem; font-weight:700; line-height:1.1; color:#0f172a; }
+    .pld-card .t { font-size:.72rem; color:#64748b; text-transform:uppercase; letter-spacing:.04em; }
+    .pld-tabla { width:100%; border-collapse:separate; border-spacing:0; }
+    .pld-tabla thead th { text-transform:uppercase; font-size:.68rem; letter-spacing:.06em; color:#64748b; background:#f8fafc; border-bottom:1px solid #e2e8f0; padding:.6rem .75rem; white-space:nowrap; }
+    .pld-tabla tbody td { padding:.55rem .75rem; border-bottom:1px solid #f1f5f9; font-size:.85rem; color:#334155; vertical-align:middle; }
+    .pld-tabla tbody tr.pld-fila:hover td { background:#f1f6fd; }
+    .pld-rfc { font-family:Consolas, monospace; font-size:.8rem; color:#475569; }
+    .pld-monto { font-variant-numeric:tabular-nums; text-align:right; white-space:nowrap; }
+    .pld-ops td { background:#fafbfd; font-size:.8rem; }
+    .pld-uuid { font-family:Consolas, monospace; font-size:.72rem; color:#64748b; }
+    .pld-badge { display:inline-flex; align-items:center; gap:.4rem; font-size:.72rem; font-weight:600; padding:.15rem .55rem; border-radius:.35rem; border:1px solid; white-space:nowrap; }
+    .pld-badge::before { content:''; width:.4rem; height:.4rem; border-radius:50%; background:currentColor; }
+    .est-completo { color:#15803d; background:#f0fdf4; border-color:#bbf7d0; }
+    .est-incompleto { color:#b91c1c; background:#fef2f2; border-color:#fecaca; }
+    .est-por_actualizar { color:#b45309; background:#fffbeb; border-color:#fde68a; }
+    .est-sin_expediente { color:#475569; background:#f1f5f9; border-color:#cbd5e1; }
+    .est-gestionado_fuera { color:#1d4ed8; background:#eff6ff; border-color:#bfdbfe; }
+    .est-rfc_generico { color:#7e22ce; background:#faf5ff; border-color:#e9d5ff; }
+    .pld-exp-btn { border:0; background:transparent; color:#1C4587; padding:0 .3rem; }
+</style>
+{% endblock %}
+{% block content %}
+<meta name="csrf" content="{{ tableros_csrf }}">
+<div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 mb-3">
+    <div>
+        <h5 class="mb-0 fw-bold">Cumplimiento LFPIORPI</h5>
+        <small class="text-muted">Clientes de débito (tarjeta prepagada) con algún anticipo igual o mayor a 645 UMA <strong>en una sola operación</strong>. Aquí se integra su expediente de identificación.</small>
+    </div>
+    <div class="d-flex align-items-center gap-2">
+        <label for="pld_mes" class="small text-muted mb-0">Mes</label>
+        <input type="month" id="pld_mes" class="form-control form-control-sm" value="{{ mes_default }}" style="width:10.5rem;">
+        <button type="button" id="pld_ver_todos" class="btn btn-sm btn-outline-secondary" title="Todos los expedientes, sin importar el mes: sirve para vigilar vencimientos"><i class="fas fa-folder-open"></i> Ver todos los expedientes</button>
+    </div>
+</div>
+
+<div id="pld_vista_mes">
+    <div class="card border-0 shadow-sm mb-3">
+        <div class="card-body py-2 px-3 d-flex flex-wrap gap-4 small" id="pld_encabezado">
+            <span class="text-muted">Cargando…</span>
+        </div>
+    </div>
+
+    <div class="d-flex flex-wrap gap-2 mb-3" id="pld_cards"></div>
+
+    <div class="card border-0 shadow-sm">
+        <div class="card-body py-2 px-3 d-flex align-items-center flex-wrap gap-2">
+            <input type="search" id="pld_buscar" class="form-control form-control-sm w-auto" placeholder="Buscar RFC o nombre…" style="min-width:18rem;">
+            <span class="ms-auto small text-muted" id="pld_conteo"></span>
+        </div>
+        <div class="table-responsive">
+            <table class="pld-tabla">
+                <thead><tr>
+                    <th></th><th>Cliente</th><th>RFC</th><th class="text-center">Cuentas</th><th class="text-center">Operaciones ≥ umbral</th>
+                    <th class="text-end">Mayor operación</th><th>Estado del expediente</th><th class="text-end">Acciones</th>
+                </tr></thead>
+                <tbody id="pld_filas"></tbody>
+            </table>
+        </div>
+        <div class="p-3 text-center text-muted d-none" id="pld_vacio"></div>
+    </div>
+</div>
+
+<div id="pld_vista_todos" class="d-none">
+    <div class="card border-0 shadow-sm">
+        <div class="card-body py-2 px-3"><strong>Todos los expedientes</strong> <span class="small text-muted">— los documentos se piden actualizar a los 12 meses de subidos.</span></div>
+        <div class="table-responsive">
+            <table class="pld-tabla">
+                <thead><tr><th>Cliente</th><th>RFC</th><th>Tipo</th><th>Estado</th><th>Pendiente</th><th class="text-end">Acciones</th></tr></thead>
+                <tbody id="pld_filas_todos"></tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="modal_pld" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content" id="modal_pld_content"></div>
+    </div>
+</div>
+{% endblock %}
+{% block myjs %}
+<script src="{{ js_v('pld.js') }}"></script>
+{% endblock %}
