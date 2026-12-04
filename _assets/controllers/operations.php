@@ -1732,6 +1732,10 @@ class Operations{
             $this->gasolinerasModel->get_active_stations() ?: [],
             static fn(array $station): bool => (int)$station['cod'] > 0
         ));
+        foreach ($stations as &$station) {
+            $station['label'] = trim(preg_replace('/^\s*\d+\s*/u', '', (string)$station['abr']) ?? (string)$station['abr']);
+        }
+        unset($station);
         $year = (string)($_GET['year'] ?? date('Y'));
         if (!preg_match('/^\d{4}$/', $year) || (int)$year < 2000 || (int)$year > 2100) {
             $year = date('Y');
@@ -1822,7 +1826,7 @@ class Operations{
         $stationLabel = 'Total';
         foreach ($stations as $station) {
             if ((int)$station['cod'] === $selectedStation) {
-                $stationLabel = $station['abr'];
+                $stationLabel = $station['label'];
                 break;
             }
         }

@@ -62,7 +62,7 @@
         <select class="form-select" id="codgas" name="codgas">
           <option value="0" {{ selectedStation == 0 ? 'selected' : '' }}>Total · todas las estaciones</option>
           {% for station in stations %}
-            <option value="{{ station.cod }}" {{ selectedStation == station.cod ? 'selected' : '' }}>{{ station.abr }} · {{ station.den }}</option>
+            <option value="{{ station.cod }}" {{ selectedStation == station.cod ? 'selected' : '' }}>{{ station.label }}</option>
           {% endfor %}
         </select>
       </div>
