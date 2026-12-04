@@ -1761,6 +1761,8 @@ class Operations{
         $weekTables = [];
         $chartLabels = [];
         $chartValues = [];
+        $turnChartLabels = ['T1', 'T2', 'T3', 'T4'];
+        $turnChartValues = [0.0, 0.0, 0.0, 0.0];
         $weekdayLabels = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
         $weekdayTotals = array_fill(0, 7, 0.0);
         $monthTotal = 0.0;
@@ -1812,6 +1814,7 @@ class Operations{
                 }
             }
             $averagePerDay = $dayCount ? $monthTotal / $dayCount : 0.0;
+            $turnChartValues = array_values($turnTotals);
             arsort($turnTotals);
             $topTurnNumber = (int)array_key_first($turnTotals);
             $topTurnAmount = $turnTotals[$topTurnNumber];
@@ -1833,7 +1836,8 @@ class Operations{
         echo $this->twig->render($this->route . 'reports/cash_sales.html', compact(
             'stations', 'year', 'month', 'monthName', 'consulted', 'selectedStation',
             'stationLabel', 'weekTables', 'monthTotal', 'averagePerDay',
-            'peakDay', 'topTurn', 'chartLabels', 'chartValues', 'weekdayLabels', 'weekdayTotals'
+            'peakDay', 'topTurn', 'chartLabels', 'chartValues', 'weekdayLabels', 'weekdayTotals',
+            'turnChartLabels', 'turnChartValues'
         ));
     }
 
