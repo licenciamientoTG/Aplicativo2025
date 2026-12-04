@@ -131,6 +131,7 @@
 #urovoInventory .urovo-dashboard-table thead th.js-dashboard-sort { cursor:pointer; }
 #urovoInventory .urovo-dashboard-table thead th.js-dashboard-sort:focus-visible { outline:2px solid #2675a5; outline-offset:-2px; }
 #urovoInventory .urovo-dashboard-table thead th.js-dashboard-sort, #urovoInventory .urovo-dashboard-table tbody td, #urovoInventory .urovo-dashboard-table tfoot td { text-align:center!important; }
+#urovoInventory .urovo-dashboard-table thead th.js-dashboard-sort[data-type="station"], #urovoInventory .urovo-dashboard-table tbody .urovo-dashboard-company, #urovoInventory .urovo-dashboard-table tbody .urovo-dashboard-station { text-align:left!important; }
 #urovoInventory .urovo-dashboard-table tbody th { color:#294756; font-weight:650; }
 #urovoInventory .urovo-dashboard-table tbody td, #urovoInventory .urovo-dashboard-table tfoot td { font-variant-numeric:tabular-nums; }
 #urovoInventory .urovo-dashboard-mojo-column { min-width:150px; }
