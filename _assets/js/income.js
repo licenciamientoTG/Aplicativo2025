@@ -3147,12 +3147,20 @@ async function account_statement_table(tipo) {
         { data: 'Estatus',      className: 'text-center' },
         { data: 'SaldoCorrido', render: $.fn.dataTable.render.number(',', '.', 2, '$'), className: 'text-nowrap text-end' },
     ];
+    // Detalle débito: importe con formato; vacío cuando es 0 (cada renglón es anticipo o consumo, no ambos)
+    var montoOVacio = function (d, type) {
+        if (type !== 'display') return d;
+        var n = parseFloat(d) || 0;
+        return n ? $.fn.dataTable.render.number(',', '.', 2, '$').display(n) : '';
+    };
     var columnsDebit = [
         { data: 'Fecha',        className: 'text-center' },
         { data: 'Movimiento',   className: 'text-nowrap' },
         { data: 'Detalle',      className: 'text-nowrap' },
         { data: 'Estacion',     className: 'text-nowrap' },
-        { data: 'Monto',        render: $.fn.dataTable.render.number(',', '.', 2, '$'), className: 'text-nowrap text-end' },
+        { data: 'Anticipo',     name: 'anticipo',     render: montoOVacio, className: 'text-nowrap text-end' },
+        { data: 'Bonificacion', name: 'bonificacion', render: montoOVacio, className: 'text-nowrap text-end' },
+        { data: 'Consumo',      name: 'consumo',      render: montoOVacio, className: 'text-nowrap text-end' },
         { data: 'SaldoCorrido', render: $.fn.dataTable.render.number(',', '.', 2, '$'), className: 'text-nowrap text-end' },
     ];
     // Monto clicable que abre el drill-down (solo si hay importe)
@@ -3182,6 +3190,7 @@ async function account_statement_table(tipo) {
         { data: 'CodCliente' },
         { data: 'Cliente',        className: 'text-nowrap' },
         { data: 'Anticipos',      render: drillRender('anticipos'), className: 'text-nowrap text-end' },
+        { data: 'Bonificaciones', render: $.fn.dataTable.render.number(',', '.', 2, '$'), className: 'text-nowrap text-end' },
         { data: 'Consumos',       render: drillRender('consumos'),  className: 'text-nowrap text-end' },
         { data: 'Diferencia',     render: $.fn.dataTable.render.number(',', '.', 2, '$'), className: 'text-nowrap text-end' },
         { data: 'SaldoSistema',   render: $.fn.dataTable.render.number(',', '.', 2, '$'), className: 'text-nowrap text-end' },
@@ -3195,7 +3204,43 @@ async function account_statement_table(tipo) {
         columns = tipo === 'debit' ? columnsDebit : columnsCredit;
     }
     // Columnas de dinero a totalizar en el pie (solo modo resumen)
-    var moneyCols = tipo === 'debit' ? [2, 3, 4, 5, 6] : [2, 3, 4, 5, 6, 7, 8, 9, 10];
+    var moneyCols = tipo === 'debit' ? [2, 3, 4, 5, 6, 7] : [2, 3, 4, 5, 6, 7, 8, 9, 10];
+
+    // Detalle débito: botones de filtro por tipo de movimiento junto al Excel.
+    // Se combinan (cualquiera activo = muestra esos tipos); sin ninguno activo se ve todo.
+    // Usan ext.search, así que los totales del pie (search: 'applied') los respetan.
+    var edoButtons = [{ extend: 'excel', className: 'btn btn-success', text: ' Excel' }];
+    if (!allMode && tipo === 'debit') {
+        if (window._edoDebitTipoFiltro) {
+            var posPrev = $.fn.dataTable.ext.search.indexOf(window._edoDebitTipoFiltro);
+            if (posPrev >= 0) { $.fn.dataTable.ext.search.splice(posPrev, 1); }
+        }
+        var tiposActivos = {};
+        window._edoDebitTipoFiltro = function (settings, data, dataIndex, rowData) {
+            if (settings.nTable.id !== 'edo_debit_table') return true;
+            var activos = Object.keys(tiposActivos).filter(function (k) { return tiposActivos[k]; });
+            if (!activos.length) return true;
+            var mov = String((rowData && rowData.Movimiento) || '');
+            return activos.some(function (k) { return mov.indexOf(k) === 0; });
+        };
+        $.fn.dataTable.ext.search.push(window._edoDebitTipoFiltro);
+        var filtroTipo = function (texto, prefijo, clase) {
+            return {
+                text: texto,
+                className: 'btn btn-outline-' + clase,
+                action: function (e, dt, node) {
+                    tiposActivos[prefijo] = !tiposActivos[prefijo];
+                    $(node).toggleClass('active', !!tiposActivos[prefijo]);
+                    dt.draw();
+                }
+            };
+        };
+        edoButtons.push(
+            filtroTipo('Cargos',         'CARGO',        'danger'),
+            filtroTipo('Anticipos',      'ABONO',        'primary'),
+            filtroTipo('Bonificaciones', 'BONIFICACION', 'info')
+        );
+    }
 
     $('#' + tableId).DataTable({
         ordering: allMode,      // en detalle, el orden cronológico es lo que da sentido al saldo corrido
@@ -3203,7 +3248,7 @@ async function account_statement_table(tipo) {
         dom: '<"top"Bf>rt<"bottom"lip>',
         paging: true,
         pageLength: 100,
-        buttons: [{ extend: 'excel', className: 'btn btn-success', text: ' Excel' }],
+        buttons: edoButtons,
         ajax: {
             method: 'POST',
             data: { 'tipo': tipo, 'codcli': codcli, 'from': from, 'until': until },
@@ -3215,11 +3260,30 @@ async function account_statement_table(tipo) {
                     $('#sum_ini_' + sfx).text(fmtMoney(s.saldo_inicial));
                     $('#sum_cargos_' + sfx).text(fmtMoney(s.cargos));
                     $('#sum_abonos_' + sfx).text(fmtMoney(s.abonos));
+                    $('#sum_bonif_' + sfx).text(fmtMoney(s.bonificaciones));
                     $('#sum_final_' + sfx).text(fmtMoney(s.saldo_final));
                     $('#sum_sistema_' + sfx).text(fmtMoney(s.saldo_sistema));
                     $('#summary_edo_' + sfx).show();
                 }
-                return json.data || [];
+                var rows = json.data || [];
+                if (tipo === 'debit' && !allMode) {
+                    // Monto viene con signo (abono +, cargo −): se separa en columnas positivas.
+                    // Bonificación = nota de crédito abierta (saldo a favor, no depósito).
+                    rows = rows.map(function (r) {
+                        var m = parseFloat(r.Monto) || 0;
+                        var mov = String(r.Movimiento || '');
+                        var esCargo = mov.indexOf('CARGO') === 0;
+                        var esBonif = mov.indexOf('BONIFICACION') === 0;
+                        r.Anticipo     = (esCargo || esBonif) ? 0 : m;
+                        r.Bonificacion = esBonif ? m : 0;
+                        r.Consumo      = esCargo ? -m : 0;
+                        return r;
+                    });
+                    // Lo más nuevo primero. El saldo corrido ya viene calculado en orden
+                    // cronológico desde el servidor, así que solo se invierte la lista.
+                    rows.reverse();
+                }
+                return rows;
             },
             error: function () {
                 $('.table-responsive').removeClass('loading');
@@ -3231,8 +3295,18 @@ async function account_statement_table(tipo) {
         deferRender: true,
         initComplete: function () { $('.table-responsive').removeClass('loading'); },
         footerCallback: function () {
-            if (!allMode) return;
             var api = this.api();
+            if (!allMode && tipo === 'debit') {
+                // Totales de lo que está a la vista: respetan los filtros de columna y el buscador
+                ['anticipo', 'bonificacion', 'consumo'].forEach(function (nombre) {
+                    var col = api.column(nombre + ':name');
+                    var total = api.column(nombre + ':name', { search: 'applied' }).data()
+                        .reduce(function (a, b) { return (parseFloat(a) || 0) + (parseFloat(b) || 0); }, 0);
+                    $(col.footer()).html('$' + total.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+                });
+                return;
+            }
+            if (!allMode) return;
             moneyCols.forEach(function (idx) {
                 var total = api.column(idx, { search: 'applied' }).data()
                     .reduce(function (a, b) { return (parseFloat(a) || 0) + (parseFloat(b) || 0); }, 0);
@@ -4294,7 +4368,7 @@ function estado_cuenta_detalle(t, row) {
     var datos = [];
     var dt = $t.DataTable({
         ordering: true,
-        order: [[0, 'asc']],
+        order: [[0, t === 'debit' ? 'desc' : 'asc']],
         dom: '<"top"B>rt<"bottom"i>',
         paging: false,
         columns: edocta_columns(cfg.detalle, t),

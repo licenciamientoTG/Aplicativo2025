@@ -1170,6 +1170,7 @@ public function get_account_statement_debit(int $from, int $until, int $codcli) 
             SELECT
                 CONVERT(varchar(10), DATEADD(DAY, t1.fch - 1, '19000101'), 23) AS Fecha,
                 t1.fch AS fchint,
+                0 AS hra, 0 AS nrot,
                 'ABONO (anticipo)' AS Movimiento,
                 'Anticipo ' + CAST(t1.nro AS varchar(12)) AS Detalle,
                 G.den AS Estacion,
@@ -1191,6 +1192,7 @@ public function get_account_statement_debit(int $from, int $until, int $codcli) 
             SELECT
                 CONVERT(varchar(10), CAST(d.fchtrn AS datetime) - 1, 23),
                 d.fchtrn,
+                d.hratrn, d.nrotrn,
                 'CARGO (consumo)',
                 ISNULL(p.den,'') + ' / trn ' + CAST(d.nrotrn AS varchar(12)),
                 g.abr,
@@ -1200,9 +1202,33 @@ public function get_account_statement_debit(int $from, int $until, int $codcli) 
             LEFT JOIN [SG12].dbo.Gasolineras g ON d.codgas = g.cod
             WHERE d.codcli = ?
               AND d.fchtrn BETWEEN ? AND ?
+
+            UNION ALL
+
+            -- Bonificaciones: notas de crédito abiertas (sin aplicar a factura) que ControlGas suma al saldo.
+            -- Son saldo a favor, no depósitos: van aparte de los anticipos para no romper la conciliación con bancos.
+            SELECT
+                CONVERT(varchar(10), DATEADD(DAY, m.fchope - 1, '19000101'), 23),
+                m.fchope,
+                0, m.nroope,
+                'BONIFICACION (NC)',
+                'NC ' + CAST(m.nroope AS varchar(12)) + ISNULL(' - ' + NULLIF(LTRIM(RTRIM(
+                    CASE WHEN CAST(dc.txtref AS varchar(500)) LIKE '@N:%'
+                         THEN SUBSTRING(CAST(dc.txtref AS varchar(500)), 4, CHARINDEX('@', CAST(dc.txtref AS varchar(500)) + '@', 4) - 4)
+                         ELSE CAST(dc.txtref AS varchar(500)) END)), ''), ''),
+                ISNULL(gb.den, ''),
+                CAST(-m.mtoopeori/100.0 AS decimal(18,2))
+            FROM [SG12].dbo.MovimientosAnl m WITH (NOLOCK)
+            LEFT JOIN [SG12].dbo.DocumentosC dc WITH (NOLOCK)
+              ON dc.nro = m.nroope AND dc.tip = 6 AND dc.codgas = m.codgas
+            LEFT JOIN [SG12].dbo.Gasolineras gb ON gb.cod = m.codgas
+            WHERE m.codopr = ?
+              AND m.tipopr = 1 AND m.tipmov = 1 AND m.tipope = 6
+              AND m.mtoopeori <> 0
+              AND m.fchope BETWEEN ? AND ?
         ) X
-        ORDER BY fchint, Movimiento";
-    return $this->sql->select($query, [$codcli, $from, $until, $codcli, $from, $until]) ?: false;
+        ORDER BY fchint, Movimiento, hra, nrot";
+    return $this->sql->select($query, [$codcli, $from, $until, $codcli, $from, $until, $codcli, $from, $until]) ?: false;
 }
 
 /**
@@ -1332,6 +1358,13 @@ public function get_account_summary_debit(int $from, int $until) : array|false {
             WHERE d.fchtrn BETWEEN ? AND ? AND d.codcli > 0
             GROUP BY d.codcli
         ),
+        Bon AS (   -- notas de crédito abiertas (bonificaciones): ControlGas las suma al saldo
+            SELECT m.codopr, CAST(SUM(-m.mtoopeori)/100.0 AS decimal(18,2)) AS Bonificaciones
+            FROM [SG12].dbo.MovimientosAnl m WITH (NOLOCK)
+            WHERE m.fchope BETWEEN ? AND ?
+              AND m.tipopr = 1 AND m.tipmov = 1 AND m.tipope = 6 AND m.mtoopeori <> 0
+            GROUP BY m.codopr
+        ),
         Veh AS (
             SELECT codcli, CAST(SUM(debsdo) AS decimal(18,2)) AS SaldoVehiculos
             FROM [SG12].dbo.ClientesVehiculos WITH (NOLOCK)
@@ -1341,18 +1374,20 @@ public function get_account_summary_debit(int $from, int $until) : array|false {
             C.cod AS CodCliente,
             C.den AS Cliente,
             ISNULL(A.Anticipos,0) AS Anticipos,
+            ISNULL(B.Bonificaciones,0) AS Bonificaciones,
             ISNULL(Co.Consumos,0) AS Consumos,
-            CAST(ISNULL(A.Anticipos,0) - ISNULL(Co.Consumos,0) AS decimal(18,2)) AS Diferencia,
+            CAST(ISNULL(A.Anticipos,0) + ISNULL(B.Bonificaciones,0) - ISNULL(Co.Consumos,0) AS decimal(18,2)) AS Diferencia,
             C.debsdo AS SaldoSistema,
             ISNULL(V.SaldoVehiculos,0) AS SaldoVehiculos
         FROM [SG12].dbo.Clientes C
         LEFT JOIN Ant A  ON A.codopr  = C.cod
         LEFT JOIN Con Co ON Co.codopr = C.cod
+        LEFT JOIN Bon B  ON B.codopr  = C.cod
         LEFT JOIN Veh V  ON V.codcli  = C.cod
         WHERE C.tipval = 4 AND C.codest <> -1
-          AND (A.codopr IS NOT NULL OR Co.codopr IS NOT NULL)
+          AND (A.codopr IS NOT NULL OR Co.codopr IS NOT NULL OR B.codopr IS NOT NULL)
         ORDER BY C.den";
-    return $this->sql->select($query, [$from, $until, $from, $until]) ?: false;
+    return $this->sql->select($query, [$from, $until, $from, $until, $from, $until]) ?: false;
 }
 
 /**
@@ -1613,6 +1648,10 @@ public function get_initial_balance_debit(int $from, int $codcli) : array|false 
                 AND t2.codprd NOT IN (1,2,3,-64,179,180,181,192,193)
                 AND t2.mto > 100
                 AND ISNULL(t1.flgcon, 0) <> 141)
+          + (SELECT CAST(ISNULL(SUM(-m.mtoopeori),0)/100.0 AS decimal(18,2))   -- bonificaciones (NC abiertas)
+               FROM [SG12].dbo.MovimientosAnl m WITH (NOLOCK)
+              WHERE m.codopr = ? AND m.tipopr = 1 AND m.tipmov = 1 AND m.tipope = 6
+                AND m.mtoopeori <> 0 AND m.fchope < ?)
           - (SELECT CAST(ISNULL(SUM(d.mto),0) AS decimal(18,2))
                FROM [SG12].dbo.Despachos d WITH (NOLOCK)
               WHERE d.codcli = ? AND d.fchtrn < ?) AS SaldoInicial,
@@ -1620,7 +1659,7 @@ public function get_initial_balance_debit(int $from, int $codcli) : array|false 
             C.den    AS Cliente
         FROM [SG12].dbo.Clientes C
         WHERE C.cod = ?";
-    return ($rs = $this->sql->select($query, [$codcli, $from, $codcli, $from, $codcli])) ? $rs[0] : false;
+    return ($rs = $this->sql->select($query, [$codcli, $from, $codcli, $from, $codcli, $from, $codcli])) ? $rs[0] : false;
 }
 
 /** Clientes débito activos con saldo global (bolsa compartida) en negativo. */

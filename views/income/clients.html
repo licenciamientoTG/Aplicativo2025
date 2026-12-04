@@ -847,6 +847,9 @@ table.dataTable tfoot th, table.dataTable tfoot td {
                 <small class="text-muted">Anticipos del Periodo</small><h6 id="sum_abonos_debit" class="mb-0"></h6>
             </div></div></div>
             <div class="col"><div class="card"><div class="card-body text-center py-2">
+                <small class="text-muted" title="Notas de crédito abiertas que ControlGas suma al saldo; no son depósitos">Bonificaciones</small><h6 id="sum_bonif_debit" class="mb-0"></h6>
+            </div></div></div>
+            <div class="col"><div class="card"><div class="card-body text-center py-2">
                 <small class="text-muted">Saldo Final</small><h6 id="sum_final_debit" class="mb-0"></h6>
             </div></div></div>
             <div class="col"><div class="card"><div class="card-body text-center py-2">
@@ -860,14 +863,14 @@ table.dataTable tfoot th, table.dataTable tfoot td {
                     <thead>
                         <tr>
                             <th>Fecha</th><th>Movimiento</th><th>Detalle</th>
-                            <th>Estación</th><th>Monto</th><th>Saldo Corrido</th>
+                            <th>Estación</th><th>Anticipo</th><th>Bonificación</th><th>Consumo</th><th>Saldo Corrido</th>
                         </tr>
                     </thead>
                     <tbody></tbody>
                     <tfoot>
                         <tr>
                             <th>Fecha</th><th>Movimiento</th><th>Detalle</th>
-                            <th>Estación</th><th>Monto</th><th>Saldo Corrido</th>
+                            <th>Estación</th><th class="text-end">Anticipo</th><th class="text-end">Bonificación</th><th class="text-end">Consumo</th><th>Saldo Corrido</th>
                         </tr>
                     </tfoot>
                 </table>
@@ -886,14 +889,14 @@ table.dataTable tfoot th, table.dataTable tfoot td {
                 <table id="edo_debit_summary_table" class="table table-hover table-sm w-100">
                     <thead>
                         <tr>
-                            <th>Código</th><th>Cliente</th><th>Anticipos</th><th>Consumos</th>
+                            <th>Código</th><th>Cliente</th><th>Anticipos</th><th>Bonificaciones</th><th>Consumos</th>
                             <th>Diferencia</th><th>Saldo Sistema (bolsa)</th><th>Saldo Vehículos</th>
                         </tr>
                     </thead>
                     <tbody></tbody>
                     <tfoot>
                         <tr>
-                            <th></th><th>Total</th><th></th><th></th><th></th><th></th><th></th>
+                            <th></th><th>Total</th><th></th><th></th><th></th><th></th><th></th><th></th>
                         </tr>
                     </tfoot>
                 </table>

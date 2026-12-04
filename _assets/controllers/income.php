@@ -2023,14 +2023,17 @@ public function balance_age()
         }
 
         $saldo  = $ini ? (float)$ini['SaldoInicial'] : 0.0;
-        $cargos = $abonos = 0.0;
+        $cargos = $abonos = $bonif = 0.0;
         $data   = [];
         foreach ($rows as $r) {
             $monto = (float)($r['Importe'] ?? $r['Monto']);
             $esCargo = ($tipo === 'debit')
                 ? strpos($r['Movimiento'], 'CARGO') === 0
                 : (int)($r['tipope'] ?? 0) === 3;
-            if ($esCargo) { $cargos += $monto; } else { $abonos += $monto; }
+            // Débito: las bonificaciones (notas de crédito) suben el saldo pero no cuentan como anticipo
+            if ($tipo === 'debit' && strpos($r['Movimiento'], 'BONIFICACION') === 0) { $bonif += $monto; }
+            elseif ($esCargo) { $cargos += $monto; }
+            else { $abonos += $monto; }
             $saldo += $monto;
             $r['SaldoCorrido'] = round($saldo, 2);
             unset($r['tipope']);
@@ -2044,6 +2047,7 @@ public function balance_age()
                 'saldo_inicial' => $ini ? round((float)$ini['SaldoInicial'], 2) : 0,
                 'cargos'        => round($cargos, 2),
                 'abonos'        => round($abonos, 2),
+                'bonificaciones' => round($bonif, 2),
                 'saldo_final'   => round($saldo, 2),
                 'saldo_sistema' => $ini ? round((float)$ini['SaldoSistema'], 2) : 0,
             ],
