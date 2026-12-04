@@ -267,7 +267,16 @@
           {% endif %}
         </ul>
       </li>
-      {% endif %} {% endif %}
+      {% endif %}
+      {% if authorized(118) %} {# Cumplimiento LFPIORPI - Ver #}
+      <li class="sidebar-item">
+        <a class="sidebar-link" href="{{ url('pld.index') }}">
+          <i data-feather="shield"></i>
+          <span class="align-middle">Cumplimiento LFPIORPI</span>
+        </a>
+      </li>
+      {% endif %}
+      {% endif %}
 
       {% if authorized(73) or authorized(74) %}
       <li class="sidebar-header">ARQUEO DOLLAR2GO</li>
