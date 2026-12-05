@@ -10,6 +10,9 @@
  *
  * Rutas: routes/compras.php
  */
+
+// AttachmentsPath no la carga el autoload (su archivo no termina en .class.php): cada controlador que la usa la requiere.
+require_once $_SERVER['DOCUMENT_ROOT'] . '/_assets/classes/common/AttachmentsPath.php';
 class Compras
 {
     private const PERM_VER    = 112;  // Compras de combustible - Ver registro
