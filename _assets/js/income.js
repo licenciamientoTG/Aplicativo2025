@@ -3906,7 +3906,7 @@ function debit_snapshot_table() {
         return { data: key, render: money, className: 'text-nowrap text-end', visible: visible !== false };
     };
     // Índices de las columnas de monto (las de abajo, a partir de la 3)
-    var moneyCols = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+    var moneyCols = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
 
     $('#debit_snapshot_table').DataTable({
         ordering: true,
@@ -3946,6 +3946,7 @@ function debit_snapshot_table() {
             m('saldo_ini_calc_desp'),
             m('ajuste_retro_desp'),
             m('anticipos_dia'),
+            m('bonificaciones_dia'),
             m('consumos_desp_dia'),
             m('consumos_cortes_dia'),
             m('desfase_dia'),
@@ -4125,7 +4126,7 @@ var EDOCTA = {
         // [clave, título, tipo, visible] — tipo: m = dinero (con total), t = texto, n = número, p = porcentaje
         cols: [
             ['codcli', 'Código', 't'], ['cliente', 'Cliente', 'cli'], ['debglo', 'Bolsa global', 'sn'],
-            ['ini_sistema', 'Saldo inicial', 'm'], ['anticipos_dia', 'Anticipos', 'm'],
+            ['ini_sistema', 'Saldo inicial', 'm'], ['anticipos_dia', 'Anticipos', 'm'], ['bonificaciones_dia', 'Bonificaciones', 'm'],
             ['consumos_desp_dia', 'Consumos (despachos)', 'm'], ['consumos_cortes_dia', 'Consumos (cortes)', 'm'],
             ['desfase_dia', 'Desfase', 'm'], ['ajuste_retro_desp', 'Ajuste retro', 'm'],
             ['fin_sistema', 'Saldo final', 'm'], ['variacion', 'Variación', 'm'], ['dif_periodo', 'Dif. sin explicar', 'm'],
@@ -4135,13 +4136,14 @@ var EDOCTA = {
         ],
         detalle: [
             ['dia', 'Fecha', 't'], ['saldo_ini_sistema', 'Saldo inicial', 'm'], ['anticipos_dia', 'Anticipos', 'm'],
+            ['bonificaciones_dia', 'Bonificaciones', 'm'],
             ['consumos_desp_dia', 'Consumos (despachos)', 'm'], ['consumos_cortes_dia', 'Consumos (cortes)', 'm'],
             ['desfase_dia', 'Desfase', 'm'], ['ajuste_retro_desp', 'Ajuste retro', 'm'],
             ['saldo_fin_sistema', 'Saldo final', 'm'], ['saldo_fin_vehiculos', 'Saldo vehículos', 'm'],
             ['dif_dia', 'Dif. sin explicar', 'm'], ['saldo_fin_calc_desp', 'Saldo fin calc.', 'm', false],
             ['fecha_desde', 'Foto del', 't', false]
         ],
-        movimientoDia: ['anticipos_dia', 'consumos_desp_dia', 'consumos_cortes_dia', 'ajuste_retro_desp', 'ajuste_retro_cortes']
+        movimientoDia: ['anticipos_dia', 'bonificaciones_dia', 'consumos_desp_dia', 'consumos_cortes_dia', 'ajuste_retro_desp', 'ajuste_retro_cortes']
     },
     credit: {
         url: 'income.credit_statement', urlDetalle: 'income.credit_statement_detail',
@@ -4260,7 +4262,7 @@ function edocta_kpis(t, rows) {
         + card('Saldo inicial', edocta_money(s('ini_sistema')));
     if (t === 'debit') {
         var neg = rows.filter(function (r) { return edocta_num(r.fin_sistema) < 0; });
-        html += card('Anticipos', edocta_money(s('anticipos_dia')))
+        html += card('Anticipos', edocta_money(s('anticipos_dia')), 'Bonificaciones ' + edocta_money(s('bonificaciones_dia')))
             + card('Consumos', edocta_money(s('consumos_desp_dia')), 'Cortes ' + edocta_money(s('consumos_cortes_dia')))
             + card('Saldo final', edocta_money(s('fin_sistema')))
             + card('Saldo negativo', neg.length.toLocaleString('es-MX') + ' clientes',

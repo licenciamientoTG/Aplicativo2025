@@ -23,7 +23,7 @@ class DebitClientsCierreModel extends Model
     const COLUMNAS_FOTO = [
         'saldo_ini_sistema', 'saldo_ini_calc_desp', 'saldo_ini_calc_cortes',
         'ajuste_retro_desp', 'ajuste_retro_cortes',
-        'anticipos_dia', 'consumos_desp_dia', 'consumos_cortes_dia', 'desfase_dia',
+        'anticipos_dia', 'bonificaciones_dia', 'consumos_desp_dia', 'consumos_cortes_dia', 'desfase_dia',
         'saldo_fin_calc_desp', 'saldo_fin_calc_cortes', 'saldo_fin_sistema', 'saldo_fin_vehiculos',
     ];
 
@@ -35,14 +35,14 @@ class DebitClientsCierreModel extends Model
         'codcli', 'cliente', 'debglo',
         'saldo_ini_sistema', 'saldo_ini_calc_desp', 'saldo_ini_calc_cortes',
         'ajuste_retro_desp', 'ajuste_retro_cortes',
-        'anticipos_dia', 'consumos_desp_dia', 'consumos_cortes_dia', 'desfase_dia',
+        'anticipos_dia', 'bonificaciones_dia', 'consumos_desp_dia', 'consumos_cortes_dia', 'desfase_dia',
         'saldo_fin_calc_desp', 'saldo_fin_calc_cortes', 'saldo_fin_sistema', 'saldo_fin_vehiculos',
-        'lectura_debsdo', 'lectura_vehiculos', 'consumos_post_cierre', 'anticipos_post_cierre', 'lectura_at',
+        'lectura_debsdo', 'lectura_vehiculos', 'consumos_post_cierre', 'anticipos_post_cierre', 'bonificaciones_post_cierre', 'lectura_at',
     ];
 
     /**
      * Una fila por cliente débito (tipval 4, codest <> -1) para el día $dia
-     * ('Y-m-d'): históricos ANTES del día (anticipos, despachos, cortes), los
+     * ('Y-m-d'): históricos ANTES del día (anticipos, bonificaciones, despachos, cortes), los
      * movimientos DEL día y, con $conLectura, la lectura actual de la bolsa,
      * la suma de vehículos y los despachos y anticipos posteriores al día
      * (para reconstruir el cierre). Sin lectura esas columnas van NULL.
@@ -52,7 +52,7 @@ class DebitClientsCierreModel extends Model
         $query = "
             SET NOCOUNT ON;
             DECLARE @d int = ?, @lec bit = ?;
-            DROP TABLE IF EXISTS #u, #ant, #des, #cor;
+            DROP TABLE IF EXISTS #u, #ant, #des, #cor, #bon;
 
             SELECT C.cod, C.den, CAST(ISNULL(C.debglo, 0) AS tinyint) AS debglo,
                    CAST(C.debsdo AS decimal(18,2)) AS debsdo
@@ -78,6 +78,19 @@ class DebitClientsCierreModel extends Model
              GROUP BY t2.codopr
             OPTION (RECOMPILE);
 
+            -- Bonificaciones (NC abiertas o aplicadas: MovimientosAnl tipopr 1, tipmov 1, tipope 6).
+            -- Suben el debsdo; mtoopeori viene negativo. Misma regla que Edo. Cuenta Débito.
+            SELECT m.codopr AS cod,
+                   SUM(CASE WHEN m.fchope <  @d THEN -m.mtoopeori ELSE 0 END) / 100.0 AS hist,
+                   SUM(CASE WHEN m.fchope =  @d THEN -m.mtoopeori ELSE 0 END) / 100.0 AS dia,
+                   SUM(CASE WHEN m.fchope >  @d THEN -m.mtoopeori ELSE 0 END) / 100.0 AS post
+              INTO #bon
+              FROM [SG12].dbo.MovimientosAnl m WITH (NOLOCK)
+              JOIN #u ON #u.cod = m.codopr
+             WHERE m.tipopr = 1 AND m.tipmov = 1 AND m.tipope = 6 AND m.mtoopeori <> 0
+             GROUP BY m.codopr
+            OPTION (RECOMPILE);
+
             -- Despachos (Despachos.mto ya en pesos); post = después del día, para la reconstrucción
             SELECT d.codcli AS cod,
                    SUM(CASE WHEN d.fchtrn <  @d THEN d.mto ELSE 0 END) AS hist,
@@ -101,18 +114,21 @@ class DebitClientsCierreModel extends Model
             OPTION (RECOMPILE);
 
             SELECT u.cod AS codcli, u.den AS cliente, u.debglo,
-                   CAST(ISNULL(a.hist, 0) - ISNULL(de.hist, 0) AS decimal(18,2)) AS saldo_ini_calc_desp,
-                   CAST(ISNULL(a.hist, 0) - ISNULL(co.hist, 0) AS decimal(18,2)) AS saldo_ini_calc_cortes,
+                   CAST(ISNULL(a.hist, 0) + ISNULL(b.hist, 0) - ISNULL(de.hist, 0) AS decimal(18,2)) AS saldo_ini_calc_desp,
+                   CAST(ISNULL(a.hist, 0) + ISNULL(b.hist, 0) - ISNULL(co.hist, 0) AS decimal(18,2)) AS saldo_ini_calc_cortes,
                    CAST(ISNULL(a.dia, 0)  AS decimal(18,2)) AS anticipos_dia,
+                   CAST(ISNULL(b.dia, 0)  AS decimal(18,2)) AS bonificaciones_dia,
                    CAST(ISNULL(de.dia, 0) AS decimal(18,2)) AS consumos_desp_dia,
                    CAST(ISNULL(co.dia, 0) AS decimal(18,2)) AS consumos_cortes_dia,
                    CASE WHEN @lec = 1 THEN u.debsdo END AS lectura_debsdo,
                    CASE WHEN @lec = 1 THEN ISNULL(v.s, 0) END AS lectura_vehiculos,
                    CASE WHEN @lec = 1 THEN CAST(ISNULL(de.post, 0) AS decimal(18,2)) END AS consumos_post_cierre,
                    CASE WHEN @lec = 1 THEN CAST(ISNULL(a.post, 0)  AS decimal(18,2)) END AS anticipos_post_cierre,
+                   CASE WHEN @lec = 1 THEN CAST(ISNULL(b.post, 0)  AS decimal(18,2)) END AS bonificaciones_post_cierre,
                    CASE WHEN @lec = 1 THEN CONVERT(varchar(19), GETDATE(), 120) END AS lectura_at
               FROM #u u
               LEFT JOIN #ant a  ON a.cod  = u.cod
+              LEFT JOIN #bon b  ON b.cod  = u.cod
               LEFT JOIN #des de ON de.cod = u.cod
               LEFT JOIN #cor co ON co.cod = u.cod
               LEFT JOIN (SELECT codcli, CAST(SUM(debsdo) AS decimal(18,2)) AS s
@@ -120,7 +136,7 @@ class DebitClientsCierreModel extends Model
                           GROUP BY codcli) v ON v.codcli = u.cod
              ORDER BY u.cod;
 
-            DROP TABLE IF EXISTS #u, #ant, #des, #cor;";
+            DROP TABLE IF EXISTS #u, #ant, #des, #cor, #bon;";
         return $this->sql->select($query, [dateToInt($dia), $conLectura ? 1 : 0]) ?: [];
     }
 

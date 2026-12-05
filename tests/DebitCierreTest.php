@@ -32,6 +32,15 @@ check('sin anticipo posterior (null) = como antes', DebitCierre::reconstruir(700
 $fa = DebitCierre::armarFila(array_merge($calc, ['anticipos_post_cierre'=>100.0]), null);
 check('armarFila usa anticipos posteriores', $fa['saldo_fin_sistema'] == 640.0 && $fa['anticipos_post_cierre'] == 100.0);
 check('armarFila sin anticipos posteriores: NULL guardado', $f['anticipos_post_cierre'] === null);
+// Bonificaciones (NC): suman al calculado y las posteriores ya capturadas se quitan del cierre
+$fb = DebitCierre::armarFila(array_merge($calc, ['bonificaciones_dia'=>200.0,'bonificaciones_post_cierre'=>60.0]), null);
+check('bonificaciones suman al fin calc desp', $fb['saldo_fin_calc_desp'] == 1400.0 && $fb['bonificaciones_dia'] == 200.0);
+check('bonificaciones suman al fin calc cortes', $fb['saldo_fin_calc_cortes'] == 1440.0);
+check('bonificaciones posteriores se restan del cierre', $fb['saldo_fin_sistema'] == 680.0 && $fb['saldo_fin_vehiculos'] == 680.0 && $fb['bonificaciones_post_cierre'] == 60.0);
+check('sin bonificaciones (calc viejo): 0 y NULL guardado', $f['bonificaciones_dia'] == 0.0 && $f['bonificaciones_post_cierre'] === null);
+check('reconstruir con anticipo y bonificacion posteriores', DebitCierre::reconstruir(1000.0, 1000.0, 40.0, 0, 300.0, 100.0)['saldo_fin_sistema'] == 640.0);
+check('hayCambio: bonificaciones_dia distinto => cambio', DebitCierre::hayCambio($f, $fb) === true);
+check('bonificaciones_dia es movimiento del dia', in_array('bonificaciones_dia', DebitCierre::MOVIMIENTOS, true));
 check('conserva lecturas crudas', $f['lectura_debsdo'] == 700.0 && $f['consumos_post_cierre'] == 40.0 && $f['lectura_at'] === '2026-11-12 08:00:00');
 
 $ant = $f + ['fecha_desde'=>'2026-11-10'];
@@ -55,7 +64,7 @@ $fila = $f2 + ['fecha_desde'=>'2026-11-05','fecha_hasta'=>'2026-11-09'];
 $dia = DebitCierre::filaParaDia($fila, '2026-11-07');
 check('dia en medio: ini = fin', $dia['saldo_ini_calc_desp'] == $fila['saldo_fin_calc_desp'] && $dia['saldo_ini_sistema'] == $fila['saldo_fin_sistema']);
 check('dia en medio: ini cortes = fin cortes', $dia['saldo_ini_calc_cortes'] == $fila['saldo_fin_calc_cortes']);
-check('dia en medio: movimientos 0', $dia['anticipos_dia'] == 0 && $dia['consumos_desp_dia'] == 0 && $dia['consumos_cortes_dia'] == 0 && $dia['desfase_dia'] == 0);
+check('dia en medio: movimientos 0', $dia['anticipos_dia'] == 0 && $dia['bonificaciones_dia'] == 0 && $dia['consumos_desp_dia'] == 0 && $dia['consumos_cortes_dia'] == 0 && $dia['desfase_dia'] == 0);
 check('dia en medio: ajustes 0', $dia['ajuste_retro_desp'] == 0 && $dia['ajuste_retro_cortes'] == 0);
 check('dia en medio: saldos finales iguales', $dia['saldo_fin_calc_desp'] == $fila['saldo_fin_calc_desp'] && $dia['saldo_fin_sistema'] == $fila['saldo_fin_sistema']);
 check('dia = fecha_desde: sin cambios', DebitCierre::filaParaDia($fila, '2026-11-05') == $fila);

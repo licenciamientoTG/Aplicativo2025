@@ -1113,7 +1113,7 @@ table.dataTable tfoot th, table.dataTable tfoot td {
                         <tr>
                             <th>Código</th><th>Cliente</th><th>Bolsa global</th>
                             <th>Saldo ini. sistema</th><th>Saldo ini. calc. (desp.)</th><th>Ajuste retro. (desp.)</th>
-                            <th>Anticipos</th><th>Consumos despachos</th><th>Consumos cortes</th><th>Desfase</th>
+                            <th>Anticipos</th><th>Bonificaciones</th><th>Consumos despachos</th><th>Consumos cortes</th><th>Desfase</th>
                             <th>Saldo fin calc. (desp.)</th><th>Saldo fin calc. (cortes)</th>
                             <th>Saldo fin sistema</th><th>Saldo fin vehículos</th>
                             <th>Saldo ini. calc. (cortes)</th><th>Ajuste retro. (cortes)</th><th>Vigente desde</th>
@@ -1122,7 +1122,7 @@ table.dataTable tfoot th, table.dataTable tfoot td {
                     <tbody></tbody>
                     <tfoot>
                         <tr>
-                            <th></th><th>Total</th>{% for i in 1..15 %}<th></th>{% endfor %}
+                            <th></th><th>Total</th>{% for i in 1..16 %}<th></th>{% endfor %}
                         </tr>
                     </tfoot>
                 </table>
@@ -1454,12 +1454,16 @@ table.dataTable tfoot th, table.dataTable tfoot td {
                             <td>Con cuánto arrancó el día en ControlGas: el <em>Saldo fin sistema</em> de la foto anterior.
                                 Vacío en la primera foto, porque ControlGas no guarda el saldo de días pasados.</td></tr>
                         <tr><td><strong>Saldo ini. calc. (desp.) / (cortes)</strong></td>
-                            <td>Anticipos menos despachos (o menos vales de cortes) de <strong>toda la historia</strong> antes del día.</td></tr>
+                            <td>Anticipos más bonificaciones menos despachos (o menos vales de cortes) de <strong>toda la historia</strong> antes del día.</td></tr>
                         <tr><td><strong>Ajuste retro. (desp.) / (cortes)</strong></td>
                             <td>Saldo inicial calculado de hoy menos saldo final calculado de la foto anterior. Distinto de 0
                                 cuando entró algo con fecha atrasada (anticipo capturado tarde, cancelación, despacho reasignado).</td></tr>
                         <tr><td><strong>Anticipos</strong></td>
                             <td>Facturas de anticipo del día (con IVA, más de $1, sin combustible, sin canceladas).</td></tr>
+                        <tr><td><strong>Bonificaciones</strong></td>
+                            <td>Notas de crédito a favor del cliente con fecha del día (<code>MovimientosAnl</code>, tipo 6). Suben su saldo en
+                                ControlGas igual que un anticipo. Desde el 2026-12-04; las anteriores entran una sola vez como
+                                <em>Ajuste retro.</em> en el primer cierre con esta columna.</td></tr>
                         <tr><td><strong>Consumos despachos</strong></td>
                             <td>Despachos del cliente con fecha del día (<code>Despachos</code>).</td></tr>
                         <tr><td><strong>Consumos cortes</strong></td>
@@ -1467,7 +1471,7 @@ table.dataTable tfoot th, table.dataTable tfoot td {
                         <tr><td><strong>Desfase</strong></td>
                             <td>Consumos despachos − Consumos cortes.</td></tr>
                         <tr><td><strong>Saldo fin calc. (desp.) / (cortes)</strong></td>
-                            <td>Saldo inicial calculado + Anticipos − Consumos (despachos o cortes).</td></tr>
+                            <td>Saldo inicial calculado + Anticipos + Bonificaciones − Consumos (despachos o cortes).</td></tr>
                         <tr><td><strong>Saldo fin sistema</strong></td>
                             <td>Bolsa del cliente (<code>debsdo</code>) al cierre del día: la lectura de las 8:00 AM más lo
                                 despachado de 00:00 a 08:00. Vacío en días recuperados (cuando la tarea no corrió).</td></tr>

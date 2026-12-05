@@ -14,14 +14,14 @@ class DebitCierre
     const MONTOS = [
         'saldo_ini_sistema', 'saldo_ini_calc_desp', 'saldo_ini_calc_cortes',
         'ajuste_retro_desp', 'ajuste_retro_cortes',
-        'anticipos_dia', 'consumos_desp_dia', 'consumos_cortes_dia', 'desfase_dia',
+        'anticipos_dia', 'bonificaciones_dia', 'consumos_desp_dia', 'consumos_cortes_dia', 'desfase_dia',
         'saldo_fin_calc_desp', 'saldo_fin_calc_cortes', 'saldo_fin_sistema', 'saldo_fin_vehiculos',
     ];
 
     /** Movimientos del día: valen 0 en los días posteriores a fecha_desde. */
     const MOVIMIENTOS = [
         'ajuste_retro_desp', 'ajuste_retro_cortes',
-        'anticipos_dia', 'consumos_desp_dia', 'consumos_cortes_dia', 'desfase_dia',
+        'anticipos_dia', 'bonificaciones_dia', 'consumos_desp_dia', 'consumos_cortes_dia', 'desfase_dia',
     ];
 
     const TOLERANCIA = 0.005;
@@ -36,13 +36,15 @@ class DebitCierre
      * Los anticipos con fecha posterior al día ya capturados a la hora de la
      * lectura también suben bolsa y vehículos (medido 2026-11-17, dos
      * clientes +5,000 en ambos): se les quitan para no adelantarlos al cierre.
+     * Lo mismo con las bonificaciones (NC) con fecha posterior ya capturadas:
+     * suben el debsdo igual que un anticipo.
      */
-    public static function reconstruir(?float $lecturaDebsdo, ?float $lecturaVeh, ?float $postCierre, int $debglo, ?float $anticiposPost = null): array
+    public static function reconstruir(?float $lecturaDebsdo, ?float $lecturaVeh, ?float $postCierre, int $debglo, ?float $anticiposPost = null, ?float $bonificacionesPost = null): array
     {
         if ($lecturaDebsdo === null) {
             return ['saldo_fin_sistema' => null, 'saldo_fin_vehiculos' => null];
         }
-        $post = ($postCierre ?? 0.0) - ($anticiposPost ?? 0.0);
+        $post = ($postCierre ?? 0.0) - ($anticiposPost ?? 0.0) - ($bonificacionesPost ?? 0.0);
         $veh  = $lecturaVeh ?? 0.0;
         return [
             'saldo_fin_sistema'   => round($lecturaDebsdo + $post, 2),
@@ -57,6 +59,7 @@ class DebitCierre
         $iniDesp   = (float)$calc['saldo_ini_calc_desp'];
         $iniCortes = (float)$calc['saldo_ini_calc_cortes'];
         $ant       = (float)$calc['anticipos_dia'];
+        $bon       = (float)($calc['bonificaciones_dia'] ?? 0);
         $desp      = (float)$calc['consumos_desp_dia'];
         $cortes    = (float)$calc['consumos_cortes_dia'];
         $debglo    = (int)$calc['debglo'];
@@ -66,7 +69,8 @@ class DebitCierre
             $num($calc['lectura_vehiculos'] ?? null),
             $num($calc['consumos_post_cierre'] ?? null),
             $debglo,
-            $num($calc['anticipos_post_cierre'] ?? null)
+            $num($calc['anticipos_post_cierre'] ?? null),
+            $num($calc['bonificaciones_post_cierre'] ?? null)
         );
 
         $antFinSis = $anterior ? $num($anterior['saldo_fin_sistema'] ?? null) : null;
@@ -81,17 +85,19 @@ class DebitCierre
             'ajuste_retro_desp'     => $anterior ? round($iniDesp - (float)$anterior['saldo_fin_calc_desp'], 2) : null,
             'ajuste_retro_cortes'   => $anterior ? round($iniCortes - (float)$anterior['saldo_fin_calc_cortes'], 2) : null,
             'anticipos_dia'         => round($ant, 2),
+            'bonificaciones_dia'    => round($bon, 2),
             'consumos_desp_dia'     => round($desp, 2),
             'consumos_cortes_dia'   => round($cortes, 2),
             'desfase_dia'           => round($desp - $cortes, 2),
-            'saldo_fin_calc_desp'   => round($iniDesp + $ant - $desp, 2),
-            'saldo_fin_calc_cortes' => round($iniCortes + $ant - $cortes, 2),
+            'saldo_fin_calc_desp'   => round($iniDesp + $ant + $bon - $desp, 2),
+            'saldo_fin_calc_cortes' => round($iniCortes + $ant + $bon - $cortes, 2),
             'saldo_fin_sistema'     => $cierre['saldo_fin_sistema'],
             'saldo_fin_vehiculos'   => $cierre['saldo_fin_vehiculos'],
             'lectura_debsdo'        => $num($calc['lectura_debsdo'] ?? null),
             'lectura_vehiculos'     => $num($calc['lectura_vehiculos'] ?? null),
             'consumos_post_cierre'  => $num($calc['consumos_post_cierre'] ?? null),
             'anticipos_post_cierre' => $num($calc['anticipos_post_cierre'] ?? null),
+            'bonificaciones_post_cierre' => $num($calc['bonificaciones_post_cierre'] ?? null),
             'lectura_at'            => $calc['lectura_at'] ?? null,
         ];
     }
