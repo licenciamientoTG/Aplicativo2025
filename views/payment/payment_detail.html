@@ -584,6 +584,11 @@
 										Ref. {{ log.referencia ?? '-' }}{% if log.fecha_pago %} · pagado {{ log.fecha_pago|date('d/m/Y') }}{% endif %}
 										{% if log.motivo %}<br><b>Motivo:</b> {{ log.motivo }}{% endif %}
 									</div>
+								{% elseif log.operacion == 'DELETE_REQUEST' %}
+									<span class="badge bg-dark"><i class="fas fa-trash"></i> Eliminó {{ log.tipo_eliminado == 'ANTICIPO' ? 'anticipo' : 'requisición' }}</span>
+									<div class="text-muted mt-1" style="font-size:.75rem;">
+										{% if log.referencia %}Ref. {{ log.referencia }}{% if log.fecha_pago %} · pagado {{ log.fecha_pago|date('d/m/Y') }}{% endif %}{% endif %}
+									</div>
 								{% else %}
 									<span class="badge bg-danger"><i class="fas fa-minus"></i> Quitó factura</span>
 								{% endif %}

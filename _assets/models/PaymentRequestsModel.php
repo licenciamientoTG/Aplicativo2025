@@ -2128,22 +2128,122 @@ class PaymentRequestsModel extends Model
      * "Eliminar" una requisición = borrado LÓGICO: marca is_deleted en la
      * requisición y en sus facturas activas (así los documentos vuelven a estar
      * disponibles y no choca con la FK de anticipo_invoice_applications).
-     * Autorizaciones y transacciones se conservan como historial; las
-     * aplicaciones de notas de crédito sí se eliminan para regresar el saldo
-     * a la nota.
+     * Autorizaciones, lotes y comprobantes se conservan como historial.
+     *
+     * PAGO (tipo 0): las aplicaciones de notas de crédito y de anticipo sobre
+     * sus facturas sí se eliminan para regresar el saldo a la nota/anticipo.
+     *
+     * ANTICIPO (tipo 1): SOFT DELETE total, sin ningún borrado físico:
+     *  - Se bloquea si ya tiene algo aplicado (anticipo aplicado a facturas,
+     *    notas de crédito/cargo activas) o si está en un archivo de contabilidad.
+     *  - Su pago (payment_transactions) se marca is_deleted = 1 (requiere
+     *    _assets/sql/payment_transactions_soft_delete.sql); lote y comprobantes
+     *    no se tocan.
+     *
+     * En ambos casos queda un registro DELETE_REQUEST en PaymentRequestAuditLog
+     * con el snapshot de lo eliminado.
      */
-    public function delete_payment_by_id(int $payment_id, ?int $deleted_by = null): array
+    public function delete_payment_by_id(int $payment_id, ?int $deleted_by = null, ?string $deleted_by_name = null): array
     {
+        $request = $this->get_request_by_id($payment_id);
+        if (!$request || !empty($request['is_deleted'])) {
+            return ['success' => false, 'message' => 'La requisición no existe o ya fue eliminada.'];
+        }
+        $esAnticipo = intval($request['tipo'] ?? 0) === 1;
+
+        $colRs     = $this->sql->select("SELECT COL_LENGTH('TG.dbo.payment_transactions', 'is_deleted') AS c");
+        $hasTxFlag = !empty($colRs[0]['c'] ?? null);
+        $txFilter  = $hasTxFlag ? ' AND ISNULL(is_deleted, 0) = 0' : '';
+
+        $transacciones = $this->sql->select("
+            SELECT id, invoice_id, payment_amount, payment_date, payment_method,
+                   payment_reference, batch_id, status
+            FROM [TG].[dbo].[payment_transactions]
+            WHERE payment_request_id = ?{$txFilter}", [$payment_id]) ?: [];
+
+        if ($esAnticipo) {
+            // Candado: archivo de contabilidad (mismo criterio que assert_payment_not_grouped).
+            if (!empty($request['accounting_group_id']) && $deleted_by !== 6296) {
+                return ['success' => false, 'message' => 'Este anticipo ya fue incluido en un archivo de contabilidad y no puede eliminarse. Contacte a Contabilidad.'];
+            }
+
+            // Candado: anticipo aplicado a facturas (propias o de otras requisiciones)
+            // o facturas de este anticipo cubiertas por otro anticipo.
+            $apps = $this->sql->select("
+                SELECT COUNT(*) AS n, ISNULL(SUM(a.monto_aplicado), 0) AS monto
+                FROM [TG].[dbo].[anticipo_invoice_applications] a
+                WHERE a.anticipo_id = ?
+                   OR a.invoice_id IN (
+                        SELECT pri.id FROM [TG].[dbo].[payment_request_invoices] pri
+                        WHERE pri.payment_request_id = ?
+                   )", [$payment_id, $payment_id]);
+            if (!empty($apps[0]) && intval($apps[0]['n']) > 0) {
+                return ['success' => false, 'message' => 'No se puede eliminar: el anticipo ya tiene ' . intval($apps[0]['n'])
+                    . ' aplicación(es) a facturas por $' . number_format((float)$apps[0]['monto'], 2)
+                    . '. Primero hay que quitar esas aplicaciones.'];
+            }
+
+            // Candado: notas de crédito/cargo activas aplicadas a esta requisición.
+            $notas = $this->sql->select("
+                SELECT COUNT(*) AS n, ISNULL(SUM(applied_amount), 0) AS monto
+                FROM [TG].[dbo].[credit_note_applications]
+                WHERE payment_request_id = ? AND status = 1", [$payment_id]);
+            if (!empty($notas[0]) && intval($notas[0]['n']) > 0) {
+                return ['success' => false, 'message' => 'No se puede eliminar: el anticipo tiene ' . intval($notas[0]['n'])
+                    . ' nota(s) aplicada(s) por $' . number_format((float)$notas[0]['monto'], 2)
+                    . '. Primero hay que quitar esas aplicaciones.'];
+            }
+
+            if ($transacciones && !$hasTxFlag) {
+                return ['success' => false, 'message' => 'Falta correr _assets/sql/payment_transactions_soft_delete.sql en TG para poder eliminar el pago del anticipo. No se eliminó nada.'];
+            }
+        }
+
+        $facturas = $this->sql->select("
+            SELECT id, folio, invoice_number, codgas, amount, uuid, is_debit_note
+            FROM [TG].[dbo].[payment_request_invoices]
+            WHERE payment_request_id = ? AND is_deleted = 0", [$payment_id]) ?: [];
+
+        $snapshot = [
+            'tipo'              => $esAnticipo ? 'ANTICIPO' : 'PAGO',
+            'amount'            => $request['monto_total'] ?? null,
+            'status'            => $request['status'] ?? null,
+            'provider_cod'      => $request['provider_cod'] ?? null,
+            'emp_cod'           => $request['emp_cod'] ?? null,
+            'request_date'      => $request['request_date'] ?? null,
+            'comment'           => $request['comment'] ?? null,
+            'transacciones'     => $transacciones,
+            'transaccion'       => $transacciones[0] ?? null,
+            'facturas'          => $facturas,
+        ];
+
+        // Instanciar ANTES de abrir la transacción: el constructor de cualquier
+        // Model reemplaza la conexión PDO singleton y dejaría la transacción rota.
+        $auditLog = new PaymentRequestAuditLogModel();
+
         $this->sql->beginTransaction();
         try {
-            $this->sql->delete("DELETE FROM [TG].[dbo].[credit_note_applications] WHERE payment_request_id = :id", [':id' => $payment_id]);
-            // Liberar aplicaciones de anticipo sobre las facturas de esta requisición:
-            // el saldo apartado regresa al anticipo (mismo criterio que al quitar una
-            // factura individual). Si no hay anticipos ligados, borra 0 filas.
-            $this->sql->delete("
-                DELETE a FROM [TG].[dbo].[anticipo_invoice_applications] a
-                INNER JOIN [TG].[dbo].[payment_request_invoices] pri ON pri.id = a.invoice_id
-                WHERE pri.payment_request_id = :id", [':id' => $payment_id]);
+            if (!$auditLog->log_delete_request($payment_id, $snapshot, $deleted_by, $deleted_by_name, $request['accounting_group_id'] ?? null)) {
+                throw new Exception('No se pudo registrar el historial de la eliminación');
+            }
+
+            if (!$esAnticipo) {
+                $this->sql->delete("DELETE FROM [TG].[dbo].[credit_note_applications] WHERE payment_request_id = :id", [':id' => $payment_id]);
+                // Liberar aplicaciones de anticipo sobre las facturas de esta requisición:
+                // el saldo apartado regresa al anticipo (mismo criterio que al quitar una
+                // factura individual). Si no hay anticipos ligados, borra 0 filas.
+                $this->sql->delete("
+                    DELETE a FROM [TG].[dbo].[anticipo_invoice_applications] a
+                    INNER JOIN [TG].[dbo].[payment_request_invoices] pri ON pri.id = a.invoice_id
+                    WHERE pri.payment_request_id = :id", [':id' => $payment_id]);
+            } elseif ($transacciones) {
+                // Pago del anticipo: soft delete (lote y comprobantes quedan intactos).
+                $this->sql->update("
+                    UPDATE [TG].[dbo].[payment_transactions]
+                    SET is_deleted = 1, deleted_at = GETDATE(), deleted_by = :uid
+                    WHERE payment_request_id = :id AND ISNULL(is_deleted, 0) = 0", [':uid' => $deleted_by, ':id' => $payment_id]);
+            }
+
             $this->sql->update("
                 UPDATE [TG].[dbo].[payment_request_invoices]
                 SET is_deleted = 1, deleted_at = GETDATE(), deleted_by = :uid

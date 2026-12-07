@@ -6,6 +6,7 @@ class PaymentRequestAuditLogModel extends Model {
     const OP_REMOVE_INVOICE      = 'REMOVE_INVOICE';
     const OP_UNAUTHORIZE_INVOICE = 'UNAUTHORIZE_INVOICE';
     const OP_DELETE_PAYMENT      = 'DELETE_PAYMENT';
+    const OP_DELETE_REQUEST      = 'DELETE_REQUEST'; // soft delete de la requisición completa (VARCHAR(20))
 
     /**
      * Registra el borrado de una factura de una requisición.
@@ -87,6 +88,27 @@ class PaymentRequestAuditLogModel extends Model {
             $payment_id,
             $invoice_id,
             self::OP_DELETE_PAYMENT,
+            $user_id,
+            $user_name,
+            json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),
+            null,
+            $accounting_group_id
+        );
+    }
+
+    /**
+     * Registra la eliminación (soft delete) de una requisición completa.
+     * @param int         $payment_id
+     * @param array       $snapshot  requisición + transacciones + facturas antes de marcar is_deleted
+     * @param int|null    $user_id
+     * @param string|null $user_name
+     * @param int|null    $accounting_group_id
+     */
+    public function log_delete_request($payment_id, array $snapshot, $user_id, $user_name, $accounting_group_id): bool {
+        return $this->insert_log(
+            $payment_id,
+            null,
+            self::OP_DELETE_REQUEST,
             $user_id,
             $user_name,
             json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),

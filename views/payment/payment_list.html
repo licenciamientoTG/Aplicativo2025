@@ -1497,7 +1497,7 @@ document.addEventListener('DOMContentLoaded', function() {
 function deletePayment(paymentId) {
     Swal.fire({
         title: '¿Eliminar pago #' + paymentId + '?',
-        html: 'Se eliminarán <strong>todos los registros</strong> relacionados a este pago.<br><small class="text-muted">Esta acción no se puede deshacer.</small>',
+        html: 'El pago se marcará como <strong>eliminado</strong> y dejará de aparecer en el sistema.<br><small class="text-muted">Los anticipos con aplicaciones a facturas o notas no se pueden eliminar. Queda registro en el historial.</small>',
         icon: 'warning',
         showCancelButton: true,
         confirmButtonColor: '#dc3545',

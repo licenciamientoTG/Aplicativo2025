@@ -1714,6 +1714,7 @@ class Payment
                 // Solo en DELETE_PAYMENT: motivo y datos del pago eliminado
                 'motivo'              => $datos['motivo'] ?? null,
                 'referencia'          => $datos['transaccion']['payment_reference'] ?? null,
+                'tipo_eliminado'      => $datos['tipo'] ?? null, // solo DELETE_REQUEST: PAGO | ANTICIPO
                 'fecha_pago'          => $datos['transaccion']['payment_date'] ?? null,
             ];
         }, $audit_log_raw);
@@ -6256,7 +6257,8 @@ class Payment
             return;
         }
         $user_id = isset($_SESSION['tg_user']['Id']) ? intval($_SESSION['tg_user']['Id']) : null;
-        echo json_encode($this->PaymentRequestsModel->delete_payment_by_id($payment_id, $user_id));
+        $user_name = $_SESSION['tg_user']['Nombre'] ?? null;
+        echo json_encode($this->PaymentRequestsModel->delete_payment_by_id($payment_id, $user_id, $user_name));
     }
 
 
