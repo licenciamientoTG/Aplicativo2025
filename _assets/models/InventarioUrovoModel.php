@@ -300,7 +300,7 @@ class InventarioUrovoModel extends Model {
             LEFT JOIN [TG].[dbo].[Usuario] u ON u.Id=m.actor_id
             LEFT JOIN [TG].[dbo].[Estaciones] so ON so.Codigo=m.estacion_origen_codigo
             LEFT JOIN [TG].[dbo].[Estaciones] sd ON sd.Codigo=m.estacion_destino_codigo
-            ORDER BY m.fecha_evento DESC,m.id DESC OFFSET ? ROWS FETCH NEXT ? ROWS ONLY",[$offset,$pageSize]);
+            ORDER BY m.fecha_evento DESC,m.id DESC OFFSET $offset ROWS FETCH NEXT $pageSize ROWS ONLY");
         return ['rows'=>$rows,'pagination'=>['page'=>$page,'page_size'=>$pageSize,'total'=>$total,'total_pages'=>$totalPages]];
     }
 
