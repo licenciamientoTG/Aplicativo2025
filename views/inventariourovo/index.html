@@ -12,6 +12,7 @@
     <li class="nav-item" role="presentation"><button class="nav-link active" id="inventoryTab" type="button" role="tab" data-bs-toggle="tab" data-bs-target="#inventoryPanel" aria-selected="true">Inventario</button></li>
     <li class="nav-item" role="presentation"><button class="nav-link" id="dashboardTab" type="button" role="tab" data-bs-toggle="tab" data-bs-target="#dashboardPanel" aria-selected="false">Dashboard</button></li>
     <li class="nav-item" role="presentation"><button class="nav-link" id="stationReportTab" type="button" role="tab" data-bs-toggle="tab" data-bs-target="#stationReportPanel" aria-selected="false">Reporte por estación</button></li>
+    <li class="nav-item" role="presentation"><button class="nav-link" id="movementsTab" type="button" role="tab" data-bs-toggle="tab" data-bs-target="#movementsPanel" aria-selected="false">Movimientos</button></li>
   </ul>
   <div class="tab-content urovo-tab-content">
   <div class="tab-pane fade show active" id="inventoryPanel" role="tabpanel" aria-labelledby="inventoryTab" tabindex="0">
@@ -57,6 +58,13 @@
     <div class="urovo-dashboard">
       <div class="urovo-dashboard-toolbar"><div class="urovo-dashboard-filter"><i class="fas fa-filter" aria-hidden="true"></i><label for="urovoStationReportStation">Estación</label><select id="urovoStationReportStation" class="form-control"><option value="">Todas las estaciones</option>{% for station in stations %}<option value="{{ station.Codigo|e('html_attr') }}">{{ station.Nombre }}</option>{% endfor %}</select></div><div><button type="button" class="btn btn-outline-primary" id="urovoStationReportExport"><i class="fas fa-file-excel" aria-hidden="true"></i> Exportar a Excel</button><button type="button" class="btn btn-link" id="urovoStationReportRefresh"><i class="fas fa-sync-alt" aria-hidden="true"></i> Actualizar</button></div></div>
       <div class="urovo-dashboard-table-wrap" tabindex="0" role="region" aria-label="Terminales actualmente en estaciones"><table id="urovoStationReportTable" class="table urovo-dashboard-table urovo-station-report-table"><caption class="sr-only">Terminales agrupadas por razón social, estación y si tienen tickets abiertos en Mojo</caption><thead><tr><th scope="col">Razón social</th><th scope="col">Estación</th><th scope="col">Tipo de terminal</th><th scope="col">Número de serie</th><th scope="col">Condición</th><th scope="col">Tickets abiertos</th></tr></thead><tbody><tr><td colspan="6" class="urovo-empty">Selecciona la pestaña para cargar el reporte.</td></tr></tbody></table></div>
+    </div>
+  </div>
+  <div class="tab-pane fade" id="movementsPanel" role="tabpanel" aria-labelledby="movementsTab" tabindex="-1" hidden>
+    <div class="urovo-dashboard">
+      <div class="urovo-table-heading"><div><h3 id="urovoMovementsTitle">Historial de movimientos</h3><p id="urovoMovementsCount" aria-live="polite">Cargando movimientos…</p></div><div class="urovo-table-actions"><button type="button" class="btn btn-outline-primary" id="urovoMovementsRefresh"><i class="fas fa-sync-alt" aria-hidden="true"></i> Actualizar</button></div></div>
+      <div class="urovo-dashboard-table-wrap" tabindex="0" role="region" aria-labelledby="urovoMovementsTitle"><table id="urovoMovementsTable" class="table urovo-dashboard-table"><caption class="sr-only">Movimientos recientes de terminales ordenados por fecha descendente</caption><thead><tr><th scope="col">Fecha</th><th scope="col">Evento</th><th scope="col">Terminal</th><th scope="col">Origen</th><th scope="col">Destino</th><th scope="col">Condición</th><th scope="col">Motivo</th><th scope="col">Usuario</th></tr></thead><tbody id="urovoMovementsRows"><tr><td colspan="8" class="urovo-empty">Cargando movimientos…</td></tr></tbody></table></div>
+      <nav class="urovo-pagination" aria-label="Paginación de movimientos"><button type="button" class="btn btn-sm btn-outline-primary" id="urovoMovementsPrev" aria-label="Página anterior">Anterior</button><span id="urovoMovementsPage" aria-live="polite">Página 1 de 1</span><button type="button" class="btn btn-sm btn-outline-primary" id="urovoMovementsNext" aria-label="Página siguiente">Siguiente</button></nav>
     </div>
   </div>
   </div>

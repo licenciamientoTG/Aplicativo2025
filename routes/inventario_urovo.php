@@ -4,6 +4,7 @@ return [
         route('', [inventario_urovo::class, 'index'], name: 'inventario_urovo.index', methods: ['GET']),
         route('data/', [inventario_urovo::class, 'data'], name: 'inventario_urovo.data', methods: []),
         route('dashboard/', [inventario_urovo::class, 'dashboard'], name: 'inventario_urovo.dashboard', methods: ['GET']),
+        route('movements/', [inventario_urovo::class, 'movements'], name: 'inventario_urovo.movements', methods: ['GET']),
         route('dashboard/export/', [inventario_urovo::class, 'export_dashboard'], name: 'inventario_urovo.dashboard_export', methods: ['GET']),
         route('station-report/', [inventario_urovo::class, 'station_report'], name: 'inventario_urovo.station_report', methods: ['GET']),
         route('station-report/export/', [inventario_urovo::class, 'export_station_report'], name: 'inventario_urovo.station_report_export', methods: ['GET']),

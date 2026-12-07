@@ -103,6 +103,7 @@
 #urovoInventory .urovo-dashboard-filter select { width:230px; max-width:100%; min-height:44px; border-color:#bdcecf; background:#fff; }
 #urovoInventory .urovo-dashboard-toolbar>.btn { flex:none; margin:0; }
 #urovoInventory .urovo-dashboard-cards { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.75rem; }
+#urovoInventory .urovo-dashboard-cards.has-single-card { grid-template-columns:minmax(0,1fr); }
 #urovoInventory .urovo-dashboard-gap { display:flex; min-width:0; min-height:118px; align-items:center; padding:1rem 1.15rem; border:1px solid var(--urovo-line); border-left:4px solid var(--urovo-teal); border-radius:.4rem; background:#f1f7f6; }
 #urovoInventory .urovo-dashboard-gap-total { border-left-color:var(--urovo-amber); background:#fbf6eb; }
 #urovoInventory .urovo-dashboard-card-verifone { border-left-color:#596b91; background:#f1f3f8; }

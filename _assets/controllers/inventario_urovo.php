@@ -48,6 +48,15 @@ class inventario_urovo {
         } catch (Throwable $e) { $this->error($e); }
     }
 
+    public function movements(): void {
+        try {
+            $this->authorize(); $this->requireMethod('GET');
+            $page=filter_var($_GET['page']??1,FILTER_VALIDATE_INT);
+            if ($page===false || $page<1) throw new InvalidArgumentException('Página inválida.');
+            $this->respond(['success'=>true]+$this->model->movements((int)$page));
+        } catch (Throwable $e) { $this->error($e); }
+    }
+
     public function station_report(): void {
         try {
             $this->authorize(); $this->requireMethod('GET');

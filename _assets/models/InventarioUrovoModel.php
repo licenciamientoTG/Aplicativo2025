@@ -271,7 +271,9 @@ class InventarioUrovoModel extends Model {
             if ($oldDamage!==$damageTypes) $changes['Tipos de daño']=['from'=>$oldDamage,'to'=>$damageTypes];
             if ((string)($old['mojo_ticket_number']??'')!==$ticket) $changes['Ticket Mojo']=['from'=>$old['mojo_ticket_number']??'','to'=>$ticket];
             $this->sql->update('UPDATE [TG].[dbo].[inv_urovo_terminales] SET ubicacion_tipo=?,estacion_codigo=?,proveedor=?,condicion=?,damage_types_json=?,mojo_ticket_number=?,actualizado_por=?,actualizado_en=SYSDATETIME() WHERE id=?',[$dest['location_type'],$dest['station_id'],$dest['provider'],$status,$damageJson,$ticket!==''?$ticket:null,$actor,$id]);
-            $event=$old['ubicacion_tipo']===$dest['location_type'] && (string)$old['condicion']!==$status ? 'cambio_condicion' : 'traslado';
+            $event=$dest['location_type']==='baja_definitiva' && $old['ubicacion_tipo']!=='baja_definitiva'
+                ? 'baja'
+                : ($old['ubicacion_tipo']===$dest['location_type'] && (string)$old['condicion']!==$status ? 'cambio_condicion' : 'traslado');
             if ($changes) $reason.='; '.json_encode($changes,JSON_UNESCAPED_UNICODE);
             $this->terminalMove($id,['location_type'=>$old['ubicacion_tipo'],'station_id'=>$old['estacion_codigo'],'provider'=>$old['proveedor']],$dest,$old['condicion'],$status,$event,$reason,$actor);
             $this->sql->commit();
@@ -280,6 +282,26 @@ class InventarioUrovoModel extends Model {
 
     public function history(int $id): array {
         return $this->sql->select('SELECT m.*,u.Nombre AS actor_nombre,so.Nombre AS origen_estacion_nombre,sd.Nombre AS destino_estacion_nombre FROM [TG].[dbo].[inv_urovo_movimientos] m LEFT JOIN [TG].[dbo].[Usuario] u ON u.Id=m.actor_id LEFT JOIN [TG].[dbo].[Estaciones] so ON so.Codigo=m.estacion_origen_codigo LEFT JOIN [TG].[dbo].[Estaciones] sd ON sd.Codigo=m.estacion_destino_codigo WHERE m.terminal_id=? ORDER BY m.fecha_evento DESC,m.id DESC',[$id]);
+    }
+
+    /** Historial global de todos los eventos registrados, con paginación estable. */
+    public function movements(int $page, int $pageSize=25): array {
+        $countRows=$this->sql->select('SELECT COUNT(*) AS total FROM [TG].[dbo].[inv_urovo_movimientos]');
+        $total=(int)($countRows[0]['total']??0);
+        $totalPages=max(1,(int)ceil($total/$pageSize));
+        $page=min(max(1,$page),$totalPages);
+        $offset=($page-1)*$pageSize;
+        $rows=$this->sql->select("SELECT m.id AS movement_id,m.terminal_id,t.tipo_terminal,t.numero_serie,t.modelo,m.tipo_evento,
+                m.fecha_evento,m.ubicacion_origen_tipo,m.estacion_origen_codigo,so.Nombre AS origen_estacion_nombre,m.proveedor_origen,
+                m.ubicacion_destino_tipo,m.estacion_destino_codigo,sd.Nombre AS destino_estacion_nombre,m.proveedor_destino,
+                m.condicion_anterior,m.condicion_nueva,m.motivo,u.Nombre AS actor_nombre
+            FROM [TG].[dbo].[inv_urovo_movimientos] m
+            INNER JOIN [TG].[dbo].[inv_urovo_terminales] t ON t.id=m.terminal_id
+            LEFT JOIN [TG].[dbo].[Usuario] u ON u.Id=m.actor_id
+            LEFT JOIN [TG].[dbo].[Estaciones] so ON so.Codigo=m.estacion_origen_codigo
+            LEFT JOIN [TG].[dbo].[Estaciones] sd ON sd.Codigo=m.estacion_destino_codigo
+            ORDER BY m.fecha_evento DESC,m.id DESC OFFSET ? ROWS FETCH NEXT ? ROWS ONLY",[$offset,$pageSize]);
+        return ['rows'=>$rows,'pagination'=>['page'=>$page,'page_size'=>$pageSize,'total'=>$total,'total_pages'=>$totalPages]];
     }
 
     public function editTerminal(int $id, array $changes, int $actor): array {
