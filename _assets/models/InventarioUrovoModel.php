@@ -1,6 +1,7 @@
 <?php
 class InventarioUrovoModel extends Model {
     private const LOCATIONS = ['estacion', 'almacen', 'soporte_01', 'soporte_02', 'reparacion', 'perdida', 'baja_definitiva'];
+    private const TERMINAL_TYPES = ['urovo', 'verifone', 'bankaool'];
     /* First value is TG.dbo.Estaciones.Codigo; names and goals come from the user's table.
        The user's 11007 / Independencia row maps to TG Codigo 3, named "19 Aguascalientes". */
     private const DASHBOARD_OBJECTIVES = [
@@ -41,31 +42,34 @@ class InventarioUrovoModel extends Model {
         foreach ($stationCompanies as $stationCompany) $companyByStation[(int)$stationCompany['station_id']]=(string)($stationCompany['company_name']??'');
         $counts=$this->sql->select("SELECT tipo_terminal,estacion_codigo AS station_id,COUNT(*) AS funcionando
             FROM [TG].[dbo].[inv_urovo_terminales]
-            WHERE tipo_terminal IN (?,?) AND ubicacion_tipo=? AND condicion=? AND estacion_codigo IS NOT NULL
-            GROUP BY tipo_terminal,estacion_codigo",['urovo','verifone','estacion','operativa']);
-        $byStation=['urovo'=>[],'verifone'=>[]];
+            WHERE tipo_terminal IN (?,?,?) AND ubicacion_tipo=? AND condicion=? AND estacion_codigo IS NOT NULL
+            GROUP BY tipo_terminal,estacion_codigo",['urovo','verifone','bankaool','estacion','operativa']);
+        $byStation=array_fill_keys(self::TERMINAL_TYPES,[]);
         foreach ($counts as $row) $byStation[(string)$row['tipo_terminal']][(int)$row['station_id']]=(int)$row['funcionando'];
         $openIncidents=$this->sql->select("SELECT estacion_id AS station_id,tipo_terminal,COUNT(*) AS open_count
             FROM [TG].[dbo].[inv_ter_incidencias]
-            WHERE estado_local IN ('Abierta','Solved','Reabierta') AND tipo_terminal IN (?,?)
-            GROUP BY estacion_id,tipo_terminal",['urovo','verifone']);
-        $openByStation=['urovo'=>[],'verifone'=>[]];
+            WHERE estado_local IN ('Abierta','Solved','Reabierta') AND tipo_terminal IN (?,?,?)
+            GROUP BY estacion_id,tipo_terminal",['urovo','verifone','bankaool']);
+        $openByStation=array_fill_keys(self::TERMINAL_TYPES,[]);
         foreach ($openIncidents as $row) $openByStation[(string)$row['tipo_terminal']][(int)$row['station_id']]=(int)$row['open_count'];
         $totals=[
             'urovo'=>['total_objetivo'=>0,'total_funcionando'=>0,'total_stock'=>0,'total_stock_danada'=>0,'total_stock_operativa'=>0,'total_soporte_01'=>0,'total_soporte_02'=>0,'total_reparacion'=>0,'total_danadas_estacion'=>0],
-            'verifone'=>['total_objetivo'=>0,'total_funcionando'=>0,'total_stock'=>0,'total_stock_danada'=>0,'total_stock_operativa'=>0,'total_soporte_01'=>0,'total_soporte_02'=>0,'total_reparacion'=>0,'total_danadas_estacion'=>0],
         ];
+        foreach (['verifone','bankaool'] as $type) $totals[$type]=['total_objetivo'=>0,'total_funcionando'=>0,'total_stock'=>0,'total_stock_danada'=>0,'total_stock_operativa'=>0,'total_soporte_01'=>0,'total_soporte_02'=>0,'total_reparacion'=>0,'total_danadas_estacion'=>0];
         $rows=[];
         foreach (self::DASHBOARD_OBJECTIVES as [$stationId,$name,$objective]) {
             $urovoFunctioning=$byStation['urovo'][$stationId]??0;
             $verifoneFunctioning=$byStation['verifone'][$stationId]??0;
+            $bankaoolFunctioning=$byStation['bankaool'][$stationId]??0;
             $rows[]=['station_id'=>$stationId,'station_company'=>$companyByStation[$stationId]??'','station_name'=>$name,
                 'urovo'=>['objetivo'=>$objective,'funcionando'=>$urovoFunctioning,'diferencia'=>$urovoFunctioning-$objective],
                 'verifone'=>['objetivo'=>0,'funcionando'=>$verifoneFunctioning,'diferencia'=>$verifoneFunctioning],
-                'mojo_abierto'=>['urovo'=>$openByStation['urovo'][$stationId]??0,'verifone'=>$openByStation['verifone'][$stationId]??0]];
+                'bankaool'=>['objetivo'=>0,'funcionando'=>$bankaoolFunctioning,'diferencia'=>$bankaoolFunctioning],
+                'mojo_abierto'=>['urovo'=>$openByStation['urovo'][$stationId]??0,'verifone'=>$openByStation['verifone'][$stationId]??0,'bankaool'=>$openByStation['bankaool'][$stationId]??0]];
             $totals['urovo']['total_objetivo']+=$objective;
             $totals['urovo']['total_funcionando']+=$urovoFunctioning;
             $totals['verifone']['total_funcionando']+=$verifoneFunctioning;
+            $totals['bankaool']['total_funcionando']+=$bankaoolFunctioning;
         }
         $inventoryTotals=$this->sql->select("SELECT tipo_terminal,
                 SUM(CASE WHEN ubicacion_tipo='almacen' THEN 1 ELSE 0 END) AS stock_total,
@@ -75,8 +79,8 @@ class InventarioUrovoModel extends Model {
                 SUM(CASE WHEN ubicacion_tipo='soporte_02' THEN 1 ELSE 0 END) AS soporte_02,
                 SUM(CASE WHEN ubicacion_tipo='reparacion' THEN 1 ELSE 0 END) AS reparacion
             FROM [TG].[dbo].[inv_urovo_terminales]
-            WHERE tipo_terminal IN (?,?) AND ubicacion_tipo IN (?,?,?,?)
-            GROUP BY tipo_terminal",['urovo','verifone','almacen','soporte_01','soporte_02','reparacion']);
+            WHERE tipo_terminal IN (?,?,?) AND ubicacion_tipo IN (?,?,?,?)
+            GROUP BY tipo_terminal",['urovo','verifone','bankaool','almacen','soporte_01','soporte_02','reparacion']);
         foreach ($inventoryTotals as $row) {
             $type=(string)$row['tipo_terminal'];
             if (!isset($totals[$type])) continue;
@@ -89,10 +93,10 @@ class InventarioUrovoModel extends Model {
         }
         $locationCounts=$this->sql->select("SELECT tipo_terminal,ubicacion_tipo,condicion,COUNT(*) AS cantidad
             FROM [TG].[dbo].[inv_urovo_terminales]
-            WHERE tipo_terminal IN (?,?) AND ubicacion_tipo IN (?,?,?,?,?)
-            GROUP BY tipo_terminal,ubicacion_tipo,condicion",['urovo','verifone','estacion','almacen','soporte_01','soporte_02','reparacion']);
+            WHERE tipo_terminal IN (?,?,?) AND ubicacion_tipo IN (?,?,?,?,?)
+            GROUP BY tipo_terminal,ubicacion_tipo,condicion",['urovo','verifone','bankaool','estacion','almacen','soporte_01','soporte_02','reparacion']);
         $locationSummary=[];
-        foreach (['urovo','verifone'] as $type) $locationSummary[$type]=['estacion'=>['operativa'=>0,'dañada'=>0,'total'=>0], 'stock'=>['operativa'=>0,'dañada'=>0,'total'=>0], 'soporte_01'=>0,'soporte_02'=>0,'reparacion'=>0];
+        foreach (self::TERMINAL_TYPES as $type) $locationSummary[$type]=['estacion'=>['operativa'=>0,'dañada'=>0,'total'=>0], 'stock'=>['operativa'=>0,'dañada'=>0,'total'=>0], 'soporte_01'=>0,'soporte_02'=>0,'reparacion'=>0];
         foreach ($locationCounts as $row) {
             $type=(string)$row['tipo_terminal']; $location=(string)$row['ubicacion_tipo']; $condition=(string)$row['condicion']; $count=(int)$row['cantidad'];
             if ($location==='estacion' || $location==='almacen') {
@@ -103,8 +107,8 @@ class InventarioUrovoModel extends Model {
         }
         $damagedStations=$this->sql->select("SELECT tipo_terminal,COUNT(*) AS danadas
             FROM [TG].[dbo].[inv_urovo_terminales]
-            WHERE tipo_terminal IN (?,?) AND ubicacion_tipo=? AND condicion=?
-            GROUP BY tipo_terminal",['urovo','verifone','estacion','dañada']);
+            WHERE tipo_terminal IN (?,?,?) AND ubicacion_tipo=? AND condicion=?
+            GROUP BY tipo_terminal",['urovo','verifone','bankaool','estacion','dañada']);
         foreach ($damagedStations as $row) {
             $type=(string)$row['tipo_terminal'];
             if (!isset($totals[$type])) continue;
@@ -267,7 +271,9 @@ class InventarioUrovoModel extends Model {
             if ($oldDamage!==$damageTypes) $changes['Tipos de daño']=['from'=>$oldDamage,'to'=>$damageTypes];
             if ((string)($old['mojo_ticket_number']??'')!==$ticket) $changes['Ticket Mojo']=['from'=>$old['mojo_ticket_number']??'','to'=>$ticket];
             $this->sql->update('UPDATE [TG].[dbo].[inv_urovo_terminales] SET ubicacion_tipo=?,estacion_codigo=?,proveedor=?,condicion=?,damage_types_json=?,mojo_ticket_number=?,actualizado_por=?,actualizado_en=SYSDATETIME() WHERE id=?',[$dest['location_type'],$dest['station_id'],$dest['provider'],$status,$damageJson,$ticket!==''?$ticket:null,$actor,$id]);
-            $event=$old['ubicacion_tipo']===$dest['location_type'] && (string)$old['condicion']!==$status ? 'cambio_condicion' : 'traslado';
+            $event=$dest['location_type']==='baja_definitiva' && $old['ubicacion_tipo']!=='baja_definitiva'
+                ? 'baja'
+                : ($old['ubicacion_tipo']===$dest['location_type'] && (string)$old['condicion']!==$status ? 'cambio_condicion' : 'traslado');
             if ($changes) $reason.='; '.json_encode($changes,JSON_UNESCAPED_UNICODE);
             $this->terminalMove($id,['location_type'=>$old['ubicacion_tipo'],'station_id'=>$old['estacion_codigo'],'provider'=>$old['proveedor']],$dest,$old['condicion'],$status,$event,$reason,$actor);
             $this->sql->commit();
@@ -276,6 +282,26 @@ class InventarioUrovoModel extends Model {
 
     public function history(int $id): array {
         return $this->sql->select('SELECT m.*,u.Nombre AS actor_nombre,so.Nombre AS origen_estacion_nombre,sd.Nombre AS destino_estacion_nombre FROM [TG].[dbo].[inv_urovo_movimientos] m LEFT JOIN [TG].[dbo].[Usuario] u ON u.Id=m.actor_id LEFT JOIN [TG].[dbo].[Estaciones] so ON so.Codigo=m.estacion_origen_codigo LEFT JOIN [TG].[dbo].[Estaciones] sd ON sd.Codigo=m.estacion_destino_codigo WHERE m.terminal_id=? ORDER BY m.fecha_evento DESC,m.id DESC',[$id]);
+    }
+
+    /** Historial global de todos los eventos registrados, con paginación estable. */
+    public function movements(int $page, int $pageSize=25): array {
+        $countRows=$this->sql->select('SELECT COUNT(*) AS total FROM [TG].[dbo].[inv_urovo_movimientos]');
+        $total=(int)($countRows[0]['total']??0);
+        $totalPages=max(1,(int)ceil($total/$pageSize));
+        $page=min(max(1,$page),$totalPages);
+        $offset=($page-1)*$pageSize;
+        $rows=$this->sql->select("SELECT m.id AS movement_id,m.terminal_id,t.tipo_terminal,t.numero_serie,t.modelo,m.tipo_evento,
+                m.fecha_evento,m.ubicacion_origen_tipo,m.estacion_origen_codigo,so.Nombre AS origen_estacion_nombre,m.proveedor_origen,
+                m.ubicacion_destino_tipo,m.estacion_destino_codigo,sd.Nombre AS destino_estacion_nombre,m.proveedor_destino,
+                m.condicion_anterior,m.condicion_nueva,m.motivo,u.Nombre AS actor_nombre
+            FROM [TG].[dbo].[inv_urovo_movimientos] m
+            INNER JOIN [TG].[dbo].[inv_urovo_terminales] t ON t.id=m.terminal_id
+            LEFT JOIN [TG].[dbo].[Usuario] u ON u.Id=m.actor_id
+            LEFT JOIN [TG].[dbo].[Estaciones] so ON so.Codigo=m.estacion_origen_codigo
+            LEFT JOIN [TG].[dbo].[Estaciones] sd ON sd.Codigo=m.estacion_destino_codigo
+            ORDER BY m.fecha_evento DESC,m.id DESC OFFSET $offset ROWS FETCH NEXT $pageSize ROWS ONLY");
+        return ['rows'=>$rows,'pagination'=>['page'=>$page,'page_size'=>$pageSize,'total'=>$total,'total_pages'=>$totalPages]];
     }
 
     public function editTerminal(int $id, array $changes, int $actor): array {

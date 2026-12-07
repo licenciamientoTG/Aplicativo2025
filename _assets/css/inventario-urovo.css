@@ -79,6 +79,7 @@
 #urovoInventory .terminal-type-badge { display:inline-flex; min-width:70px; align-items:center; justify-content:center; padding:.32rem .55rem; border-radius:2px; color:#fff; font-size:.67rem; font-weight:750; }
 #urovoInventory .terminal-type-badge.is-urovo { background:#146b70; }
 #urovoInventory .terminal-type-badge.is-verifone { background:#596b91; }
+#urovoInventory .terminal-type-badge.is-bankaool { background:#007b5e; }
 #urovoInventory .urovo-status, #urovoInventory .urovo-condition { display:inline-block; padding:.28rem .48rem; border-radius:2px; background:#e5efee; color:#245c5e; font-size:.75rem; font-weight:650; }
 #urovoInventory .urovo-status.is-repair { background:#fff1d8; color:#704600; }
 #urovoInventory .urovo-condition.is-operativa { background:#e8f4eb; color:#28643d; }
@@ -102,9 +103,11 @@
 #urovoInventory .urovo-dashboard-filter select { width:230px; max-width:100%; min-height:44px; border-color:#bdcecf; background:#fff; }
 #urovoInventory .urovo-dashboard-toolbar>.btn { flex:none; margin:0; }
 #urovoInventory .urovo-dashboard-cards { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.75rem; }
+#urovoInventory .urovo-dashboard-cards.has-single-card { grid-template-columns:minmax(0,1fr); }
 #urovoInventory .urovo-dashboard-gap { display:flex; min-width:0; min-height:118px; align-items:center; padding:1rem 1.15rem; border:1px solid var(--urovo-line); border-left:4px solid var(--urovo-teal); border-radius:.4rem; background:#f1f7f6; }
 #urovoInventory .urovo-dashboard-gap-total { border-left-color:var(--urovo-amber); background:#fbf6eb; }
 #urovoInventory .urovo-dashboard-card-verifone { border-left-color:#596b91; background:#f1f3f8; }
+#urovoInventory .urovo-dashboard-card-bankaool { border-left-color:#007b5e; background:#edf7f3; }
 #urovoInventory .urovo-dashboard-card-verifone.urovo-dashboard-gap-total { border-left-color:#d79531; background:#fbf6eb; }
 #urovoInventory .urovo-dashboard-gap>div { display:grid; gap:.12rem; }
 #urovoInventory .urovo-dashboard-gap span { color:#536e74; font-size:.8rem; font-weight:700; }
@@ -125,12 +128,33 @@
 #urovoInventory .urovo-stock-table td { width:25%; }
 #urovoInventory .urovo-dashboard-table-wrap { min-width:0; overflow-x:auto; border:1px solid var(--urovo-line); border-radius:.4rem; background:#fff; overscroll-behavior-x:contain; }
 #urovoInventory .urovo-dashboard-table { min-width:880px; margin:0; }
+#urovoInventory .urovo-movements-wrap { overflow-x:auto; overflow-y:hidden; overscroll-behavior-x:contain; }
+#urovoInventory .urovo-movements-wrap:focus-visible { outline:2px solid #2675a5; outline-offset:2px; }
+#urovoInventory .urovo-movements-table { min-width:1660px; table-layout:fixed; border-collapse:separate; border-spacing:0; }
+#urovoInventory .urovo-movements-col-terminal { width:235px; }
+#urovoInventory .urovo-movements-col-date { width:165px; }
+#urovoInventory .urovo-movements-col-event { width:180px; }
+#urovoInventory .urovo-movements-col-location { width:210px; }
+#urovoInventory .urovo-movements-col-condition { width:190px; }
+#urovoInventory .urovo-movements-col-reason { width:310px; }
+#urovoInventory .urovo-movements-col-user { width:160px; }
+#urovoInventory .urovo-movements-table thead .urovo-movements-terminal-head { position:sticky; inset-inline-start:0; z-index:4; background:#edf3f3; text-align:left!important; }
+#urovoInventory .urovo-movements-table tbody .urovo-movements-terminal { position:sticky; inset-inline-start:0; z-index:2; border-inline-end:1px solid var(--urovo-line); background:#fff; text-align:left!important; }
+#urovoInventory .urovo-movements-table tbody tr:hover .urovo-movements-terminal { background:#f4f8f8; }
+#urovoInventory .urovo-movements-terminal strong, #urovoInventory .urovo-movements-terminal small { display:block; overflow-wrap:anywhere; }
+#urovoInventory .urovo-movements-terminal small { margin-top:.2rem; color:var(--urovo-muted); font-weight:500; }
+#urovoInventory .urovo-movements-table tbody td { overflow-wrap:anywhere; text-align:left!important; }
+#urovoInventory .urovo-movements-table tbody td:first-of-type { white-space:nowrap; }
+#urovoInventory .urovo-movement-reason { line-height:1.5; white-space:normal; vertical-align:middle; }
+#urovoInventory .urovo-movements-scroll-hint { margin:-.55rem 0 0; color:var(--urovo-muted); font-size:.78rem; }
+#urovoInventory .urovo-movements-scroll-hint i { margin-inline-end:.35rem; color:#2675a5; }
 #urovoInventory .urovo-dashboard-table .is-type-hidden { display:none!important; }
 #urovoInventory .urovo-dashboard-table th, #urovoInventory .urovo-dashboard-table td { padding:.68rem .8rem; vertical-align:middle; }
 #urovoInventory .urovo-dashboard-table thead th { border:0; border-bottom:1px solid var(--urovo-line); background:#edf3f3; color:#425e68; font-size:.75rem; letter-spacing:.015em; }
 #urovoInventory .urovo-dashboard-table thead th.js-dashboard-sort { cursor:pointer; }
 #urovoInventory .urovo-dashboard-table thead th.js-dashboard-sort:focus-visible { outline:2px solid #2675a5; outline-offset:-2px; }
 #urovoInventory .urovo-dashboard-table thead th.js-dashboard-sort, #urovoInventory .urovo-dashboard-table tbody td, #urovoInventory .urovo-dashboard-table tfoot td { text-align:center!important; }
+#urovoInventory .urovo-dashboard-table.urovo-movements-table tbody td { text-align:left!important; vertical-align:middle!important; }
 #urovoInventory .urovo-dashboard-table thead th.js-dashboard-sort[data-type="station"], #urovoInventory .urovo-dashboard-table tbody .urovo-dashboard-company, #urovoInventory .urovo-dashboard-table tbody .urovo-dashboard-station { text-align:left!important; }
 #urovoInventory .urovo-dashboard-table tbody th { color:#294756; font-weight:650; }
 #urovoInventory .urovo-dashboard-station-link { display:block; padding:0; border:0; background:none; color:inherit; font:inherit; text-align:left; text-decoration:underline; text-decoration-color:#9ab1b5; text-underline-offset:2px; cursor:pointer; }

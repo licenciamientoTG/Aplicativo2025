@@ -3,7 +3,7 @@ class inventario_urovo {
     private $twig;
     private InventarioUrovoModel $model;
     private const LOCATIONS = ['estacion','almacen','soporte_01','soporte_02','reparacion','perdida','baja_definitiva'];
-    private const TERMINAL_TYPES = ['urovo','verifone'];
+    private const TERMINAL_TYPES = ['urovo','verifone','bankaool'];
     private const CONDITIONS = ['operativa','dañada','desconocida','extraviada'];
     private const DAMAGE_TYPES = ['pantalla_quebrada','pantalla_negra','carcasa_exterior','puerto_carga_punta','usb_danado','falta_bateria','touch','modo_seguro','impresora','tapa_impresora','boton_encendido','tapa_bateria','lector_tarjetas','otro'];
 
@@ -45,6 +45,15 @@ class inventario_urovo {
         try {
             $this->authorize(); $this->requireMethod('GET');
             $this->respond(['success'=>true]+$this->model->dashboard());
+        } catch (Throwable $e) { $this->error($e); }
+    }
+
+    public function movements(): void {
+        try {
+            $this->authorize(); $this->requireMethod('GET');
+            $page=filter_var($_GET['page']??1,FILTER_VALIDATE_INT);
+            if ($page===false || $page<1) throw new InvalidArgumentException('Página inválida.');
+            $this->respond(['success'=>true]+$this->model->movements((int)$page));
         } catch (Throwable $e) { $this->error($e); }
     }
 
@@ -93,12 +102,12 @@ class inventario_urovo {
         try {
             $this->authorize(); $this->requireMethod('GET');
             $type=strtolower(trim((string)($_GET['terminal_type']??'all')));
-            if (!in_array($type,['all','urovo','verifone'],true)) throw new InvalidArgumentException('Tipo de terminal inválido.');
+            if (!in_array($type,array_merge(['all'],self::TERMINAL_TYPES),true)) throw new InvalidArgumentException('Tipo de terminal inválido.');
             $data=$this->model->dashboard();
             $spreadsheet=new \PhpOffice\PhpSpreadsheet\Spreadsheet();
             $sheet=$spreadsheet->getActiveSheet(); $sheet->setTitle('Dashboard');
             $headers=['Razón social','Estación'];
-            foreach (['urovo'=>'Urovo','verifone'=>'Verifone'] as $key=>$label) {
+            foreach (['urovo'=>'Urovo','verifone'=>'Verifone','bankaool'=>'Bankaool'] as $key=>$label) {
                 if ($type!=='all' && $type!==$key) continue;
                 array_push($headers,$label.' objetivo',$label.' funcionando',$label.' diferencia');
             }
@@ -106,14 +115,14 @@ class inventario_urovo {
             $line=2;
             foreach ($data['rows'] as $row) {
                 $values=[(string)($row['station_company']??''),(string)$row['station_name']];
-                foreach (['urovo','verifone'] as $key) {
+                foreach (self::TERMINAL_TYPES as $key) {
                     if ($type!=='all' && $type!==$key) continue;
                     $values[]=(int)$row[$key]['objetivo']; $values[]=(int)$row[$key]['funcionando']; $values[]=(int)$row[$key]['diferencia'];
                 }
                 $sheet->fromArray($values,null,'A'.$line++);
             }
             $totals=$data['totals']; $values=['','Total'];
-            foreach (['urovo','verifone'] as $key) {
+            foreach (self::TERMINAL_TYPES as $key) {
                 if ($type!=='all' && $type!==$key) continue;
                 $objective=(int)$totals[$key]['total_objetivo']; $functioning=(int)$totals[$key]['total_funcionando'];
                 array_push($values,$objective,$functioning,$functioning-$objective);

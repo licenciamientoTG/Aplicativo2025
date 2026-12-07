@@ -38,4 +38,4 @@ IF NOT EXISTS (
     WHERE [parent_object_id] = OBJECT_ID(N'[dbo].[inv_urovo_terminales]')
       AND [name] = N'CK_inv_urovo_terminales_tipo_terminal'
 )
-    EXEC sys.sp_executesql N'ALTER TABLE [dbo].[inv_urovo_terminales] WITH CHECK ADD CONSTRAINT [CK_inv_urovo_terminales_tipo_terminal] CHECK ([tipo_terminal] IN (''urovo'',''verifone''));';
+    EXEC sys.sp_executesql N'ALTER TABLE [dbo].[inv_urovo_terminales] WITH CHECK ADD CONSTRAINT [CK_inv_urovo_terminales_tipo_terminal] CHECK ([tipo_terminal] IN (''urovo'',''verifone'',''bankaool''));';

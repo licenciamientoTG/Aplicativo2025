@@ -38,7 +38,7 @@ BEGIN
                 AND LEN(LTRIM(RTRIM([numero_serie_normalizado]))) > 0
             )
         ),
-        CONSTRAINT [CK_inv_urovo_terminales_tipo_terminal] CHECK ([tipo_terminal] IN ('urovo','verifone')),
+        CONSTRAINT [CK_inv_urovo_terminales_tipo_terminal] CHECK ([tipo_terminal] IN ('urovo','verifone','bankaool')),
         CONSTRAINT [CK_inv_urovo_terminales_ubicacion] CHECK ([ubicacion_tipo] IN ('estacion','almacen','soporte_01','soporte_02','reparacion','perdida','baja_definitiva')),
         CONSTRAINT [CK_inv_urovo_terminales_damage_types_json] CHECK ([damage_types_json] IS NULL OR ISJSON([damage_types_json]) = 1),
         CONSTRAINT [CK_inv_urovo_terminales_estacion] CHECK (([ubicacion_tipo] = 'estacion' AND [estacion_codigo] IS NOT NULL) OR ([ubicacion_tipo] <> 'estacion' AND [estacion_codigo] IS NULL)),
