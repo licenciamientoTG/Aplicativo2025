@@ -150,17 +150,9 @@ class PaymentRequestsModel extends Model
                 if ($nota_uuid && $invModel->get_active_invoice_by_uuid($nota_uuid)) {
                     throw new Exception("La nota $note_number ya está incluida en otra orden de pago");
                 }
-                // El índice único de uuid también cuenta filas borradas (is_deleted = 1): avisar en claro
-                if ($nota_uuid) {
-                    $borrada = $this->sql->select(
-                        'SELECT TOP 1 payment_request_id FROM [TG].[dbo].[payment_request_invoices]
-                         WHERE uuid COLLATE DATABASE_DEFAULT = ? COLLATE DATABASE_DEFAULT ORDER BY id DESC',
-                        [$nota_uuid]
-                    );
-                    if (!empty($borrada)) {
-                        throw new Exception("La nota $note_number estuvo en un pago borrado (req #{$borrada[0]['payment_request_id']}); pide a sistemas liberar el UUID");
-                    }
-                }
+                // (El índice único de uuid es filtrado a is_deleted = 0 desde
+                // payment_request_invoices_uuid_indice_filtrado.sql: una nota/factura
+                // quitada de un pago vuelve a quedar libre sin intervención de sistemas.)
                 if (!NotasPago::saldoCubreNota($notasModel->getAvailableBalance($nota['id']), $amount)) {
                     throw new Exception("La nota $note_number ya fue cobrada o aplicada");
                 }
@@ -2076,17 +2068,38 @@ class PaymentRequestsModel extends Model
     }
 
     /**
+     * ¿La requisición ya tiene dinero ejecutado? (alguna factura activa con
+     * paid_amount > 0 o alguna transacción de pago vigente). Con pagos ejecutados
+     * NO se deben reiniciar las autorizaciones: son el respaldo de ese pago.
+     */
+    public function has_executed_payments($payment_request_id) : bool {
+        $rs = $this->sql->select("
+            SELECT
+                (SELECT COUNT(*) FROM [TG].[dbo].[payment_request_invoices]
+                  WHERE payment_request_id = ? AND is_deleted = 0 AND ISNULL(paid_amount, 0) > 0) AS facturas_pagadas,
+                (SELECT COUNT(*) FROM [TG].[dbo].[payment_transactions]
+                  WHERE payment_request_id = ? AND status IN (1, 2)) AS transacciones",
+            [$payment_request_id, $payment_request_id]);
+        return $rs && (intval($rs[0]['facturas_pagadas']) > 0 || intval($rs[0]['transacciones']) > 0);
+    }
+
+    /**
      * Reinicia las autorizaciones de un pago y lo vuelve a estado PENDING
      * @param int $payment_request_id
      * @return array
      */
-    public function reset_authorizations($payment_request_id) : array {
+    public function reset_authorizations($payment_request_id, $user_id = null, $user_name = null) : array {
+        // Instanciar ANTES de abrir la transacción: el constructor de cualquier
+        // Model reemplaza la conexión PDO singleton y dejaría la transacción rota.
+        $authModel = new PaymentRequestAuthorizationsModel();
+        $auditLog  = new PaymentRequestAuditLogModel();
+
         $this->sql->beginTransaction();
 
         try {
             // Verificar que el pago no esté completamente pagado
             $query_check = "
-                SELECT status
+                SELECT status, accounting_group_id
                 FROM [TG].[dbo].[payment_requests]
                 WHERE id = ?
             ";
@@ -2101,8 +2114,25 @@ class PaymentRequestsModel extends Model
                 throw new Exception('No se pueden reiniciar autorizaciones de un pago ya ejecutado');
             }
 
+            // Historial ANTES de borrar: quién había autorizado, en qué nivel y cuándo.
+            $autorizaciones = $this->sql->select("
+                SELECT pra.permission_number, pra.staff_user_id, u.Nombre AS usuario, pra.authorization_date
+                FROM [TG].[dbo].[payment_request_authorizations] pra
+                LEFT JOIN [TG].[dbo].[Usuario] u ON u.Id = pra.staff_user_id
+                WHERE pra.payment_request_id = ?
+                ORDER BY pra.authorization_date", [$payment_request_id]) ?: [];
+
+            if ($autorizaciones) {
+                $snapshot = [
+                    'status_anterior' => $payment[0]['status'],
+                    'autorizaciones'  => $autorizaciones,
+                ];
+                if (!$auditLog->log_reset_authorizations($payment_request_id, $snapshot, $user_id, $user_name, $payment[0]['accounting_group_id'] ?? null)) {
+                    throw new Exception('No se pudo registrar el historial del reinicio de autorizaciones');
+                }
+            }
+
             // Eliminar todas las autorizaciones
-            $authModel = new PaymentRequestAuthorizationsModel();
             $authModel->delete_by_payment_request($payment_request_id);
 
             // Cambiar status a PENDING

@@ -7,6 +7,7 @@ class PaymentRequestAuditLogModel extends Model {
     const OP_UNAUTHORIZE_INVOICE = 'UNAUTHORIZE_INVOICE';
     const OP_DELETE_PAYMENT      = 'DELETE_PAYMENT';
     const OP_DELETE_REQUEST      = 'DELETE_REQUEST'; // soft delete de la requisición completa (VARCHAR(20))
+    const OP_RESET_AUTH          = 'RESET_AUTH';     // reinicio de autorizaciones (se guarda quién había autorizado)
 
     /**
      * Registra el borrado de una factura de una requisición.
@@ -109,6 +110,23 @@ class PaymentRequestAuditLogModel extends Model {
             $payment_id,
             null,
             self::OP_DELETE_REQUEST,
+            $user_id,
+            $user_name,
+            json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),
+            null,
+            $accounting_group_id
+        );
+    }
+
+    /**
+     * Registra el reinicio de autorizaciones de una requisición, con el snapshot
+     * de las autorizaciones (nivel, usuario, fecha) que se borran.
+     */
+    public function log_reset_authorizations($payment_id, array $snapshot, $user_id, $user_name, $accounting_group_id): bool {
+        return $this->insert_log(
+            $payment_id,
+            null,
+            self::OP_RESET_AUTH,
             $user_id,
             $user_name,
             json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),

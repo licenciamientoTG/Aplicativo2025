@@ -584,6 +584,13 @@
 										Ref. {{ log.referencia ?? '-' }}{% if log.fecha_pago %} · pagado {{ log.fecha_pago|date('d/m/Y') }}{% endif %}
 										{% if log.motivo %}<br><b>Motivo:</b> {{ log.motivo }}{% endif %}
 									</div>
+								{% elseif log.operacion == 'RESET_AUTH' %}
+									<span class="badge bg-warning text-dark"><i class="fas fa-undo"></i> Reinició autorizaciones</span>
+									<div class="text-muted mt-1" style="font-size:.75rem;">
+										{% for a in (log.autorizaciones ?? []) %}Nivel {{ a.permission_number }}: {{ a.usuario ?? 'Desconocido' }}{% if a.authorization_date %} ({{ a.authorization_date|date('d/m/Y H:i') }}){% endif %}{% if not loop.last %}<br>{% endif %}{% endfor %}
+									</div>
+								{% elseif log.operacion == 'RESTORE_AUTH' %}
+									<span class="badge bg-info text-dark"><i class="fas fa-redo"></i> Restauró autorización</span>
 								{% elseif log.operacion == 'DELETE_REQUEST' %}
 									<span class="badge bg-dark"><i class="fas fa-trash"></i> Eliminó {{ log.tipo_eliminado == 'ANTICIPO' ? 'anticipo' : 'requisición' }}</span>
 									<div class="text-muted mt-1" style="font-size:.75rem;">

@@ -1715,6 +1715,7 @@ class Payment
                 'motivo'              => $datos['motivo'] ?? null,
                 'referencia'          => $datos['transaccion']['payment_reference'] ?? null,
                 'tipo_eliminado'      => $datos['tipo'] ?? null, // solo DELETE_REQUEST: PAGO | ANTICIPO
+                'autorizaciones'      => $datos['autorizaciones'] ?? null, // solo RESET_AUTH: quién había autorizado
                 'fecha_pago'          => $datos['transaccion']['payment_date'] ?? null,
             ];
         }, $audit_log_raw);
@@ -4819,8 +4820,26 @@ class Payment
             // Recalcular toda la línea (totales, notas, status de facturas)
             $this->PaymentRequestsModel->recalculate_payment_chain($payment_id);
 
-            // Reiniciar autorizaciones
-            $this->PaymentRequestsModel->reset_authorizations($payment_id);
+            // Si la requisición ya tiene dinero ejecutado (alguna factura pagada),
+            // las autorizaciones son el respaldo de ese pago: NO se reinician.
+            // Quitar una factura sin pago solo reduce lo autorizado, no lo amplía.
+            if ($this->PaymentRequestsModel->has_executed_payments($payment_id)) {
+                echo json_encode([
+                    'success' => true,
+                    'message' => 'Factura eliminada correctamente. La requisición ya tiene facturas pagadas, por lo que sus autorizaciones se conservaron.'
+                ]);
+                return;
+            }
+
+            // Reiniciar autorizaciones (deja snapshot en el historial antes de borrarlas)
+            $reset = $this->PaymentRequestsModel->reset_authorizations($payment_id, $user_id, $user_name);
+            if (empty($reset['success'])) {
+                echo json_encode([
+                    'success' => true,
+                    'message' => 'Factura eliminada, pero NO se pudieron reiniciar las autorizaciones: ' . ($reset['message'] ?? 'error desconocido')
+                ]);
+                return;
+            }
 
             echo json_encode([
                 'success' => true,
