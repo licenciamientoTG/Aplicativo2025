@@ -192,8 +192,6 @@
       function mojoCell(row,type){return '<td class="text-center '+type+'-column urovo-dashboard-mojo-column urovo-dashboard-mojo-'+type+'"'+(showMojo?'':' hidden')+'>'+mojoLink(row,type)+'</td>';}
       $('#urovoDashboardRows').html(entries.length?entries.map(function(row){var typeCells=types.map(function(type){return cells(type,row)+mojoCell(row,type);}).join('');return '<tr><td class="urovo-dashboard-company">'+esc(row.station_company||'—')+'</td><th scope="row" class="urovo-dashboard-station"><button type="button" class="urovo-dashboard-station-link" data-station-id="'+escAttr(row.station_id)+'">'+esc(row.station_name)+'</button></th>'+typeCells+'</tr>';}).join(''):'<tr><td colspan="14" class="urovo-empty">No hay objetivos para mostrar.</td></tr>');
       function updateCards(label,data){var objective=Number(data.total_objetivo)||0,functioning=Number(data.total_funcionando)||0,damaged=Number(data.total_danadas_estacion)||0,stock=Number(data.total_stock)||0,support01=Number(data.total_soporte_01)||0,support02=Number(data.total_soporte_02)||0,repair=Number(data.total_reparacion)||0;
-        $('#urovoDashboard'+label+'StationMissing').text(Number(data.faltante_en_estacion)||0);
-        $('#urovoDashboard'+label+'StationBreakdown').text('Objetivo de '+label+' (suma de estaciones): '+objective+' · Funcionando ('+label+' Operativas en estaciones): '+functioning);
         $('#urovoDashboard'+label+'TotalMissing').text(Number(data.faltante_total)||0);
         $('#urovoDashboard'+label+'TotalBreakdown').text('Funcionando '+label+': '+functioning+' + Dañadas en estaciones: '+damaged+' + Stock '+label+': '+stock+' + Soporte 01: '+support01+' + Soporte 02: '+support02+' + Reparación '+label+': '+repair+' − Objetivo '+label+': '+objective);
       }
