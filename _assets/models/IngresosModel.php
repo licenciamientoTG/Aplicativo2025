@@ -121,6 +121,77 @@ class IngresosModel extends Model{
         return $this->sql->select($query, $params) ?: false;
     }
 
+    /**
+     * Importes de los tres conceptos de efectivo por fecha, turno y estación.
+     * El turno del corte se identifica con el primer dígito de nrotur.
+     *
+     * @return list<array{fecha:int, turno:int, codval:int, tipo_corte:string, monto:float}>
+     */
+    public function get_cash_cuts_by_day_turn(int $from, int $until, ?int $codgas = null): array
+    {
+        if ($from > $until) {
+            return [];
+        }
+
+        $stationFilter = $codgas !== null ? ' AND i.codgas = ?' : '';
+        $params = $codgas !== null ? [$from, $until, $codgas] : [$from, $until];
+        $turnExpression = "TRY_CONVERT(TINYINT, LEFT(CONVERT(VARCHAR(10), i.nrotur), 1))";
+        $query = "
+            SELECT i.fch AS fecha,
+                   {$turnExpression} AS turno,
+                   i.codval,
+                   v.den AS tipo_corte,
+                   SUM(i.mto) AS monto
+            FROM [SG12].[dbo].[Ingresos] AS i
+            INNER JOIN [SG12].[dbo].[Valores] AS v ON v.cod = i.codval
+            INNER JOIN [SG12].[dbo].[Gasolineras] AS g ON g.cod = i.codgas
+            WHERE i.fch BETWEEN ? AND ?
+              AND i.codval IN (-1128, 6, 192)
+              AND {$turnExpression} BETWEEN 1 AND 4
+              {$stationFilter}
+            GROUP BY i.fch, {$turnExpression}, i.codval, v.den
+            ORDER BY i.fch, turno, i.codval
+            OPTION (RECOMPILE);
+        ";
+
+        return $this->sql->select($query, $params) ?: [];
+    }
+
+    /**
+     * Importes anuales agregados por mes, turno y concepto de corte.
+     *
+     * @return list<array{mes:int, turno:int, codval:int, monto:float}>
+     */
+    public function get_cash_cuts_by_month_turn(int $from, int $until, ?int $codgas = null): array
+    {
+        if ($from > $until) {
+            return [];
+        }
+
+        $stationFilter = $codgas !== null ? ' AND i.codgas = ?' : '';
+        $params = $codgas !== null ? [$from, $until, $codgas] : [$from, $until];
+        $turnExpression = "TRY_CONVERT(TINYINT, LEFT(CONVERT(VARCHAR(10), i.nrotur), 1))";
+        $monthExpression = "MONTH(DATEADD(DAY, i.fch - 1, '19000101'))";
+        $query = "
+            SELECT {$monthExpression} AS mes,
+                   {$turnExpression} AS turno,
+                   i.codval,
+                   SUM(i.mto) AS monto
+            FROM [SG12].[dbo].[Ingresos] AS i
+            INNER JOIN [SG12].[dbo].[Valores] AS v ON v.cod = i.codval
+            INNER JOIN [SG12].[dbo].[Gasolineras] AS g ON g.cod = i.codgas
+            WHERE i.fch BETWEEN ? AND ?
+              AND i.codval IN (-1128, 6, 192)
+              AND {$turnExpression} BETWEEN 1 AND 4
+              {$stationFilter}
+            GROUP BY {$monthExpression}, {$turnExpression}, i.codval
+            ORDER BY mes, turno, i.codval
+            OPTION (RECOMPILE);
+        ";
+
+        return $this->sql->select($query, $params) ?: [];
+    }
+
     function get_valores_list() : array|false {
         $query = "SELECT DISTINCT cod, den FROM [SG12].[dbo].[Valores] WHERE den IS NOT NULL ORDER BY den;";
         return $this->sql->select($query, []) ?: false;

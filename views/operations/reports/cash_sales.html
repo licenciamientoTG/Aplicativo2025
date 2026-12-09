@@ -24,9 +24,12 @@
   .cash-sales .cs-progress { width:100%; height:.45rem; accent-color:var(--cs-cyan); }
   .cash-sales .cs-loading { color:#426179; font-size:.88rem; }
   .cash-sales .cs-loading[hidden] { display:none; }
-  .cash-sales .cs-table-wrap { width:100%; max-width:100%; max-height:none; height:auto; overflow:visible; }
-  .cash-sales table { width:100%; margin:0; border-color:#e5edf2; font-variant-numeric:tabular-nums; }
+  .cash-sales .cs-table-wrap { width:100%; max-width:100%; max-height:none; height:auto; overflow-x:auto; overflow-y:hidden; }
+  .cash-sales table { width:100%; min-width:1900px; margin:0; border-color:#e5edf2; font-variant-numeric:tabular-nums; }
   .cash-sales thead th { background:#edf5f9; color:#31516a; font-size:.78rem; font-weight:650; white-space:nowrap; }
+  .cash-sales thead tr:first-child th { position:sticky; top:0; z-index:2; }
+  .cash-sales .cs-table-wrap:focus-visible { outline:3px solid #5bbbe2; outline-offset:2px; }
+  .cash-sales .cs-concept-total { background:#f5f9fb; font-weight:600; }
   .cash-sales .cs-time { color:#627c8f; display:block; font-size:.7rem; font-weight:500; margin-top:.15rem; }
   .cash-sales tbody th { color:#29485f; font-weight:600; }
   .cash-sales tbody td, .cash-sales tfoot td { text-align:right; white-space:nowrap; }
@@ -43,8 +46,7 @@
   .cash-sales .cs-focus:focus-visible, .cash-sales button:focus-visible, .cash-sales input:focus-visible, .cash-sales select:focus-visible { outline:3px solid #5bbbe2; outline-offset:2px; }
   @media (max-width:767.98px) {
     .cash-sales .cs-hero { border-radius:.8rem; padding:1.2rem; }
-    .cash-sales .cs-table-wrap { overflow-x:auto; overflow-y:clip; }
-    .cash-sales table { min-width:650px; }
+    .cash-sales .cs-table-wrap { overflow-x:auto; overflow-y:hidden; }
   }
   @media (prefers-reduced-motion:reduce) { .cash-sales *, .cash-sales *::before, .cash-sales *::after { scroll-behavior:auto!important; animation-duration:.01ms!important; transition-duration:.01ms!important; } }
 </style>
@@ -87,22 +89,21 @@
       <div class="d-flex align-items-center gap-2 mb-2"><span class="spinner-border spinner-border-sm" aria-hidden="true"></span><span>Consultando ventas y preparando el dashboard…</span></div>
       <progress class="cs-progress" aria-label="Consulta de ventas en curso"></progress>
     </div>
-    <p class="cs-section-note mt-3 mb-0">Turnos por hora de despacho: T1 00:00–05:59 · T2 06:00–13:59 · T3 14:00–21:59 · T4 22:00–23:59.</p>
+    <p class="cs-section-note mt-3 mb-0">Turno según el primer dígito del número de corte (`nrotur`). Se incluyen Dólares, Efectivo y Morralla.</p>
   </form>
 
   {% if not consulted %}
     <div class="cs-empty"><strong>Selecciona estación, mes y año.</strong><br>El reporte se consultará al pulsar “Consultar”.</div>
   {% else %}
     <div class="d-flex flex-wrap justify-content-between align-items-end gap-2 mb-3">
-      <div><div class="cs-section-title">{{ monthName }} {{ year }}</div><div class="cs-section-note">{{ stationLabel }} · Importes de despachos en efectivo</div></div>
-      <div class="cs-section-note">Periodo: 00:00–23:59 · Fecha de despacho</div>
+      <div><div class="cs-section-title">{{ monthName }} {{ year }}</div><div class="cs-section-note">{{ stationLabel }} · Importes de cortes capturados en Ingresos</div></div>
+      <div class="cs-section-note">Fecha del corte · Turno de `nrotur`</div>
     </div>
 
-    <section class="row g-3 mb-4" aria-label="Indicadores del mes">
-      <div class="col-12 col-sm-6 col-xl-3"><article class="cs-surface cs-kpi p-3 h-100"><div class="cs-kpi-label">Total del mes</div><div class="cs-kpi-value">${{ monthTotal|number_format(2, '.', ',') }}</div><div class="cs-kpi-meta">{{ monthName }} {{ year }}</div></article></div>
-      <div class="col-12 col-sm-6 col-xl-3"><article class="cs-surface cs-kpi p-3 h-100"><div class="cs-kpi-label">Promedio por día calendario</div><div class="cs-kpi-value">${{ averagePerDay|number_format(2, '.', ',') }}</div><div class="cs-kpi-meta">Total del mes ÷ días del mes</div></article></div>
-      <div class="col-12 col-sm-6 col-xl-3"><article class="cs-surface cs-kpi p-3 h-100"><div class="cs-kpi-label">Día con más ventas</div><div class="cs-kpi-value">{{ peakDay.label }}</div><div class="cs-kpi-meta">${{ peakDay.amount|number_format(2, '.', ',') }}</div></article></div>
-      <div class="col-12 col-sm-6 col-xl-3"><article class="cs-surface cs-kpi p-3 h-100"><div class="cs-kpi-label">Turno con más ventas</div><div class="cs-kpi-value">{{ topTurn.label }} <span class="fs-6 fw-normal">· {{ topTurn.share|number_format(1, '.', ',') }}%</span></div><div class="cs-kpi-meta">${{ topTurn.amount|number_format(2, '.', ',') }} en el mes</div></article></div>
+    <section class="row g-3 mb-4" aria-label="Estadísticas por tipo de corte y total combinado">
+      {% for stats in statsCards %}
+        <div class="col-12 col-md-6 col-xxl-3"><article class="cs-surface cs-kpi p-3 h-100"><div class="cs-kpi-label">{{ stats.label }}</div><div class="cs-kpi-value">${{ stats.amount|number_format(2, '.', ',') }}</div><div class="cs-kpi-meta">Promedio diario: ${{ stats.average|number_format(2, '.', ',') }}</div><div class="cs-kpi-meta mt-2">Día pico: {{ stats.peakDay.label }} · ${{ stats.peakDay.amount|number_format(2, '.', ',') }}</div><div class="cs-kpi-meta">Turno pico: {{ stats.topTurn }} · ${{ stats.topTurnAmount|number_format(2, '.', ',') }} ({{ stats.topTurnShare|number_format(1, '.', ',') }}%)</div></article></div>
+      {% endfor %}
     </section>
 
     <ul class="nav nav-tabs mb-4" id="cash-sales-tabs" role="tablist" aria-label="Vistas de ventas de efectivo">
@@ -113,11 +114,11 @@
       <div class="tab-pane fade show active" id="monthly-detail-panel" role="tabpanel" aria-labelledby="monthly-detail-tab" tabindex="0">
         <section class="mb-4" aria-label="Gráficas de ventas del mes">
           <div class="row g-3 mb-3">
-            <div class="col-12"><article class="cs-surface p-3 p-lg-4" aria-labelledby="daily-chart-title"><div class="mb-3"><h2 id="daily-chart-title" class="cs-section-title mb-1">Ventas por fecha</h2><div class="cs-section-note">Importe de cada día de {{ monthName }}.</div></div><div class="cs-chart"><canvas id="cash-sales-daily-chart" role="img" aria-label="Gráfica de ventas de efectivo por fecha"></canvas></div><p class="visually-hidden">La gráfica presenta {{ chartValues|length }} días del mes seleccionado.</p></article></div>
+            <div class="col-12"><article class="cs-surface p-3 p-lg-4" aria-labelledby="daily-chart-title"><div class="mb-3"><h2 id="daily-chart-title" class="cs-section-title mb-1">Importes por fecha y concepto</h2><div class="cs-section-note">Dólares, Efectivo, Morralla y total combinado en {{ monthName }}.</div></div><div class="cs-chart"><canvas id="cash-sales-daily-chart" role="img" aria-label="Gráfica de importes diarios por tipo de corte y total combinado"></canvas></div><p class="visually-hidden">La gráfica presenta {{ chartLabels|length }} días del mes seleccionado.</p></article></div>
           </div>
           <div class="row g-3">
-            <div class="col-12 col-xl-6"><article class="cs-surface p-3 p-lg-4 h-100" aria-labelledby="weekday-chart-title"><div class="mb-3"><h2 id="weekday-chart-title" class="cs-section-title mb-1">Ventas por día de la semana</h2><div class="cs-section-note">Cada barra muestra por separado el total de todas las fechas lunes, martes y así con cada día del mes.</div></div><div class="cs-chart"><canvas id="cash-sales-weekday-chart" role="img" aria-label="Total mensual de ventas para lunes, martes, miércoles, jueves, viernes, sábado y domingo"></canvas></div></article></div>
-            <div class="col-12 col-xl-6"><article class="cs-surface p-3 p-lg-4 h-100" aria-labelledby="turn-chart-title"><div class="mb-3"><h2 id="turn-chart-title" class="cs-section-title mb-1">Ventas por turno</h2><div class="cs-section-note">Importe total del mes en cada turno, calculado por separado.</div></div><div class="cs-chart"><canvas id="cash-sales-turn-chart" role="img" aria-label="Total mensual de ventas por turnos T1, T2, T3 y T4"></canvas></div></article></div>
+            <div class="col-12 col-xl-6"><article class="cs-surface p-3 p-lg-4 h-100" aria-labelledby="weekday-chart-title"><div class="mb-3"><h2 id="weekday-chart-title" class="cs-section-title mb-1">Importes por día de la semana</h2><div class="cs-section-note">Cada tipo de corte se compara con el total combinado.</div></div><div class="cs-chart"><canvas id="cash-sales-weekday-chart" role="img" aria-label="Importes por tipo de corte y total para cada día de la semana"></canvas></div></article></div>
+            <div class="col-12 col-xl-6"><article class="cs-surface p-3 p-lg-4 h-100" aria-labelledby="turn-chart-title"><div class="mb-3"><h2 id="turn-chart-title" class="cs-section-title mb-1">Importes por turno</h2><div class="cs-section-note">Dólares, Efectivo, Morralla y total combinado para T1–T4.</div></div><div class="cs-chart"><canvas id="cash-sales-turn-chart" role="img" aria-label="Importes por concepto y total combinado en los turnos uno a cuatro"></canvas></div></article></div>
           </div>
         </section>
 
@@ -128,14 +129,15 @@
           <div class="col-12">
             <article class="cs-surface cs-week p-3 p-lg-4">
               <div class="cs-week-heading mb-3"><h3 class="h6 mb-0">{{ week.label }}</h3><div class="cs-week-total">${{ week.total|number_format(2, '.', ',') }}</div></div>
-              <div class="cs-table-wrap">
+              <div class="cs-table-wrap" tabindex="0" role="region" aria-label="{{ week.label }}: tabla semanal desplazable horizontalmente">
                 <table class="table table-sm table-bordered table-hover align-middle">
-                  <caption class="visually-hidden">{{ week.label }} de {{ monthName }} {{ year }}, ventas por turno</caption>
-                  <thead><tr><th scope="col">Día</th><th scope="col">T1<span class="cs-time">00:00–05:59</span></th><th scope="col">T2<span class="cs-time">06:00–13:59</span></th><th scope="col">T3<span class="cs-time">14:00–21:59</span></th><th scope="col">T4<span class="cs-time">22:00–23:59</span></th><th scope="col">Total del día</th></tr></thead>
+                  <caption class="visually-hidden">{{ week.label }} de {{ monthName }} {{ year }}, importes por tipo de corte y turno</caption>
+                  <colgroup><col></colgroup>{% for group in week.groups %}<colgroup span="5"></colgroup>{% endfor %}<colgroup><col></colgroup>
+                  <thead><tr><th scope="col" rowspan="2">Día</th>{% for group in week.groups %}<th scope="colgroup" colspan="5">{{ group.label }}</th>{% endfor %}<th scope="col" rowspan="2">Total del día</th></tr><tr>{% for group in week.groups %}<th scope="col">T1</th><th scope="col">T2</th><th scope="col">T3</th><th scope="col">T4</th><th scope="col">Subtotal</th>{% endfor %}</tr></thead>
                   <tbody>
-                    {% for day in week.days %}<tr><th scope="row">{{ day.label }}</th>{% for amount in day.amounts %}<td>${{ amount|number_format(2, '.', ',') }}</td>{% endfor %}<td class="fw-semibold">${{ day.total|number_format(2, '.', ',') }}</td></tr>{% endfor %}
+                    {% for day in week.days %}<tr><th scope="row">{{ day.label }}</th>{% for group in day.groups %}{% for amount in group.amounts %}<td>${{ amount|number_format(2, '.', ',') }}</td>{% endfor %}<td class="cs-concept-total">${{ group.subtotal|number_format(2, '.', ',') }}</td>{% endfor %}<td class="fw-semibold">${{ day.total|number_format(2, '.', ',') }}</td></tr>{% endfor %}
                   </tbody>
-                  <tfoot><tr class="cs-total-row"><th scope="row">Total semanal</th>{% for amount in week.turns %}<td>${{ amount|number_format(2, '.', ',') }}</td>{% endfor %}<td>${{ week.total|number_format(2, '.', ',') }}</td></tr></tfoot>
+                  <tfoot><tr class="cs-total-row"><th scope="row">Total semanal</th>{% for group in week.groups %}{% for amount in group.turns %}<td>${{ amount|number_format(2, '.', ',') }}</td>{% endfor %}<td>${{ group.subtotal|number_format(2, '.', ',') }}</td>{% endfor %}<td>${{ week.total|number_format(2, '.', ',') }}</td></tr></tfoot>
                 </table>
               </div>
             </article>
@@ -150,7 +152,7 @@
           <div class="d-flex flex-wrap justify-content-between align-items-end gap-2 mb-3"><div><h2 class="cs-section-title mb-1" id="annual-title">Comparativo anual por mes</h2><div class="cs-section-note">Ventas de efectivo por turno · {{ year }} · {{ stationLabel }}</div></div><div id="annual-total" class="cs-week-total"></div></div>
           <div id="annual-loading" class="cs-loading cs-annual-progress mb-3" role="status" aria-live="polite" hidden><div class="d-flex align-items-center gap-2 mb-2"><span class="spinner-border spinner-border-sm" aria-hidden="true"></span><span>Consultando el comparativo anual…</span></div><progress class="cs-progress" aria-label="Consulta anual en curso"></progress></div>
           <div id="annual-error" class="alert alert-danger" role="alert" hidden></div>
-          <div id="annual-table-content" class="cs-table-wrap"><div class="cs-empty">Abre esta pestaña para cargar el comparativo anual.</div></div>
+          <div id="annual-table-content" class="cs-table-wrap" tabindex="0" role="region" aria-label="Tabla anual, desplazable horizontalmente"><div class="cs-empty">Abre esta pestaña para cargar el comparativo anual.</div></div>
         </section>
       </div>
     </div>
@@ -171,17 +173,18 @@
 
   {% if consulted %}
   const numberFormat = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
-  const createDailyChart = (canvasId, labels, values, horizontal = false) => {
+  const palette = ['#187fc1', '#2b9b72', '#c48b35', '#765ba8'];
+  const createChart = (canvasId, labels, series, horizontal = false) => {
     const canvas = document.getElementById(canvasId);
     if (!canvas || !window.Chart) return;
     new Chart(canvas, {
       type: 'bar',
-      data: { labels, datasets: [{ label: 'Venta', data: values, backgroundColor: 'rgba(24,127,193,.78)', borderColor: '#176f9f', borderWidth: 1, borderRadius: 4, maxBarThickness: 26 }] },
+      data: { labels, datasets: series.map((item, index) => ({ label: item.label, data: item.data, backgroundColor: palette[index], borderColor: palette[index], borderWidth: 1, borderRadius: 3, maxBarThickness: 26 })) },
       options: {
         indexAxis: horizontal ? 'y' : 'x',
         maintainAspectRatio: false,
         responsive: true,
-        plugins: { legend: { display: false }, tooltip: { callbacks: { label: context => numberFormat.format(context.raw) } } },
+        plugins: { legend: { display: true, position: 'bottom' }, tooltip: { callbacks: { label: context => context.dataset.label + ': ' + numberFormat.format(context.raw) } } },
         scales: {
           x: { beginAtZero: horizontal, title: { display: true, text: horizontal ? 'Total vendido · MXN' : 'Día del mes' }, ticks: { callback: value => horizontal ? new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN', notation: 'compact', maximumFractionDigits: 1 }).format(value) : (labels[value] ?? value) }, grid: { display: horizontal } },
           y: { beginAtZero: !horizontal, title: { display: !horizontal, text: 'Importe' }, ticks: { callback: value => horizontal ? (labels[value] ?? value) : '$' + new Intl.NumberFormat('es-MX', { notation: 'compact', maximumFractionDigits: 1 }).format(value) }, grid: { display: !horizontal } }
@@ -189,9 +192,9 @@
       }
     });
   };
-  createDailyChart('cash-sales-daily-chart', {{ chartLabels|json_encode|raw }}, {{ chartValues|json_encode|raw }});
-  createDailyChart('cash-sales-weekday-chart', {{ weekdayLabels|json_encode|raw }}, {{ weekdayTotals|json_encode|raw }}, true);
-  createDailyChart('cash-sales-turn-chart', {{ turnChartLabels|json_encode|raw }}, {{ turnChartValues|json_encode|raw }}, true);
+  createChart('cash-sales-daily-chart', {{ chartLabels|json_encode|raw }}, {{ chartSeries|json_encode|raw }});
+  createChart('cash-sales-weekday-chart', {{ weekdayLabels|json_encode|raw }}, {{ weekdaySeries|json_encode|raw }}, true);
+  createChart('cash-sales-turn-chart', ['T1', 'T2', 'T3', 'T4'], {{ turnSeries|json_encode|raw }}, true);
 
   const annualTab = document.getElementById('annual-tab');
   const annualLoading = document.getElementById('annual-loading');
@@ -207,29 +210,40 @@
     caption.className = 'visually-hidden';
     caption.textContent = `Comparativo anual de ventas por turno para {{ stationLabel|e('js') }} en {{ year|e('js') }}`;
     table.append(caption);
-    const labels = ['Mes', 'T1 00:00–05:59', 'T2 06:00–13:59', 'T3 14:00–21:59', 'T4 22:00–23:59', 'Total mensual'];
+    const monthColumns = document.createElement('colgroup'); monthColumns.append(document.createElement('col')); table.append(monthColumns);
+    payload.groups.forEach(() => { const columns = document.createElement('colgroup'); columns.span = 5; table.append(columns); });
+    const totalColumns = document.createElement('colgroup'); totalColumns.append(document.createElement('col')); table.append(totalColumns);
     const thead = document.createElement('thead');
-    const headRow = document.createElement('tr');
-    labels.forEach((label, index) => { const th = document.createElement('th'); th.scope = 'col'; th.textContent = label; headRow.append(th); });
-    thead.append(headRow);
+    const groupHead = document.createElement('tr');
+    const monthHeader = document.createElement('th'); monthHeader.scope = 'col'; monthHeader.rowSpan = 2; monthHeader.textContent = 'Mes'; groupHead.append(monthHeader);
+    payload.groups.forEach(group => { const th = document.createElement('th'); th.scope = 'colgroup'; th.colSpan = 5; th.textContent = group.label; groupHead.append(th); });
+    const totalHeader = document.createElement('th'); totalHeader.scope = 'col'; totalHeader.rowSpan = 2; totalHeader.textContent = 'Total mensual'; groupHead.append(totalHeader);
+    const turnHead = document.createElement('tr');
+    payload.groups.forEach(() => ['T1', 'T2', 'T3', 'T4', 'Subtotal'].forEach(label => { const th = document.createElement('th'); th.scope = 'col'; th.textContent = label; turnHead.append(th); }));
+    thead.append(groupHead, turnHead);
     const tbody = document.createElement('tbody');
     payload.months.forEach(monthRow => {
       const tr = document.createElement('tr');
       const month = document.createElement('th'); month.scope = 'row'; month.textContent = monthRow.label; tr.append(month);
-      let rowTotal = 0;
-      monthRow.amounts.forEach(amount => { rowTotal += Number(amount); const td = document.createElement('td'); td.textContent = numberFormat.format(Number(amount)); tr.append(td); });
-      const totalCell = document.createElement('td'); totalCell.className = 'fw-semibold'; totalCell.textContent = numberFormat.format(rowTotal); tr.append(totalCell);
+      monthRow.groups.forEach(group => {
+        group.amounts.forEach(amount => { const td = document.createElement('td'); td.textContent = numberFormat.format(Number(amount)); tr.append(td); });
+        const subtotal = document.createElement('td'); subtotal.className = 'cs-concept-total'; subtotal.textContent = numberFormat.format(Number(group.total)); tr.append(subtotal);
+      });
+      const totalCell = document.createElement('td'); totalCell.className = 'fw-semibold'; totalCell.textContent = numberFormat.format(Number(monthRow.total)); tr.append(totalCell);
       tbody.append(tr);
     });
     const tfoot = document.createElement('tfoot');
     const totalRow = document.createElement('tr'); totalRow.className = 'cs-total-row';
     const title = document.createElement('th'); title.scope = 'row'; title.textContent = 'Total anual'; totalRow.append(title);
-    payload.turns.forEach(amount => { const td = document.createElement('td'); td.textContent = numberFormat.format(Number(amount)); totalRow.append(td); });
+    payload.groups.forEach(group => {
+      group.turns.forEach(amount => { const td = document.createElement('td'); td.textContent = numberFormat.format(Number(amount)); totalRow.append(td); });
+      const subtotal = document.createElement('td'); subtotal.textContent = numberFormat.format(Number(group.total)); totalRow.append(subtotal);
+    });
     const total = document.createElement('td'); total.textContent = numberFormat.format(Number(payload.total)); totalRow.append(total);
     tfoot.append(totalRow);
     table.append(thead, tbody, tfoot);
     annualContent.replaceChildren(table);
-    annualTotal.textContent = 'Total anual: ' + numberFormat.format(Number(payload.total));
+    annualTotal.textContent = 'Total combinado: ' + numberFormat.format(Number(payload.total));
   };
   const loadAnnual = async () => {
     if (annualLoaded || annualBusy) return;
