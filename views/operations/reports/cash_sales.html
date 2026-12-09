@@ -89,15 +89,15 @@
       <div class="d-flex align-items-center gap-2 mb-2"><span class="spinner-border spinner-border-sm" aria-hidden="true"></span><span>Consultando ventas y preparando el dashboard…</span></div>
       <progress class="cs-progress" aria-label="Consulta de ventas en curso"></progress>
     </div>
-    <p class="cs-section-note mt-3 mb-0">Turno según el primer dígito del número de corte (`nrotur`). Se incluyen Dólares, Efectivo y Morralla.</p>
+    <p class="cs-section-note mt-3 mb-0">Turnos de corte: T1, T2, T3 y T4. Se incluyen Dólares, Efectivo y Morralla.</p>
   </form>
 
   {% if not consulted %}
     <div class="cs-empty"><strong>Selecciona estación, mes y año.</strong><br>El reporte se consultará al pulsar “Consultar”.</div>
   {% else %}
     <div class="d-flex flex-wrap justify-content-between align-items-end gap-2 mb-3">
-      <div><div class="cs-section-title">{{ monthName }} {{ year }}</div><div class="cs-section-note">{{ stationLabel }} · Importes de cortes capturados en Ingresos</div></div>
-      <div class="cs-section-note">Fecha del corte · Turno de `nrotur`</div>
+      <div><div class="cs-section-title">{{ monthName }} {{ year }}</div><div class="cs-section-note">{{ stationLabel }} · Importes de los cortes por tipo</div></div>
+      <div class="cs-section-note">Fecha del corte · Turnos T1–T4</div>
     </div>
 
     <section class="row g-3 mb-4" aria-label="Estadísticas por tipo de corte y total combinado">
