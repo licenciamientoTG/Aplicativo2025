@@ -27,6 +27,179 @@ class Income{
     public EfcConciliacionModel $efcConciliacion;
     public EfcAnaliticosModel $efcAnaliticos;
 
+    /** Pantalla de ajuste horario Banorte (permiso declarado en routes/income.php). */
+    public function bank_hour_shift_page(): void {
+        echo $this->twig->render($this->route . 'bank_hour_shift.html');
+    }
+
+    /** Preview de un ajuste horario Banorte; no escribe archivos persistentes ni accede a BD. */
+    public function bank_hour_shift_preview(): void {
+        try {
+            [$book, $tempPath, $columns, $offset] = $this->bankHourShiftLoad();
+            $sheet = $book->getActiveSheet();
+            $items = $this->bankHourShiftRows($sheet, $columns, $offset);
+            $book->disconnectWorksheets();
+            @unlink($tempPath);
+            json_output(['status' => 'success', 'total' => $items['total'], 'offset' => $offset, 'preview' => array_slice($items['preview'], 0, 20)]);
+        } catch (\Throwable $e) {
+            if (isset($tempPath)) @unlink($tempPath);
+            http_response_code(400);
+            header('Content-Type: application/json; charset=UTF-8');
+            echo json_encode(['status' => 'error', 'message' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
+        }
+    }
+
+    /** Descarga un XLSX compacto con columnas Banorte seleccionadas y originales de fecha/hora. */
+    public function bank_hour_shift_download(): void {
+        $tempPath = null;
+        $outputPath = null;
+        try {
+            [$book, $tempPath, $columns, $offset] = $this->bankHourShiftLoad();
+            $source = $book->getActiveSheet();
+            $rows = $this->bankHourShiftRows($source, $columns, $offset);
+            $headers = ['Afiliación','Nombre de Afiliación','Moneda','Estatus de Transacción','Tipo transaccion','Número de Control','Monto de Transacción Signo','Fecha Transacción','Código Autorización','Referencia','Fecha Aplicación','Hora de Transacción','Fecha Transacción Original','Hora de Transacción Original'];
+            $out = new Spreadsheet();
+            $target = $out->getActiveSheet();
+            $target->setTitle('Banorte');
+            foreach ($headers as $i => $label) {
+                $col = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($i + 1);
+                $target->setCellValue($col . '1', $label);
+                $target->getStyle($col . '1')->getFont()->setBold(true);
+            }
+            $targetRow = 2;
+            foreach ($rows['output'] as $item) {
+                foreach ($headers as $i => $label) {
+                    $col = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($i + 1);
+                    $value = $item[$label] ?? null;
+                    if (is_string($value)) $target->setCellValueExplicit($col . $targetRow, $value, \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
+                    else $target->setCellValue($col . $targetRow, $value);
+                }
+                $targetRow++;
+            }
+            $outName = 'Banorte_ajustado_' . ($offset >= 0 ? '+' : '') . $offset . 'h.xlsx';
+            $outputPath = tempnam(sys_get_temp_dir(), 'banorte_out_');
+            if ($outputPath === false) throw new \RuntimeException('No se pudo preparar el archivo de salida.');
+            if (!@unlink($outputPath)) throw new \RuntimeException('No se pudo preparar el archivo de salida.');
+            (new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($out))->save($outputPath);
+            $out->disconnectWorksheets();
+            $book->disconnectWorksheets();
+            @unlink($tempPath);
+            header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+            header('Content-Disposition: attachment; filename="' . $outName . '"');
+            header('Content-Length: ' . filesize($outputPath));
+            header('Cache-Control: no-store, no-cache, must-revalidate');
+            readfile($outputPath);
+            @unlink($outputPath);
+        } catch (\Throwable $e) {
+            if ($tempPath) @unlink($tempPath);
+            if ($outputPath) @unlink($outputPath);
+            if (!headers_sent()) {
+                http_response_code(400);
+                header('Content-Type: application/json; charset=UTF-8');
+            }
+            echo json_encode(['status' => 'error', 'message' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
+        }
+    }
+
+    /** Carga XLSX por upload temporal, descubre encabezados y valida esquema requerido. */
+    private function bankHourShiftLoad(): array {
+        $tempPath = null;
+        try {
+            if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') throw new \InvalidArgumentException('Método no permitido.');
+            $offsetRaw = $_POST['offset'] ?? '-1';
+            if (!is_scalar($offsetRaw) || !preg_match('/^-?\d+$/', (string)$offsetRaw)) throw new \InvalidArgumentException('El ajuste debe ser un número entero de horas.');
+            $offset = (int)$offsetRaw;
+            if ($offset < -24 || $offset > 24) throw new \InvalidArgumentException('El ajuste permitido es de -24 a 24 horas.');
+            $upload = $_FILES['report_file'] ?? null;
+            if (!$upload || !is_array($upload)) throw new \InvalidArgumentException('Selecciona un archivo XLSX de Banorte.');
+            if (($upload['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+                $code = (int)($upload['error'] ?? UPLOAD_ERR_NO_FILE);
+                $messages = [UPLOAD_ERR_INI_SIZE=>'El archivo excede el tamaño permitido por el servidor.', UPLOAD_ERR_FORM_SIZE=>'El archivo excede el tamaño permitido.', UPLOAD_ERR_PARTIAL=>'La carga quedó incompleta.', UPLOAD_ERR_NO_FILE=>'Selecciona un archivo XLSX.', UPLOAD_ERR_NO_TMP_DIR=>'No está disponible el directorio temporal.', UPLOAD_ERR_CANT_WRITE=>'No se pudo guardar la carga.', UPLOAD_ERR_EXTENSION=>'El servidor rechazó la carga.'];
+                throw new \InvalidArgumentException($messages[$code] ?? 'Error al recibir el archivo.');
+            }
+            if (($upload['size'] ?? 0) < 1 || $upload['size'] > 20 * 1024 * 1024) throw new \InvalidArgumentException('El archivo debe pesar entre 1 byte y 20 MB.');
+            if (strtolower(pathinfo((string)($upload['name'] ?? ''), PATHINFO_EXTENSION)) !== 'xlsx') throw new \InvalidArgumentException('Solo se aceptan archivos .xlsx.');
+            if (!is_uploaded_file($upload['tmp_name'] ?? '')) throw new \InvalidArgumentException('La carga del archivo no es válida.');
+            $tempPath = tempnam(sys_get_temp_dir(), 'banorte_');
+            if ($tempPath === false || !move_uploaded_file($upload['tmp_name'], $tempPath)) throw new \RuntimeException('No se pudo preparar el archivo de forma temporal.');
+            $reader = IOFactory::createReader('Xlsx');
+            $reader->setReadDataOnly(false);
+            $reader->setIncludeCharts(false);
+            $book = $reader->load($tempPath);
+            $sheet = $book->getActiveSheet();
+            $headerRow = null;
+            $columns = [];
+            $wanted = $this->bankHourShiftHeaderMap();
+            foreach ($sheet->getRowIterator(1, min(30, max(1, $sheet->getHighestRow()))) as $row) {
+                $found = [];
+                foreach ($row->getCellIterator() as $cell) {
+                    $key = $this->bankHourShiftNormalize((string)$cell->getValue());
+                    if (isset($wanted[$key])) $found[$wanted[$key]] = $cell->getColumn();
+                }
+                if (isset($found['Fecha Transacción'], $found['Hora de Transacción'])) { $headerRow = $row->getRowIndex(); $columns = $found; break; }
+            }
+            if ($headerRow === null) throw new \InvalidArgumentException('No se encontraron los encabezados "Fecha Transacción" y "Hora de Transacción".');
+            foreach (['Afiliación','Nombre de Afiliación','Moneda','Estatus de Transacción','Tipo transaccion','Número de Control','Monto de Transacción Signo','Fecha Transacción','Código Autorización','Referencia','Fecha Aplicación','Hora de Transacción'] as $required) {
+                if (!isset($columns[$required])) throw new \InvalidArgumentException('Falta la columna requerida "' . $required . '" en el XLSX de Banorte.');
+            }
+            $columns['_headerRow'] = $headerRow;
+            return [$book, $tempPath, $columns, $offset];
+        } catch (\Throwable $e) {
+            if ($tempPath) @unlink($tempPath);
+            throw $e;
+        }
+    }
+
+    private function bankHourShiftHeaderMap(): array {
+        $labels = ['Afiliación','Nombre de Afiliación','Moneda','Estatus de Transacción','Tipo transaccion','Número de Control','Monto de Transacción Signo','Fecha Transacción','Código Autorización','Referencia','Fecha Aplicación','Hora de Transacción'];
+        $map = [];
+        foreach ($labels as $label) $map[$this->bankHourShiftNormalize($label)] = $label;
+        return $map;
+    }
+
+    private function bankHourShiftNormalize(string $value): string {
+        $value = trim($value);
+        $value = iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $value) ?: $value;
+        return strtolower(preg_replace('/[^a-z0-9]/i', '', $value));
+    }
+
+    /** Convierte fechas/horas Excel o texto a valores normalizados y genera preview/salida. */
+    private function bankHourShiftRows($sheet, array $columns, int $offset): array {
+        $labels = ['Afiliación','Nombre de Afiliación','Moneda','Estatus de Transacción','Tipo transaccion','Número de Control','Monto de Transacción Signo','Fecha Transacción','Código Autorización','Referencia','Fecha Aplicación','Hora de Transacción'];
+        $dateCol = $columns['Fecha Transacción']; $timeCol = $columns['Hora de Transacción']; $start = $columns['_headerRow'] + 1;
+        $output = []; $preview = []; $total = 0;
+        for ($r = $start; $r <= $sheet->getHighestRow(); $r++) {
+            $sourceRow = [];
+            foreach ($labels as $label) $sourceRow[$label] = $sheet->getCell($columns[$label] . $r)->getValue();
+            if (!array_filter($sourceRow, static fn($v) => $v !== null && $v !== '')) continue;
+            $dateRaw = $sheet->getCell($dateCol . $r)->getValue(); $timeRaw = $sheet->getCell($timeCol . $r)->getValue();
+            try {
+                $date = is_numeric($dateRaw) ? \PhpOffice\PhpSpreadsheet\Shared\Date::excelToDateTimeObject((float)$dateRaw) : new \DateTimeImmutable(trim((string)$dateRaw));
+                if (is_numeric($timeRaw)) {
+                    $seconds = (int)round(((float)$timeRaw - floor((float)$timeRaw)) * 86400);
+                    $time = (new \DateTimeImmutable('2000-01-01'))->setTime(0,0)->modify('+' . $seconds . ' seconds');
+                } else {
+                    $time = new \DateTimeImmutable('2000-01-01 ' . trim((string)$timeRaw));
+                }
+                if ($dateRaw === null || $dateRaw === '' || $timeRaw === null || $timeRaw === '') throw new \RuntimeException();
+                $combined = new \DateTimeImmutable($date->format('Y-m-d') . ' ' . $time->format('H:i:s'));
+                $adjusted = $combined->modify(($offset >= 0 ? '+' : '') . $offset . ' hours');
+            } catch (\Throwable $e) {
+                throw new \InvalidArgumentException('La fila ' . $r . ' tiene una Fecha Transacción o Hora de Transacción vacía o inválida. Corrige ese dato y vuelve a cargar el archivo.');
+            }
+            $fechaOriginal = $combined->format('Y-m-d'); $horaOriginal = $combined->format('H:i:s');
+            $fechaAjustada = $adjusted->format('Y-m-d'); $horaAjustada = $adjusted->format('H:i:s');
+            $sourceRow['Fecha Transacción Original'] = $fechaOriginal;
+            $sourceRow['Hora de Transacción Original'] = $horaOriginal;
+            $sourceRow['Fecha Transacción'] = $fechaAjustada;
+            $sourceRow['Hora de Transacción'] = $horaAjustada;
+            $output[] = $sourceRow; $total++;
+            if (count($preview) < 20) $preview[] = ['fecha_original'=>$fechaOriginal, 'hora_original'=>$horaOriginal, 'fecha_ajustada'=>$fechaAjustada, 'hora_ajustada'=>$horaAjustada];
+        }
+        if ($total === 0) throw new \InvalidArgumentException('El archivo no contiene transacciones para ajustar.');
+        return ['total'=>$total, 'preview'=>$preview, 'output'=>$output];
+    }
+
     /**
      * Columnas que devuelve [TG].[dbo].[sp_expediente_facturas_por_estación_y_cliente],
      * en el orden exacto del SP. Es la ÚNICA definición: la plantilla arma el

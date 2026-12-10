@@ -1,0 +1,198 @@
+{% extends "views/layouts/base.html" %}
+
+{% block title %}Ajuste de hora Banorte{% endblock %}
+{% block menutitle %}Ajuste de hora Banorte{% endblock %}
+
+{% block content %}
+<style>
+  .bhs-wrap { max-width: 1100px; margin: 0 auto; }
+  .bhs-card { border: 0; border-radius: 16px; box-shadow: 0 8px 28px rgba(22, 42, 67, .08); }
+  .bhs-drop { border: 2px dashed #c5cfdb; border-radius: 12px; background: #f8fafc; transition: .15s ease; }
+  .bhs-drop.is-over { border-color: #b21f2d; background: #fff5f5; }
+  .bhs-drop:focus-within { outline: 3px solid rgba(178,31,45,.2); }
+  .bhs-range { accent-color: #b21f2d; }
+  .bhs-table-wrap { max-height: 480px; overflow: auto; }
+  .bhs-table thead th { position: sticky; top: 0; z-index: 1; background: #f2f5f8; white-space: nowrap; }
+  .bhs-badge { background: #fff0f0; color: #a51d2a; }
+</style>
+
+<div class="bhs-wrap container-fluid pt-3 pb-4">
+  <div class="card bhs-card mb-4">
+    <div class="card-body p-4 p-lg-5">
+      <div class="d-flex align-items-start mb-4">
+        <span class="rounded-circle d-inline-flex align-items-center justify-content-center mr-3" style="width:48px;height:48px;background:#fff0f0;color:#b21f2d;font-size:1.25rem" aria-hidden="true"><i class="fas fa-clock"></i></span>
+        <div>
+          <h2 class="h4 mb-1">Ajusta el horario del reporte</h2>
+          <p class="text-muted mb-0">Carga un archivo Banorte XLSX, revisa el cambio y descarga el resultado.</p>
+        </div>
+      </div>
+
+      <div id="bhsDrop" class="bhs-drop p-4 text-center mb-4">
+        <i class="fas fa-file-excel text-success mb-2" style="font-size:2rem" aria-hidden="true"></i>
+        <p class="mb-2 font-weight-bold">Arrastra aquí tu archivo XLSX</p>
+        <p class="text-muted small mb-3">o selecciónalo desde tu equipo</p>
+        <label for="bhsFile" class="btn btn-outline-primary mb-0">Seleccionar archivo</label>
+        <input id="bhsFile" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" class="sr-only" aria-describedby="bhsFileName bhsFileHelp">
+        <div id="bhsFileName" class="mt-3 font-weight-bold" aria-live="polite">Ningún archivo seleccionado</div>
+        <div id="bhsFileHelp" class="small text-muted">Formato permitido: .xlsx</div>
+      </div>
+
+      <div class="row align-items-end">
+        <div class="col-lg-8 mb-3">
+          <label for="bhsOffset" class="font-weight-bold">Desplazamiento de hora</label>
+          <div class="d-flex justify-content-between small text-muted"><span>8 horas atrás</span><span>Sin cambio</span><span>8 horas adelante</span></div>
+          <input id="bhsOffset" class="custom-range bhs-range" type="range" min="-8" max="8" step="1" value="-1" aria-describedby="bhsOffsetHelp">
+          <div id="bhsOffsetHelp" class="small text-muted">Seleccionado: <strong id="bhsOffsetLabel">1 hora atrás</strong></div>
+        </div>
+        <div class="col-lg-4 mb-3 text-lg-right">
+          <button id="bhsDownload" type="button" class="btn btn-danger" disabled><i class="fas fa-download mr-1" aria-hidden="true"></i>Descargar XLSX ajustado</button>
+        </div>
+      </div>
+      <p class="small text-muted mb-0"><i class="fas fa-info-circle mr-1" aria-hidden="true"></i>La descarga incluye Afiliación, Nombre de Afiliación, Moneda, Estatus de Transacción, Tipo transaccion, Número de Control, Monto de Transacción Signo, Fecha Transacción, Código Autorización, Referencia, Fecha Aplicación y Hora de Transacción, más Fecha Transacción Original y Hora de Transacción Original. Fecha Aplicación permanece sin cambio.</p>
+    </div>
+  </div>
+
+  <div id="bhsAlert" class="alert d-none" role="alert" aria-live="polite"></div>
+  <section id="bhsPreviewSection" class="card bhs-card d-none" aria-labelledby="bhsPreviewTitle">
+    <div class="card-body p-4">
+      <div class="d-flex flex-wrap justify-content-between align-items-center mb-3">
+        <div><h2 id="bhsPreviewTitle" class="h5 mb-1">Vista previa</h2><p class="text-muted small mb-0">Se muestran hasta 20 renglones. La descarga contiene el total del archivo.</p></div>
+        <span id="bhsTotal" class="badge bhs-badge px-3 py-2 mt-2 mt-sm-0"></span>
+      </div>
+      <div class="table-responsive bhs-table-wrap">
+        <table class="table table-sm table-hover bhs-table mb-0">
+          <thead><tr><th>Fecha Transacción Original</th><th>Fecha Transacción Ajustada</th><th>Hora de Transacción Original</th><th>Hora de Transacción Ajustada</th></tr></thead>
+          <tbody id="bhsRows"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</div>
+{% endblock %}
+
+{% block myjs %}
+{{ parent() }}
+<script>
+(function () {
+  'use strict';
+  var fileInput = document.getElementById('bhsFile');
+  var offsetInput = document.getElementById('bhsOffset');
+  var downloadButton = document.getElementById('bhsDownload');
+  var drop = document.getElementById('bhsDrop');
+  var selectedFile = null;
+  var requestId = 0;
+  var debounce;
+
+  function offsetText(value) {
+    var n = Number(value);
+    if (n === 0) return 'Sin cambio';
+    return Math.abs(n) + (Math.abs(n) === 1 ? ' hora ' : ' horas ') + (n < 0 ? 'atrás' : 'adelante');
+  }
+  function showAlert(message, type) {
+    var alert = document.getElementById('bhsAlert');
+    alert.className = 'alert alert-' + type;
+    alert.textContent = message;
+  }
+  function clearAlert() {
+    var alert = document.getElementById('bhsAlert');
+    alert.className = 'alert d-none';
+    alert.textContent = '';
+  }
+  function setFile(file) {
+    if (!file) return;
+    if (!/\.xlsx$/i.test(file.name)) {
+      selectedFile = null;
+      fileInput.value = '';
+      document.getElementById('bhsFileName').textContent = 'Ningún archivo seleccionado';
+      downloadButton.disabled = true;
+      document.getElementById('bhsPreviewSection').classList.add('d-none');
+      showAlert('Selecciona un archivo con extensión .xlsx.', 'warning');
+      return;
+    }
+    selectedFile = file;
+    document.getElementById('bhsFileName').textContent = file.name;
+    downloadButton.disabled = false;
+    clearAlert();
+    requestPreview();
+  }
+  function requestPreview() {
+    if (!selectedFile) return;
+    var current = ++requestId;
+    var form = new FormData();
+    form.append('report_file', selectedFile);
+    form.append('offset', offsetInput.value);
+    showAlert('Generando vista previa…', 'info');
+    fetch('/income/bank-hour-shift/preview', { method: 'POST', body: form, credentials: 'same-origin' })
+      .then(function (response) {
+        return response.json().then(function (body) {
+          if (!response.ok || body.status !== 'success') throw new Error(body.message || body.error || 'No se pudo generar la vista previa.');
+          return body;
+        });
+      })
+      .then(function (body) {
+        if (current !== requestId) return;
+        var tbody = document.getElementById('bhsRows');
+        tbody.textContent = '';
+        (body.preview || []).forEach(function (item) {
+          var row = document.createElement('tr');
+          [item.fecha_original, item.fecha_ajustada, item.hora_original, item.hora_ajustada].forEach(function (value) {
+            var cell = document.createElement('td');
+            cell.textContent = value == null ? '' : String(value);
+            row.appendChild(cell);
+          });
+          tbody.appendChild(row);
+        });
+        document.getElementById('bhsTotal').textContent = (body.total || 0) + ' registros';
+        document.getElementById('bhsPreviewSection').classList.remove('d-none');
+        showAlert('Vista previa actualizada: ' + offsetText(body.offset), 'success');
+      })
+      .catch(function (error) {
+        if (current !== requestId) return;
+        document.getElementById('bhsPreviewSection').classList.add('d-none');
+        showAlert(error.message || 'Ocurrió un error al leer el archivo.', 'danger');
+      });
+  }
+
+  offsetInput.addEventListener('input', function () {
+    document.getElementById('bhsOffsetLabel').textContent = offsetText(offsetInput.value);
+    if (selectedFile) {
+      window.clearTimeout(debounce);
+      debounce = window.setTimeout(requestPreview, 300);
+    }
+  });
+  fileInput.addEventListener('change', function () { setFile(fileInput.files && fileInput.files[0]); });
+  ['dragenter', 'dragover'].forEach(function (name) { drop.addEventListener(name, function (event) { event.preventDefault(); drop.classList.add('is-over'); }); });
+  ['dragleave', 'drop'].forEach(function (name) { drop.addEventListener(name, function (event) { event.preventDefault(); drop.classList.remove('is-over'); }); });
+  drop.addEventListener('drop', function (event) { var files = event.dataTransfer && event.dataTransfer.files; if (files && files[0]) setFile(files[0]); });
+  downloadButton.addEventListener('click', function () {
+    if (!selectedFile) return;
+    var form = new FormData();
+    form.append('report_file', selectedFile);
+    form.append('offset', offsetInput.value);
+    downloadButton.disabled = true;
+    downloadButton.setAttribute('aria-busy', 'true');
+    showAlert('Preparando archivo para descarga…', 'info');
+    fetch('/income/bank-hour-shift/download', { method: 'POST', body: form, credentials: 'same-origin' })
+      .then(function (response) {
+        if (!response.ok) return response.json().then(function (body) { throw new Error(body.message || body.error || 'No se pudo descargar el archivo.'); });
+        var disposition = response.headers.get('Content-Disposition') || '';
+        var match = disposition.match(/filename\*?=(?:UTF-8''|"?)([^";]+)/i);
+        return response.blob().then(function (blob) { return { blob: blob, name: match ? decodeURIComponent(match[1].replace(/"/g, '')) : 'banorte_ajustado.xlsx' }; });
+      })
+      .then(function (result) {
+        var url = URL.createObjectURL(result.blob);
+        var link = document.createElement('a');
+        link.href = url;
+        link.download = result.name;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(url);
+        showAlert('Archivo descargado correctamente.', 'success');
+      })
+      .catch(function (error) { showAlert(error.message || 'Ocurrió un error durante la descarga.', 'danger'); })
+      .finally(function () { downloadButton.disabled = !selectedFile; downloadButton.removeAttribute('aria-busy'); });
+  });
+})();
+</script>
+{% endblock %}

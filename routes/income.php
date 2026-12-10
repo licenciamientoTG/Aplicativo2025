@@ -4,6 +4,9 @@
 // Conciliación va bajo el permiso 14 (Ingresos > Reportes), sin permiso propio.
 return [
     group('income/', [
+        route('bank-hour-shift/', [Income::class, 'bank_hour_shift_page'], name: 'income.bank_hour_shift_page', methods: ['GET'], permission: 14),
+        route('bank-hour-shift/preview', [Income::class, 'bank_hour_shift_preview'], name: 'income.bank_hour_shift_preview', methods: ['POST'], permission: 14),
+        route('bank-hour-shift/download', [Income::class, 'bank_hour_shift_download'], name: 'income.bank_hour_shift_download', methods: ['POST'], permission: 14),
         // Pantalla del menú
         route('conciliation/', [Income::class, 'conciliation'], name: 'income.conciliation', methods: ['GET'], permission: 14),
         route('cash_reconciliation_papers', [Income::class, 'cash_reconciliation_papers'], name: 'income.cash_reconciliation_papers', methods: ['GET'], permission: 14),
