@@ -73,6 +73,13 @@ class Income{
                     if (is_string($value)) $target->setCellValueExplicit($col . $targetRow, $value, \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
                     else $target->setCellValue($col . $targetRow, $value);
                 }
+                if (($item['Fecha Transacción Original'] ?? null) !== ($item['Fecha Transacción'] ?? null)) {
+                    $target->getStyle('A' . $targetRow . ':N' . $targetRow)
+                        ->getFill()
+                        ->setFillType(\PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID)
+                        ->getStartColor()
+                        ->setARGB('FFFFF8E8');
+                }
             });
             $outName = 'Banorte_ajustado_' . ($offset >= 0 ? '+' : '') . $offset . 'h.xlsx';
             $outputPath = tempnam(sys_get_temp_dir(), 'banorte_out_');
