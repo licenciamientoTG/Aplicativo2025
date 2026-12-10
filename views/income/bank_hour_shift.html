@@ -5,54 +5,104 @@
 
 {% block content %}
 <style>
-  .bhs-wrap { max-width: 1100px; margin: 0 auto; }
-  .bhs-card { border: 0; border-radius: 16px; box-shadow: 0 8px 28px rgba(22, 42, 67, .08); }
-  .bhs-drop { border: 2px dashed #c5cfdb; border-radius: 12px; background: #f8fafc; transition: .15s ease; }
+  .bhs-wrap { max-width: 1000px; margin: 0 auto; }
+  .bhs-hero { max-width: 680px; margin: 0 auto 28px; }
+  .bhs-hero-icon { width: 52px; height: 52px; margin: 0 auto 14px; border-radius: 16px; display: grid; place-items: center; background: #fff0f1; color: #b21f2d; font-size: 1.3rem; }
+  .bhs-eyebrow { color: #a51d2a; font-size: .72rem; font-weight: 800; letter-spacing: .11em; text-transform: uppercase; }
+  .bhs-card { border: 1px solid #e8edf2; border-radius: 18px; box-shadow: 0 12px 32px rgba(22, 42, 67, .07); }
+  .bhs-section-title { display: flex; align-items: flex-start; gap: 12px; }
+  .bhs-step { width: 30px; height: 30px; flex: 0 0 30px; display: grid; place-items: center; border-radius: 50%; background: #f1f4f8; color: #475569; font-weight: 800; font-size: .8rem; }
+  .bhs-upload-card .card-body { padding: 24px; }
+  .bhs-drop { min-height: 104px; display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 18px 20px; border: 1.5px dashed #c5cfdb; border-radius: 14px; background: #f8fafc; transition: border-color .16s ease, background-color .16s ease; }
   .bhs-drop.is-over { border-color: #b21f2d; background: #fff5f5; }
-  .bhs-drop:focus-within { outline: 3px solid rgba(178,31,45,.2); }
-  .bhs-range { accent-color: #b21f2d; }
+  .bhs-drop:focus-within { outline: 3px solid rgba(178,31,45,.2); outline-offset: 2px; }
+  .bhs-file-icon { width: 44px; height: 44px; flex: 0 0 44px; display: grid; place-items: center; border-radius: 12px; background: #e9f7f0; color: #138555; font-size: 1.3rem; }
+  .bhs-file-meta { min-width: 0; flex: 1; }
+  #bhsFileName { overflow-wrap: anywhere; }
+  .bhs-adjust-card { border: 1px solid #f1c9cd; background: linear-gradient(180deg, #fff 0%, #fffafa 100%); }
+  .bhs-adjust-card .card-body { padding: clamp(22px, 4vw, 38px); }
+  .bhs-adjust-heading { text-align: center; }
+  .bhs-offset-display { width: fit-content; min-width: 190px; margin: 22px auto 14px; padding: 13px 28px; border: 1px solid #f3d0d3; border-radius: 16px; background: #fff3f4; text-align: center; }
+  .bhs-offset-number { display: block; color: #a51d2a; font-size: clamp(2rem, 5vw, 2.8rem); font-weight: 800; letter-spacing: -.04em; line-height: 1.05; font-variant-numeric: tabular-nums; }
+  .bhs-offset-phrase { display: block; margin-top: 5px; color: #6b3340; font-size: .95rem; font-weight: 600; }
+  .bhs-range { --bhs-progress: 46.67%; width: 100%; height: 48px; margin: 8px 0 2px; padding: 0; appearance: none; border: 0; background: transparent; cursor: ew-resize; touch-action: pan-y; }
+  .bhs-range::-webkit-slider-runnable-track { height: 9px; border-radius: 999px; background: linear-gradient(to right, #b21f2d 0 var(--bhs-progress), #dce2e9 var(--bhs-progress) 100%); }
+  .bhs-range::-webkit-slider-thumb { width: 25px; height: 25px; margin-top: -8px; appearance: none; border: 4px solid #fff; border-radius: 50%; background: #b21f2d; box-shadow: 0 1px 5px rgba(74, 21, 27, .32); }
+  .bhs-range::-moz-range-track { height: 9px; border-radius: 999px; background: #dce2e9; }
+  .bhs-range::-moz-range-progress { height: 9px; border-radius: 999px; background: #b21f2d; }
+  .bhs-range::-moz-range-thumb { width: 18px; height: 18px; border: 4px solid #fff; border-radius: 50%; background: #b21f2d; box-shadow: 0 1px 5px rgba(74, 21, 27, .32); }
+  .bhs-range:focus-visible { outline: 3px solid #7f1722; outline-offset: 5px; border-radius: 8px; }
+  .bhs-range-labels { display: flex; justify-content: space-between; align-items: center; gap: 12px; color: #64748b; font-size: .8rem; }
+  .bhs-range-labels .bhs-zero { padding: 3px 10px; border-radius: 999px; background: #f1f4f7; color: #475569; font-weight: 700; }
+  .bhs-adjust-hint { margin: 12px 0 0; color: #64748b; text-align: center; font-size: .84rem; }
+  .bhs-download-wrap { text-align: center; }
+  .bhs-download { min-height: 48px; padding: 11px 26px; border-radius: 12px; font-weight: 700; box-shadow: 0 5px 14px rgba(178,31,45,.16); }
+  .bhs-output-note { max-width: 690px; margin: 15px auto 0; color: #64748b; text-align: center; font-size: .84rem; line-height: 1.55; }
   .bhs-table-wrap { max-height: 480px; overflow: auto; }
   .bhs-table thead th { position: sticky; top: 0; z-index: 1; background: #f2f5f8; white-space: nowrap; }
   .bhs-table tbody tr.bhs-date-changed td { background-color: #fff8e8; }
   .bhs-table.table-hover tbody tr.bhs-date-changed:hover td { background-color: #fff1cd; }
   .bhs-table tbody tr.bhs-date-changed td:first-child { box-shadow: inset 3px 0 #e9c46a; }
   .bhs-badge { background: #fff0f0; color: #a51d2a; }
+  @media (max-width: 575.98px) {
+    .bhs-upload-card .card-body { padding: 18px; }
+    .bhs-drop { align-items: flex-start; flex-wrap: wrap; padding: 16px; }
+    .bhs-file-meta { flex-basis: calc(100% - 62px); }
+    .bhs-drop .btn { width: 100%; }
+    .bhs-range-labels { font-size: .72rem; }
+  }
 </style>
 
 <div class="bhs-wrap container-fluid pt-3 pb-4">
-  <div class="card bhs-card mb-4">
-    <div class="card-body p-4 p-lg-5">
-      <div class="d-flex align-items-start mb-4">
-        <span class="rounded-circle d-inline-flex align-items-center justify-content-center mr-3" style="width:48px;height:48px;background:#fff0f0;color:#b21f2d;font-size:1.25rem" aria-hidden="true"><i class="fas fa-clock"></i></span>
-        <div>
-          <h2 class="h4 mb-1">Ajusta el horario del reporte</h2>
-          <p class="text-muted mb-0">Carga un archivo Banorte XLSX, revisa el cambio y descarga el resultado.</p>
-        </div>
-      </div>
+  <header class="bhs-hero text-center">
+    <div class="bhs-hero-icon" aria-hidden="true"><i class="fas fa-clock"></i></div>
+    <div class="bhs-eyebrow mb-2">Conciliaciones bancarias · Banorte</div>
+    <h1 class="h3 font-weight-bold mb-2">Recorrer horario del reporte</h1>
+    <p class="text-muted mb-0">Carga tu archivo, elige el ajuste y revisa la fecha y hora antes de descargar.</p>
+  </header>
 
-      <div id="bhsDrop" class="bhs-drop p-4 text-center mb-4">
-        <i class="fas fa-file-excel text-success mb-2" style="font-size:2rem" aria-hidden="true"></i>
-        <p class="mb-2 font-weight-bold">Arrastra aquí tu archivo XLSX</p>
-        <p class="text-muted small mb-3">o selecciónalo desde tu equipo</p>
+  <section class="card bhs-card bhs-upload-card mb-4" aria-labelledby="bhsUploadTitle">
+    <div class="card-body">
+      <div class="bhs-section-title mb-3">
+        <span class="bhs-step" aria-hidden="true">1</span>
+        <div><h2 id="bhsUploadTitle" class="h6 font-weight-bold mb-1">Sube tu reporte Banorte</h2><p class="text-muted small mb-0">Archivo Excel en formato .xlsx</p></div>
+      </div>
+      <div id="bhsDrop" class="bhs-drop">
+        <span class="bhs-file-icon" aria-hidden="true"><i class="fas fa-file-excel"></i></span>
+        <div class="bhs-file-meta">
+          <div class="font-weight-bold">Arrastra el archivo aquí</div>
+          <div class="small text-muted">o selecciónalo desde tu equipo</div>
+          <div id="bhsFileName" class="small font-weight-bold mt-2" aria-live="polite">Ningún archivo seleccionado</div>
+          <div id="bhsFileHelp" class="small text-muted">Se acepta únicamente .xlsx</div>
+        </div>
         <label for="bhsFile" class="btn btn-outline-primary mb-0">Seleccionar archivo</label>
         <input id="bhsFile" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" class="sr-only" aria-describedby="bhsFileName bhsFileHelp">
-        <div id="bhsFileName" class="mt-3 font-weight-bold" aria-live="polite">Ningún archivo seleccionado</div>
-        <div id="bhsFileHelp" class="small text-muted">Formato permitido: .xlsx</div>
       </div>
-
-      <div class="row align-items-end">
-        <div class="col-lg-8 mb-3">
-          <label for="bhsOffset" class="font-weight-bold">Desplazamiento de hora</label>
-          <div class="d-flex justify-content-between small text-muted"><span>8 horas atrás</span><span>Sin cambio</span><span>8 horas adelante</span></div>
-          <input id="bhsOffset" class="custom-range bhs-range" type="range" min="-8" max="8" step="1" value="-1" aria-describedby="bhsOffsetHelp">
-          <div id="bhsOffsetHelp" class="small text-muted">Seleccionado: <strong id="bhsOffsetLabel">1 hora atrás</strong></div>
-        </div>
-        <div class="col-lg-4 mb-3 text-lg-right">
-          <button id="bhsDownload" type="button" class="btn btn-danger" disabled><i class="fas fa-download mr-1" aria-hidden="true"></i>Descargar XLSX ajustado</button>
-        </div>
-      </div>
-      <p class="small text-muted mb-0"><i class="fas fa-info-circle mr-1" aria-hidden="true"></i>La descarga incluye Afiliación, Nombre de Afiliación, Moneda, Estatus de Transacción, Tipo transaccion, Número de Control, Monto de Transacción Signo, Fecha Transacción, Código Autorización, Referencia, Fecha Aplicación y Hora de Transacción, más Fecha Transacción Original y Hora de Transacción Original. Fecha Aplicación permanece sin cambio.</p>
     </div>
+  </section>
+
+  <section class="card bhs-card bhs-adjust-card mb-4" aria-labelledby="bhsAdjustTitle">
+    <div class="card-body">
+      <div class="bhs-adjust-heading">
+        <div class="bhs-section-title justify-content-center mb-1">
+          <span class="bhs-step" aria-hidden="true">2</span>
+          <div class="text-left"><h2 id="bhsAdjustTitle" class="h5 font-weight-bold mb-1">¿Cuánto quieres recorrer la hora?</h2><p class="text-muted small mb-0">La fecha también se ajustará cuando el cambio cruce medianoche.</p></div>
+        </div>
+        <div class="bhs-offset-display" aria-live="polite">
+          <span id="bhsOffsetValue" class="bhs-offset-number">−1 h</span>
+          <span id="bhsOffsetLabel" class="bhs-offset-phrase">1 hora atrás</span>
+        </div>
+      </div>
+      <label for="bhsOffset" class="sr-only">Desplazamiento de hora</label>
+      <input id="bhsOffset" class="bhs-range" type="range" min="-8" max="8" step="1" value="-1" aria-valuetext="1 hora atrás">
+      <div class="bhs-range-labels" aria-hidden="true"><span>8 horas atrás</span><span class="bhs-zero">Sin cambio</span><span>8 horas adelante</span></div>
+      <p class="bhs-adjust-hint">Usa el control deslizante o las flechas del teclado para ajustar en intervalos de una hora.</p>
+    </div>
+  </section>
+
+  <div class="bhs-download-wrap mb-4">
+    <button id="bhsDownload" type="button" class="btn btn-danger bhs-download" disabled><i class="fas fa-download mr-2" aria-hidden="true"></i>Descargar XLSX ajustado</button>
+    <p class="bhs-output-note mb-0"><i class="fas fa-info-circle mr-1" aria-hidden="true"></i>La descarga conserva los campos seleccionados y la fecha y hora originales. Las filas con cambio de fecha se resaltan; Fecha Aplicación permanece sin cambio.</p>
   </div>
 
   <div id="bhsAlert" class="alert d-none" role="alert" aria-live="polite"></div>
@@ -96,6 +146,18 @@
     var suffix = n < 0 ? '_atrasada' : (n > 0 ? '_Adelantada' : '');
     document.getElementById('bhsAdjustedDateHeader').textContent = 'Fecha Transacción' + suffix;
     document.getElementById('bhsAdjustedTimeHeader').textContent = 'Hora de Transacción' + suffix;
+  }
+  function updateOffsetDisplay(value) {
+    var n = Number(value);
+    var amount = document.getElementById('bhsOffsetValue');
+    amount.textContent = n > 0 ? '+' + n + ' h' : (n < 0 ? '−' + Math.abs(n) + ' h' : '0 h');
+    document.getElementById('bhsOffsetLabel').textContent = offsetText(value);
+    offsetInput.setAttribute('aria-valuetext', offsetText(value));
+    var min = Number(offsetInput.min);
+    var max = Number(offsetInput.max);
+    var progress = max > min ? ((n - min) / (max - min)) * 100 : 0;
+    offsetInput.style.setProperty('--bhs-progress', progress + '%');
+    updateAdjustedHeaders(value);
   }
   function showAlert(message, type) {
     var alert = document.getElementById('bhsAlert');
@@ -167,14 +229,13 @@
   }
 
   offsetInput.addEventListener('input', function () {
-    document.getElementById('bhsOffsetLabel').textContent = offsetText(offsetInput.value);
-    updateAdjustedHeaders(offsetInput.value);
+    updateOffsetDisplay(offsetInput.value);
     if (selectedFile) {
       window.clearTimeout(debounce);
       debounce = window.setTimeout(requestPreview, 300);
     }
   });
-  updateAdjustedHeaders(offsetInput.value);
+  updateOffsetDisplay(offsetInput.value);
   fileInput.addEventListener('change', function () { setFile(fileInput.files && fileInput.files[0]); });
   ['dragenter', 'dragover'].forEach(function (name) { drop.addEventListener(name, function (event) { event.preventDefault(); drop.classList.add('is-over'); }); });
   ['dragleave', 'drop'].forEach(function (name) { drop.addEventListener(name, function (event) { event.preventDefault(); drop.classList.remove('is-over'); }); });
