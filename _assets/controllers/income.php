@@ -56,7 +56,6 @@ class Income{
         try {
             [$book, $tempPath, $columns, $offset] = $this->bankHourShiftLoad();
             $source = $book->getActiveSheet();
-            $rows = $this->bankHourShiftRows($source, $columns, $offset);
             $headers = ['Afiliación','Nombre de Afiliación','Moneda','Estatus de Transacción','Tipo transaccion','Número de Control','Monto de Transacción Signo','Fecha Transacción','Código Autorización','Referencia','Fecha Aplicación','Hora de Transacción','Fecha Transacción Original','Hora de Transacción Original'];
             $out = new Spreadsheet();
             $target = $out->getActiveSheet();
@@ -66,16 +65,15 @@ class Income{
                 $target->setCellValue($col . '1', $label);
                 $target->getStyle($col . '1')->getFont()->setBold(true);
             }
-            $targetRow = 2;
-            foreach ($rows['output'] as $item) {
+            $rows = $this->bankHourShiftRows($source, $columns, $offset, static function (array $item, int $index) use ($target, $headers): void {
+                $targetRow = $index + 1;
                 foreach ($headers as $i => $label) {
                     $col = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($i + 1);
                     $value = $item[$label] ?? null;
                     if (is_string($value)) $target->setCellValueExplicit($col . $targetRow, $value, \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
                     else $target->setCellValue($col . $targetRow, $value);
                 }
-                $targetRow++;
-            }
+            });
             $outName = 'Banorte_ajustado_' . ($offset >= 0 ? '+' : '') . $offset . 'h.xlsx';
             $outputPath = tempnam(sys_get_temp_dir(), 'banorte_out_');
             if ($outputPath === false) throw new \RuntimeException('No se pudo preparar el archivo de salida.');
@@ -164,10 +162,10 @@ class Income{
     }
 
     /** Convierte fechas/horas Excel o texto a valores normalizados y genera preview/salida. */
-    private function bankHourShiftRows($sheet, array $columns, int $offset): array {
+    private function bankHourShiftRows($sheet, array $columns, int $offset, ?callable $onRow = null): array {
         $labels = ['Afiliación','Nombre de Afiliación','Moneda','Estatus de Transacción','Tipo transaccion','Número de Control','Monto de Transacción Signo','Fecha Transacción','Código Autorización','Referencia','Fecha Aplicación','Hora de Transacción'];
         $dateCol = $columns['Fecha Transacción']; $timeCol = $columns['Hora de Transacción']; $start = $columns['_headerRow'] + 1;
-        $output = []; $preview = []; $total = 0;
+        $preview = []; $total = 0;
         for ($r = $start; $r <= $sheet->getHighestRow(); $r++) {
             $sourceRow = [];
             foreach ($labels as $label) $sourceRow[$label] = $sheet->getCell($columns[$label] . $r)->getValue();
@@ -193,11 +191,12 @@ class Income{
             $sourceRow['Hora de Transacción Original'] = $horaOriginal;
             $sourceRow['Fecha Transacción'] = $fechaAjustada;
             $sourceRow['Hora de Transacción'] = $horaAjustada;
-            $output[] = $sourceRow; $total++;
+            $total++;
+            if ($onRow !== null) $onRow($sourceRow, $total);
             if (count($preview) < 20) $preview[] = ['fecha_original'=>$fechaOriginal, 'hora_original'=>$horaOriginal, 'fecha_ajustada'=>$fechaAjustada, 'hora_ajustada'=>$horaAjustada];
         }
         if ($total === 0) throw new \InvalidArgumentException('El archivo no contiene transacciones para ajustar.');
-        return ['total'=>$total, 'preview'=>$preview, 'output'=>$output];
+        return ['total'=>$total, 'preview'=>$preview];
     }
 
     /**
