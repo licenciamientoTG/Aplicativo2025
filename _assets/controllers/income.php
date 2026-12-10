@@ -85,6 +85,11 @@ class Income{
                         ->setARGB('FFFFF8E8');
                 }
             });
+            $target->getStyle('M1:N' . $target->getHighestRow())
+                ->getFill()
+                ->setFillType(\PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID)
+                ->getStartColor()
+                ->setARGB('FFFFF2CC');
             $originalBase = pathinfo(basename((string)($_FILES['report_file']['name'] ?? 'reporte_banorte.xlsx')), PATHINFO_FILENAME);
             $safeOriginalBase = trim((string)preg_replace('/[^A-Za-z0-9._-]+/', '_', $originalBase), '._-');
             if ($safeOriginalBase === '') $safeOriginalBase = 'reporte_banorte';

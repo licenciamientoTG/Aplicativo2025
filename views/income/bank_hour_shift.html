@@ -40,6 +40,7 @@
   .bhs-output-note { max-width: 690px; margin: 15px auto 0; color: #64748b; text-align: center; font-size: .84rem; line-height: 1.55; }
   .bhs-table-wrap { max-height: 480px; overflow: auto; }
   .bhs-table thead th { position: sticky; top: 0; z-index: 1; background: #f2f5f8; white-space: nowrap; }
+  .bhs-table .bhs-original-col { background-color: #fff2cc !important; }
   .bhs-table tbody tr.bhs-date-changed td { background-color: #fff8e8; }
   .bhs-table.table-hover tbody tr.bhs-date-changed:hover td { background-color: #fff1cd; }
   .bhs-table tbody tr.bhs-date-changed td:first-child { box-shadow: inset 3px 0 #e9c46a; }
@@ -210,8 +211,9 @@
             row.classList.add('bhs-date-changed');
             row.title = 'La fecha de transacción cambió al recorrer la hora';
           }
-          [item.fecha_original, item.fecha_ajustada, item.hora_original, item.hora_ajustada].forEach(function (value) {
+          [item.fecha_original, item.fecha_ajustada, item.hora_original, item.hora_ajustada].forEach(function (value, index) {
             var cell = document.createElement('td');
+            if (index === 0 || index === 2) cell.classList.add('bhs-original-col');
             cell.textContent = value == null ? '' : String(value);
             row.appendChild(cell);
           });
