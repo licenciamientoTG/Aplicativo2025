@@ -64,7 +64,7 @@
       </div>
       <div class="table-responsive bhs-table-wrap">
         <table class="table table-sm table-hover bhs-table mb-0">
-          <thead><tr><th>Fecha Transacción Original</th><th>Fecha Transacción Ajustada</th><th>Hora de Transacción Original</th><th>Hora de Transacción Ajustada</th></tr></thead>
+          <thead><tr><th>Fecha Transacción Original</th><th id="bhsAdjustedDateHeader">Fecha Transacción_atrasada</th><th>Hora de Transacción Original</th><th id="bhsAdjustedTimeHeader">Hora de Transacción_atrasada</th></tr></thead>
           <tbody id="bhsRows"></tbody>
         </table>
       </div>
@@ -90,6 +90,12 @@
     var n = Number(value);
     if (n === 0) return 'Sin cambio';
     return Math.abs(n) + (Math.abs(n) === 1 ? ' hora ' : ' horas ') + (n < 0 ? 'atrás' : 'adelante');
+  }
+  function updateAdjustedHeaders(value) {
+    var n = Number(value);
+    var suffix = n < 0 ? '_atrasada' : (n > 0 ? '_Adelantada' : '');
+    document.getElementById('bhsAdjustedDateHeader').textContent = 'Fecha Transacción' + suffix;
+    document.getElementById('bhsAdjustedTimeHeader').textContent = 'Hora de Transacción' + suffix;
   }
   function showAlert(message, type) {
     var alert = document.getElementById('bhsAlert');
@@ -162,11 +168,13 @@
 
   offsetInput.addEventListener('input', function () {
     document.getElementById('bhsOffsetLabel').textContent = offsetText(offsetInput.value);
+    updateAdjustedHeaders(offsetInput.value);
     if (selectedFile) {
       window.clearTimeout(debounce);
       debounce = window.setTimeout(requestPreview, 300);
     }
   });
+  updateAdjustedHeaders(offsetInput.value);
   fileInput.addEventListener('change', function () { setFile(fileInput.files && fileInput.files[0]); });
   ['dragenter', 'dragover'].forEach(function (name) { drop.addEventListener(name, function (event) { event.preventDefault(); drop.classList.add('is-over'); }); });
   ['dragleave', 'drop'].forEach(function (name) { drop.addEventListener(name, function (event) { event.preventDefault(); drop.classList.remove('is-over'); }); });

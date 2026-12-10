@@ -56,7 +56,10 @@ class Income{
         try {
             [$book, $tempPath, $columns, $offset] = $this->bankHourShiftLoad();
             $source = $book->getActiveSheet();
-            $headers = ['Afiliación','Nombre de Afiliación','Moneda','Estatus de Transacción','Tipo transaccion','Número de Control','Monto de Transacción Signo','Fecha Transacción','Código Autorización','Referencia','Fecha Aplicación','Hora de Transacción','Fecha Transacción Original','Hora de Transacción Original'];
+            $adjustedSuffix = $this->bankHourShiftSuffix($offset);
+            $dateAdjustedHeader = 'Fecha Transacción' . $adjustedSuffix;
+            $timeAdjustedHeader = 'Hora de Transacción' . $adjustedSuffix;
+            $headers = ['Afiliación','Nombre de Afiliación','Moneda','Estatus de Transacción','Tipo transaccion','Número de Control','Monto de Transacción Signo',$dateAdjustedHeader,'Código Autorización','Referencia','Fecha Aplicación',$timeAdjustedHeader,'Fecha Transacción Original','Hora de Transacción Original'];
             $out = new Spreadsheet();
             $target = $out->getActiveSheet();
             $target->setTitle('Banorte');
@@ -65,11 +68,12 @@ class Income{
                 $target->setCellValue($col . '1', $label);
                 $target->getStyle($col . '1')->getFont()->setBold(true);
             }
-            $rows = $this->bankHourShiftRows($source, $columns, $offset, static function (array $item, int $index) use ($target, $headers): void {
+            $rows = $this->bankHourShiftRows($source, $columns, $offset, static function (array $item, int $index) use ($target, $headers, $dateAdjustedHeader, $timeAdjustedHeader): void {
                 $targetRow = $index + 1;
                 foreach ($headers as $i => $label) {
                     $col = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($i + 1);
-                    $value = $item[$label] ?? null;
+                    $valueLabel = $label === $dateAdjustedHeader ? 'Fecha Transacción' : ($label === $timeAdjustedHeader ? 'Hora de Transacción' : $label);
+                    $value = $item[$valueLabel] ?? null;
                     if (is_string($value)) $target->setCellValueExplicit($col . $targetRow, $value, \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
                     else $target->setCellValue($col . $targetRow, $value);
                 }
@@ -81,7 +85,10 @@ class Income{
                         ->setARGB('FFFFF8E8');
                 }
             });
-            $outName = 'Banorte_ajustado_' . ($offset >= 0 ? '+' : '') . $offset . 'h.xlsx';
+            $originalBase = pathinfo(basename((string)($_FILES['report_file']['name'] ?? 'reporte_banorte.xlsx')), PATHINFO_FILENAME);
+            $safeOriginalBase = trim((string)preg_replace('/[^A-Za-z0-9._-]+/', '_', $originalBase), '._-');
+            if ($safeOriginalBase === '') $safeOriginalBase = 'reporte_banorte';
+            $outName = 'Banorte_ajustado_' . ($offset >= 0 ? '+' : '') . $offset . 'h_' . $safeOriginalBase . '.xlsx';
             $outputPath = tempnam(sys_get_temp_dir(), 'banorte_out_');
             if ($outputPath === false) throw new \RuntimeException('No se pudo preparar el archivo de salida.');
             if (!@unlink($outputPath)) throw new \RuntimeException('No se pudo preparar el archivo de salida.');
@@ -159,7 +166,13 @@ class Income{
         $labels = ['Afiliación','Nombre de Afiliación','Moneda','Estatus de Transacción','Tipo transaccion','Número de Control','Monto de Transacción Signo','Fecha Transacción','Código Autorización','Referencia','Fecha Aplicación','Hora de Transacción'];
         $map = [];
         foreach ($labels as $label) $map[$this->bankHourShiftNormalize($label)] = $label;
+        foreach (['Fecha Transacción_atrasada', 'Fecha Transacción_Adelantada'] as $alias) $map[$this->bankHourShiftNormalize($alias)] = 'Fecha Transacción';
+        foreach (['Hora de Transacción_atrasada', 'Hora de Transacción_Adelantada'] as $alias) $map[$this->bankHourShiftNormalize($alias)] = 'Hora de Transacción';
         return $map;
+    }
+
+    private function bankHourShiftSuffix(int $offset): string {
+        return $offset < 0 ? '_atrasada' : ($offset > 0 ? '_Adelantada' : '');
     }
 
     private function bankHourShiftNormalize(string $value): string {
