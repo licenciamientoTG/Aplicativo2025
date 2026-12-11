@@ -11176,17 +11176,18 @@ public function stamped_invoices_detail(): void
                     $tesDiferidoOrigIds[] = (int)$did;
                 }
             }
+            $mesTesDiferido = substr((string)($data['fecha_deposito'] ?? ''), 0, 7);
             $isTesDiferidoPilot = trim($data['afiliacion'] ?? '') === '9990624'
-                && substr((string)($data['fecha_operativa'] ?? ''), 0, 7) === '2026-10'
-                && substr((string)($data['fecha_deposito'] ?? ''), 0, 7) === '2026-10';
+                && preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $mesTesDiferido)
+                && substr((string)($data['fecha_operativa'] ?? ''), 0, 7) === $mesTesDiferido;
             if ($usesTesDiferido && !$isTesDiferidoPilot) {
-                throw new Exception('El diferido TES solo está habilitado para la afiliación 9990624 en octubre de 2026.');
+                throw new Exception('El diferido TES solo está habilitado para la afiliación 9990624 y fechas del mismo mes.');
             }
             if ($isTesDiferidoPilot) {
                 $this->v3_ensure_diferido_tes_table($conn);
-                $this->v3_assert_mes_abierto($conn, (int)$data['estacion_id'], (int)$data['entidad_id'], '9990624', '2026-10');
+                $this->v3_assert_mes_abierto($conn, (int)$data['estacion_id'], (int)$data['entidad_id'], '9990624', $mesTesDiferido);
                 $tesDiferidoOrigIds = $this->v3_validate_diferido_tes_group($conn, $tesDiferidoOrigIds, $tesDiferidoDestIds,
-                    (int)$data['estacion_id'], (int)$data['entidad_id'], $data['tes_rows']);
+                    (int)$data['estacion_id'], (int)$data['entidad_id'], $data['tes_rows'], $mesTesDiferido);
             }
 
             $total_cg  = (float)$data['total_cg'];
@@ -12634,7 +12635,7 @@ public function stamped_invoices_detail(): void
         if ($s->fetchColumn()) throw new Exception('El mes ya está cerrado.');
     }
 
-    private function v3_validate_diferido_tes_group(PDO $conn, array $origIds, array $destIds, int $sid, int $eid, array $tesRows): array {
+    private function v3_validate_diferido_tes_group(PDO $conn, array $origIds, array $destIds, int $sid, int $eid, array $tesRows, string $mes): array {
         if (count($origIds) !== count(array_unique(array_map('intval', $origIds))) || count($destIds) !== count(array_unique(array_map('intval', $destIds)))) throw new Exception('IDs de diferido TES duplicados.');
         $origIds = array_values(array_unique(array_filter(array_map('intval', $origIds))));
         $submittedOrigIds = $origIds;
@@ -12654,9 +12655,9 @@ public function stamped_invoices_detail(): void
         if ($sourceRefs) {
             $ph = implode(',', array_fill(0, count($sourceRefs), '?'));
             $active = $conn->prepare("SELECT id, referencia, monto_diferido, fecha_origen FROM CV3_DiferidoTES WITH (UPDLOCK,HOLDLOCK)
-                WHERE estacion_id=? AND entidad_id=? AND afiliacion='9990624' AND mes='2026-10'
+                WHERE estacion_id=? AND entidad_id=? AND afiliacion='9990624' AND mes=?
                   AND estado<>'CANCELADO' AND referencia IN ($ph)");
-            $active->execute(array_merge([$sid, $eid], $sourceRefs));
+            $active->execute(array_merge([$sid, $eid, $mes], $sourceRefs));
             $activeByRef = [];
             foreach ($active->fetchAll(PDO::FETCH_ASSOC) as $split) $activeByRef[trim((string)$split['referencia'])][] = $split;
 
@@ -12668,11 +12669,11 @@ public function stamped_invoices_detail(): void
 
                 if (!preg_match('/^mb_(\d+)$/', $ref, $m)) throw new Exception('Referencia TES origen inválida.');
                 $source = $conn->prepare("SELECT TOP 1 abono, fecha FROM [TG].[dbo].[movimientos_bancarios]
-                    WHERE banco='BANKAOOL' AND id=? AND abono>0 AND YEAR(fecha)=2026 AND MONTH(fecha)=10
-                      AND UPPER(descripcion) LIKE '%9990624%'
+                    WHERE banco='BANKAOOL' AND id=? AND abono>0 AND YEAR(fecha)=? AND MONTH(fecha)=?
                       AND (UPPER(LTRIM(descripcion)) LIKE 'DEBITO%' OR UPPER(LTRIM(descripcion)) LIKE 'CREDITO%'
-                        OR UPPER(LTRIM(descripcion)) LIKE 'AMEX%' OR UPPER(LTRIM(descripcion)) LIKE 'INTERNAC%')");
-                $source->execute([(int)$m[1]]);
+                        OR UPPER(LTRIM(descripcion)) LIKE 'AMEX%' OR UPPER(LTRIM(descripcion)) LIKE 'INTERNAC%'
+                        OR UPPER(LTRIM(descripcion)) LIKE 'ABONO POR SPEI%')");
+                $source->execute([(int)$m[1], (int)substr($mes, 0, 4), (int)substr($mes, 5, 2)]);
                 $movement = $source->fetch(PDO::FETCH_ASSOC);
                 if (!$movement) throw new Exception('No se encontró el movimiento TES origen.');
                 $movementDate = $movement['fecha'] instanceof DateTime ? $movement['fecha']->format('Y-m-d') : substr((string)$movement['fecha'], 0, 10);
@@ -12699,7 +12700,7 @@ public function stamped_invoices_detail(): void
             $rows = $s->fetchAll(PDO::FETCH_ASSOC);
             if (count($rows) !== count($ids)) throw new Exception('Diferido TES no encontrado.');
             foreach ($rows as $r) {
-                if ((int)$r['estacion_id'] !== $sid || (int)$r['entidad_id'] !== $eid || $r['afiliacion'] !== '9990624' || $r['mes'] !== '2026-10' || $r['estado'] === 'CANCELADO') throw new Exception('Diferido TES no disponible para esta conciliación.');
+                if ((int)$r['estacion_id'] !== $sid || (int)$r['entidad_id'] !== $eid || $r['afiliacion'] !== '9990624' || $r['mes'] !== $mes || $r['estado'] === 'CANCELADO') throw new Exception('Diferido TES no disponible para esta conciliación.');
                 if ($kind === 'origen' && !empty($r['conciliacion_id_orig'])) throw new Exception('El saldo origen ya fue conciliado.');
                 if ($kind === 'destino' && !empty($r['conciliacion_id_dest'])) throw new Exception('El fake destino ya fue conciliado.');
                 if ($kind === 'origen') {
@@ -12737,10 +12738,11 @@ public function stamped_invoices_detail(): void
     public function get_diferidos_tes_v3(): void {
         ob_clean(); header('Content-Type: application/json');
         $sid=(int)($_GET['estacion_id']??0); $eid=(int)($_GET['entidad_id']??0);
-        if (!$sid || !$eid || trim($_GET['afiliacion']??'')!=='9990624' || (int)($_GET['year']??0)!==2026 || (int)($_GET['month']??0)!==10) { echo json_encode(['status'=>'error','message'=>'El piloto solo está habilitado para afiliación 9990624 en octubre de 2026']); exit; }
+        $year=(int)($_GET['year']??0); $month=(int)($_GET['month']??0); $mes=sprintf('%04d-%02d',$year,$month);
+        if (!$sid || !$eid || trim($_GET['afiliacion']??'')!=='9990624' || $year<2000 || $month<1 || $month>12) { echo json_encode(['status'=>'error','message'=>'Parámetros inválidos para diferidos TES']); exit; }
         try { $c=$this->v3_conn(); $this->v3_ensure_diferido_tes_table($c);
-            $s=$c->prepare("SELECT id, referencia AS tes_ref, CONVERT(VARCHAR(10),fecha_origen,23) fecha_origen, CONVERT(VARCHAR(10),fecha_destino,23) fecha_destino, monto_corte, monto_diferido, concepto, descripcion, estado, conciliacion_id_orig, conciliacion_id_dest FROM CV3_DiferidoTES WHERE estacion_id=? AND entidad_id=? AND afiliacion='9990624' AND mes='2026-10' AND estado<>'CANCELADO' ORDER BY fecha_origen,id");
-            $s->execute([$sid,$eid]); $rows=$s->fetchAll(PDO::FETCH_ASSOC); foreach($rows as &$r){$r['id']=(int)$r['id'];$r['monto_corte']=(float)$r['monto_corte'];$r['monto_diferido']=(float)$r['monto_diferido'];} unset($r);
+            $s=$c->prepare("SELECT id, referencia AS tes_ref, CONVERT(VARCHAR(10),fecha_origen,23) fecha_origen, CONVERT(VARCHAR(10),fecha_destino,23) fecha_destino, monto_corte, monto_diferido, concepto, descripcion, estado, conciliacion_id_orig, conciliacion_id_dest FROM CV3_DiferidoTES WHERE estacion_id=? AND entidad_id=? AND afiliacion='9990624' AND mes=? AND estado<>'CANCELADO' ORDER BY fecha_origen,id");
+            $s->execute([$sid,$eid,$mes]); $rows=$s->fetchAll(PDO::FETCH_ASSOC); foreach($rows as &$r){$r['id']=(int)$r['id'];$r['monto_corte']=(float)$r['monto_corte'];$r['monto_diferido']=(float)$r['monto_diferido'];} unset($r);
             echo json_encode(['status'=>'success','fakes'=>$rows,'en_diferido'=>$rows]);
         } catch(Exception $e){echo json_encode(['status'=>'error','message'=>$e->getMessage()]);} exit;
     }
@@ -12750,22 +12752,26 @@ public function stamped_invoices_detail(): void
         ob_clean(); header('Content-Type: application/json'); $d=json_decode(file_get_contents('php://input'),true)??[];
         $sid=(int)($d['estacion_id']??0);$eid=(int)($d['entity_id']??$d['entidad_id']??0);
         $afil=trim((string)($d['afiliacion']??''));$fo=trim((string)($d['fecha_origen']??''));$fd=trim((string)($d['fecha_destino']??''));$amt=round((float)($d['monto_diferido']??0),2);
+        $mes=trim((string)($d['mes']??substr($fo,0,7)));
         $isBatch=array_key_exists('tes_refs',$d);
         $refs=$isBatch?$d['tes_refs']:[$d['tes_ref']??$d['referencia']??$d['ref']??''];
-        if(!$sid||$eid!==14||$afil!=='9990624'||!is_array($refs)||!$refs||$amt<=0||(($d['mes']??($isBatch?'':'2026-10'))!=='2026-10')||!preg_match('/^2026-10-\d{2}$/',$fo)||!preg_match('/^2026-10-\d{2}$/',$fd)||!checkdate((int)substr($fo,5,2),(int)substr($fo,8,2),(int)substr($fo,0,4))||!checkdate((int)substr($fd,5,2),(int)substr($fd,8,2),(int)substr($fd,0,4))){echo json_encode(['status'=>'error','message'=>'Datos inválidos: solo se permiten referencias mb_<id>, afiliación 9990624 y fechas de octubre de 2026 con monto positivo']);exit;}
+        $validMes=(bool)preg_match('/^\d{4}-(0[1-9]|1[0-2])$/',$mes);
+        $validFo=(bool)preg_match('/^\d{4}-\d{2}-\d{2}$/',$fo)&&checkdate((int)substr($fo,5,2),(int)substr($fo,8,2),(int)substr($fo,0,4));
+        $validFd=(bool)preg_match('/^\d{4}-\d{2}-\d{2}$/',$fd)&&checkdate((int)substr($fd,5,2),(int)substr($fd,8,2),(int)substr($fd,0,4));
+        if(!$sid||$eid!==14||$afil!=='9990624'||!is_array($refs)||!$refs||$amt<=0||!$validMes||!$validFo||!$validFd||substr($fo,0,7)!==$mes||substr($fd,0,7)!==$mes){echo json_encode(['status'=>'error','message'=>'Datos inválidos: se requieren referencias mb_<id>, afiliación 9990624, fechas válidas del mismo mes y monto positivo']);exit;}
         $refs=array_map(static fn($ref)=>trim((string)$ref),$refs);
         if(count($refs)!==count(array_unique($refs))){echo json_encode(['status'=>'error','message'=>'Referencias TES duplicadas.']);exit;}
         foreach($refs as $ref){if(!preg_match('/^mb_(\d+)$/',$ref)){echo json_encode(['status'=>'error','message'=>'Referencia TES inválida.']);exit;}}
-        try{$c=$this->v3_conn();$this->v3_ensure_diferido_tes_table($c);$c->beginTransaction();$this->v3_assert_mes_abierto($c,$sid,$eid,$afil,'2026-10');
+        try{$c=$this->v3_conn();$this->v3_ensure_diferido_tes_table($c);$c->beginTransaction();$this->v3_assert_mes_abierto($c,$sid,$eid,$afil,$mes);
             $afilCheck=$c->prepare("SELECT TOP 1 estacion_id FROM Tesoreria_afil WHERE entidad_id=14 AND afiliacion='9990624' AND estacion_id=?");$afilCheck->execute([$sid]);if(!$afilCheck->fetchColumn())throw new Exception('La afiliación piloto no pertenece a la estación seleccionada.');
             $sources=[];$availableCents=0;
-            $src=$c->prepare("SELECT TOP 1 id, abono AS Depositos, fecha AS Fecha, descripcion AS Descripcion FROM [TG].[dbo].[movimientos_bancarios] WITH (UPDLOCK,HOLDLOCK) WHERE banco='BANKAOOL' AND id=? AND abono>0 AND YEAR(fecha)=2026 AND MONTH(fecha)=10 AND UPPER(descripcion) LIKE '%9990624%' AND (UPPER(LTRIM(descripcion)) LIKE 'DEBITO%' OR UPPER(LTRIM(descripcion)) LIKE 'CREDITO%' OR UPPER(LTRIM(descripcion)) LIKE 'AMEX%' OR UPPER(LTRIM(descripcion)) LIKE 'INTERNAC%')");
+            $src=$c->prepare("SELECT TOP 1 id, abono AS Depositos, fecha AS Fecha, descripcion AS Descripcion FROM [TG].[dbo].[movimientos_bancarios] WITH (UPDLOCK,HOLDLOCK) WHERE banco='BANKAOOL' AND id=? AND abono>0 AND YEAR(fecha)=? AND MONTH(fecha)=? AND (UPPER(LTRIM(descripcion)) LIKE 'DEBITO%' OR UPPER(LTRIM(descripcion)) LIKE 'CREDITO%' OR UPPER(LTRIM(descripcion)) LIKE 'AMEX%' OR UPPER(LTRIM(descripcion)) LIKE 'INTERNAC%' OR UPPER(LTRIM(descripcion)) LIKE 'ABONO POR SPEI%')");
             $already=$c->prepare("SELECT TOP 1 D.id FROM Conciliacion_V3_Detalles D WITH (UPDLOCK,HOLDLOCK)
                 INNER JOIN Conciliacion_V3_Grupos G WITH (UPDLOCK,HOLDLOCK) ON G.id=D.grupo_id
                 WHERE D.origen='TES' AND D.referencia_externa=? AND G.estacion_id=? AND G.entidad_id=? AND G.afiliacion='9990624'");
             $sum=$c->prepare("SELECT ISNULL(SUM(monto_diferido),0) FROM CV3_DiferidoTES WITH (UPDLOCK,HOLDLOCK) WHERE estacion_id=? AND entidad_id=? AND afiliacion=? AND referencia=? AND estado<>'CANCELADO'");
             foreach($refs as $ref){
-                preg_match('/^mb_(\d+)$/',$ref,$refMatch);$src->execute([(int)$refMatch[1]]);$source=$src->fetch(PDO::FETCH_ASSOC);
+                preg_match('/^mb_(\d+)$/',$ref,$refMatch);$src->execute([(int)$refMatch[1],(int)substr($mes,0,4),(int)substr($mes,5,2)]);$source=$src->fetch(PDO::FETCH_ASSOC);
                 if(!$source)throw new Exception('No se encontró el depósito origen para la referencia '.$ref.' en Tesorería.');
                 $cutCents=(int)round((float)$source['Depositos']*100);$sourceDate=$source['Fecha'] instanceof DateTime?$source['Fecha']->format('Y-m-d'):substr((string)$source['Fecha'],0,10);
                 if($fo!==$sourceDate)throw new Exception('La fecha origen no coincide con Tesorería para '.$ref.'.');
@@ -12775,8 +12781,8 @@ public function stamped_invoices_detail(): void
                 $sources[]=['ref'=>$ref,'source'=>$source,'cut_cents'=>$cutCents,'used_cents'=>$usedCents,'remaining_cents'=>$remainingCents];$availableCents+=$remainingCents;
             }
             $amountCents=(int)round($amt*100);if($amountCents>$availableCents)throw new Exception('El monto diferido supera el saldo disponible agregado de los depósitos.');
-            $ins=$c->prepare("INSERT INTO CV3_DiferidoTES(estacion_id,entidad_id,afiliacion,referencia,fecha_origen,fecha_destino,mes,monto_corte,monto_diferido,concepto,descripcion) VALUES(?,?,?,?,?,?, '2026-10',?,?,?,?)");$inserted=[];$leftCents=$amountCents;
-            foreach($sources as $item){if($leftCents<=0)break;$consumeCents=min($leftCents,$item['remaining_cents']);if($consumeCents<=0)continue;$source=$item['source'];$concept=trim((string)($source['Descripcion']??''))?:trim((string)($d['concepto']??''));$ins->execute([$sid,$eid,$afil,$item['ref'],$fo,$fd,$item['cut_cents']/100,$consumeCents/100,$concept,trim((string)($d['descripcion']??''))]);$inserted[]=['id'=>(int)$c->query('SELECT @@IDENTITY')->fetchColumn(),'tes_ref'=>$item['ref'],'monto_diferido'=>$consumeCents/100];$leftCents-=$consumeCents;}
+            $ins=$c->prepare("INSERT INTO CV3_DiferidoTES(estacion_id,entidad_id,afiliacion,referencia,fecha_origen,fecha_destino,mes,monto_corte,monto_diferido,concepto,descripcion) VALUES(?,?,?,?,?,?,?,?,?,?,?)");$inserted=[];$leftCents=$amountCents;
+            foreach($sources as $item){if($leftCents<=0)break;$consumeCents=min($leftCents,$item['remaining_cents']);if($consumeCents<=0)continue;$source=$item['source'];$concept=trim((string)($source['Descripcion']??''))?:trim((string)($d['concepto']??''));$ins->execute([$sid,$eid,$afil,$item['ref'],$fo,$fd,$mes,$item['cut_cents']/100,$consumeCents/100,$concept,trim((string)($d['descripcion']??''))]);$inserted[]=['id'=>(int)$c->query('SELECT @@IDENTITY')->fetchColumn(),'tes_ref'=>$item['ref'],'monto_diferido'=>$consumeCents/100];$leftCents-=$consumeCents;}
             if($leftCents!==0)throw new Exception('El saldo disponible cambió; no fue posible distribuir el monto completo.');
             $c->commit();
             if(!$isBatch){$item=$inserted[0]??[];echo json_encode(['status'=>'success','id'=>$item['id']??null,'tes_ref'=>$item['tes_ref']??$refs[0],'monto_efectivo'=>round(($availableCents-$amountCents)/100,2)]);}
@@ -12788,8 +12794,8 @@ public function stamped_invoices_detail(): void
     public function cancelar_diferido_tes_v3(): void { $this->cambiar_estado_diferido_tes_v3('cancelar'); }
     private function cambiar_estado_diferido_tes_v3(string $accion): void {
         ob_clean();header('Content-Type: application/json');$d=json_decode(file_get_contents('php://input'),true)??[];$id=(int)($d['id']??0);$dest=trim((string)($d['nueva_fecha_destino']??''));
-        if(!$id||($accion==='mover'&&(!preg_match('/^2026-10-\d{2}$/',$dest)||!checkdate((int)substr($dest,5,2),(int)substr($dest,8,2),(int)substr($dest,0,4))))){echo json_encode(['status'=>'error','message'=>'Parámetros inválidos']);exit;}
-        try{$c=$this->v3_conn();$this->v3_ensure_diferido_tes_table($c);$c->beginTransaction();$s=$c->prepare('SELECT * FROM CV3_DiferidoTES WITH (UPDLOCK,HOLDLOCK) WHERE id=?');$s->execute([$id]);$r=$s->fetch(PDO::FETCH_ASSOC);if(!$r)throw new Exception('Diferido TES no encontrado.');if($r['afiliacion']!=='9990624'||$r['mes']!=='2026-10'||$r['estado']!=='PENDIENTE')throw new Exception('Diferido TES fuera del piloto o no está pendiente.');$this->v3_assert_mes_abierto($c,(int)$r['estacion_id'],(int)$r['entidad_id'],'9990624','2026-10');if(!empty($r['conciliacion_id_orig'])||!empty($r['conciliacion_id_dest']))throw new Exception('No se puede cambiar: alguno de sus grupos está conciliado.');
+        if(!$id||($accion==='mover'&&(!preg_match('/^\d{4}-\d{2}-\d{2}$/',$dest)||!checkdate((int)substr($dest,5,2),(int)substr($dest,8,2),(int)substr($dest,0,4))))){echo json_encode(['status'=>'error','message'=>'Parámetros inválidos']);exit;}
+        try{$c=$this->v3_conn();$this->v3_ensure_diferido_tes_table($c);$c->beginTransaction();$s=$c->prepare('SELECT * FROM CV3_DiferidoTES WITH (UPDLOCK,HOLDLOCK) WHERE id=?');$s->execute([$id]);$r=$s->fetch(PDO::FETCH_ASSOC);if(!$r)throw new Exception('Diferido TES no encontrado.');if($r['afiliacion']!=='9990624'||$r['estado']!=='PENDIENTE')throw new Exception('Diferido TES fuera del piloto o no está pendiente.');$mes=(string)$r['mes'];if($accion==='mover'&&substr($dest,0,7)!==$mes)throw new Exception('La fecha destino debe permanecer dentro del mes seleccionado.');$this->v3_assert_mes_abierto($c,(int)$r['estacion_id'],(int)$r['entidad_id'],'9990624',$mes);if(!empty($r['conciliacion_id_orig'])||!empty($r['conciliacion_id_dest']))throw new Exception('No se puede cambiar: alguno de sus grupos está conciliado.');
             if($accion==='mover'){$c->prepare('UPDATE CV3_DiferidoTES SET fecha_destino=? WHERE id=?')->execute([$dest,$id]);}else{$c->prepare("UPDATE CV3_DiferidoTES SET estado='CANCELADO' WHERE id=?")->execute([$id]);}$c->commit();echo json_encode(['status'=>'success']);
         }catch(Exception $e){if(isset($c)&&$c->inTransaction())$c->rollBack();echo json_encode(['status'=>'error','message'=>$e->getMessage()]);}exit;
     }
@@ -12852,17 +12858,17 @@ public function stamped_invoices_detail(): void
             }
 
             $diferidosTes = [];
-            if ($afiliacion === '9990624' && $year === 2026 && $month === 10) {
+            if ($afiliacion === '9990624' && $month >= 1 && $month <= 12) {
                 $this->v3_ensure_diferido_tes_table($conn);
                 $st = $conn->prepare("SELECT id, referencia AS tes_ref,
                             CONVERT(VARCHAR(10), fecha_origen, 23) AS fecha_origen,
                             CONVERT(VARCHAR(10), fecha_destino, 23) AS fecha_destino,
                             mes, monto_corte, monto_diferido, concepto, descripcion,
                             estado, conciliacion_id_orig, conciliacion_id_dest
-                     FROM CV3_DiferidoTES WHERE estacion_id=? AND entidad_id=?
-                       AND afiliacion='9990624' AND mes='2026-10' AND estado<>'CANCELADO'
+                      FROM CV3_DiferidoTES WHERE estacion_id=? AND entidad_id=?
+                        AND afiliacion='9990624' AND mes=? AND estado<>'CANCELADO'
                      ORDER BY fecha_origen, id");
-                $st->execute([$estacion_id, $entidad_id]);
+                $st->execute([$estacion_id, $entidad_id, $mes]);
                 $diferidosTes = $st->fetchAll(PDO::FETCH_ASSOC);
                 foreach ($diferidosTes as &$tesRow) {
                     $tesRow['id'] = (int)$tesRow['id'];
@@ -12911,8 +12917,8 @@ public function stamped_invoices_detail(): void
         $concepto         = trim($data['concepto']    ?? '');
         $descripcion      = trim($data['descripcion'] ?? '');
 
-        if ($afiliacion === '9990624' && $mes === '2026-10') {
-            echo json_encode(['status' => 'error', 'message' => 'Durante el piloto de octubre de 2026, los diferidos de la afiliación 9990624 solo se crean desde Tesorería.']);
+        if ($afiliacion === '9990624') {
+            echo json_encode(['status' => 'error', 'message' => 'Los diferidos de la afiliación 9990624 solo se crean desde Tesorería.']);
             exit;
         }
 
@@ -13005,8 +13011,8 @@ public function stamped_invoices_detail(): void
         $descripcion      = trim($data['descripcion']           ?? '');
         $cortes           = $data['cortes']                     ?? [];
 
-        if ($afiliacion === '9990624' && $mes === '2026-10') {
-            echo json_encode(['status' => 'error', 'message' => 'Durante el piloto de octubre de 2026, los diferidos de la afiliación 9990624 solo se crean desde Tesorería.']);
+        if ($afiliacion === '9990624') {
+            echo json_encode(['status' => 'error', 'message' => 'Los diferidos de la afiliación 9990624 solo se crean desde Tesorería.']);
             exit;
         }
 
