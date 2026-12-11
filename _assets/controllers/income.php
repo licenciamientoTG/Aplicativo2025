@@ -6741,7 +6741,8 @@ public function anomalies_client_tickets()
                        AND (UPPER(LTRIM(descripcion)) LIKE 'DEBITO%'
                          OR UPPER(LTRIM(descripcion)) LIKE 'CREDITO%'
                          OR UPPER(LTRIM(descripcion)) LIKE 'AMEX%'
-                         OR UPPER(LTRIM(descripcion)) LIKE 'INTERNAC%')
+                         OR UPPER(LTRIM(descripcion)) LIKE 'INTERNAC%'
+                          OR UPPER(LTRIM(descripcion)) LIKE 'ABONO POR SPEI%')
                      ORDER BY fecha, id"
                 );
                 $stmtMovimientos->execute([$year, $month]);
