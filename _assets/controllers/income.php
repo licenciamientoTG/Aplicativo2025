@@ -6737,7 +6737,6 @@ public function anomalies_client_tickets()
                      FROM [TG].[dbo].[movimientos_bancarios]
                      WHERE banco = 'BANKAOOL' AND abono > 0
                        AND YEAR(fecha) = ? AND MONTH(fecha) = ?
-                       AND UPPER(descripcion) LIKE '%9990624%'
                        AND (UPPER(LTRIM(descripcion)) LIKE 'DEBITO%'
                          OR UPPER(LTRIM(descripcion)) LIKE 'CREDITO%'
                          OR UPPER(LTRIM(descripcion)) LIKE 'AMEX%'
