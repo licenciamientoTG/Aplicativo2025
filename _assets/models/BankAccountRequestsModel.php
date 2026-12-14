@@ -196,6 +196,56 @@ class BankAccountRequestsModel extends Model
         return $id;
     }
 
+    /** ¿Todavía la puede editar su dueño? Solo mientras no esté decidida: borrador o pendiente de Tesorería. */
+    public static function es_editable(array $req): bool
+    {
+        return in_array((int) $req['status'], [self::ST_BORRADOR, self::ST_PENDIENTE], true);
+    }
+
+    /**
+     * Actualiza los datos capturados de una solicitud del usuario que aún no se decide (borrador o pendiente).
+     * El UPDATE es condicional (dueño + estatus) para que no pise una solicitud que Tesorería acaba de aprobar
+     * o rechazar. Reemplaza las razones sociales. Devuelve false si la solicitud ya no se podía editar.
+     */
+    public function update_data(int $id, int $userId, array $d): bool
+    {
+        $this->sql->beginTransaction();
+        try {
+            $filas = $this->sql->updateSafe(
+                'UPDATE [TG].[dbo].[bank_account_requests]
+                    SET empresa_cod = ?, banco = ?, clave_banco = ?, moneda = ?, tipo_cuenta = ?, num_cuenta = ?, clabe = ?,
+                        routing_number = ?, proveedor = ?, plaza_banxico = ?, sucursal = ?, tipo_cuenta_cod = ?,
+                        benef_app_paterno = ?, benef_app_materno = ?, benef_log = ?, benef_direccion = ?, benef_ciudad = ?,
+                        departamento = ?
+                  WHERE id = ? AND user_id = ? AND is_deleted = 0 AND status IN (?, ?);',
+                [
+                    $d['empresa_cod'], $d['banco'], $d['clave_banco'], $d['moneda'], $d['tipo_cuenta'], $d['num_cuenta'],
+                    $d['clabe'] ?: null, $d['routing_number'] ?: null, $d['proveedor'], $d['plaza_banxico'], $d['sucursal'],
+                    $d['tipo_cuenta_cod'], $d['benef_app_paterno'] ?: null, $d['benef_app_materno'] ?: null, $d['benef_log'],
+                    $d['benef_direccion'] ?: null, $d['benef_ciudad'], $d['departamento'],
+                    $id, $userId, self::ST_BORRADOR, self::ST_PENDIENTE,
+                ]
+            );
+            if (!$filas) {
+                $this->sql->rollBack();
+                return false;
+            }
+            $this->sql->delete('DELETE FROM [TG].[dbo].[bank_account_request_payers] WHERE request_id = ?;', [$id]);
+            foreach ($d['pagadores'] ?? [] as $empCod) {
+                $this->sql->insert(
+                    'INSERT INTO [TG].[dbo].[bank_account_request_payers] (request_id, emp_cod) VALUES (?, ?);',
+                    [$id, (int) $empCod]
+                );
+            }
+            $this->sql->commit();
+            return true;
+        } catch (Throwable $e) {
+            $this->sql->rollBack();
+            error_log('BankAccountRequestsModel::update_data(#' . $id . '): ' . $e->getMessage());
+            return false;
+        }
+    }
+
     /**
      * Razones sociales que pueden pagar, por solicitud: [request_id => [['cod' => .., 'den' => ..], ...]].
      */

@@ -1,6 +1,6 @@
 {# views/bankaccountrequests/form.html — Nueva solicitud de alta de cuenta bancaria #}
 {% extends "views/layouts/base.html" %}
-{% block title %}Nueva solicitud de alta de cuenta{% endblock %}
+{% block title %}{{ editando ? 'Editar alta de cuenta #' ~ solicitud.id : 'Nueva solicitud de alta de cuenta' }}{% endblock %}
 {% block menutitle %}Alta de cuenta bancaria{% endblock %}
 {% block mycss %}
 <link rel="stylesheet" href="{{ PLUGINS }}select2/css/select2.min.css">
@@ -42,15 +42,16 @@
 </style>
 {% endblock %}
 {% block content %}
-<form id="form_alta" class="ba-form" data-save-url="{{ url('bankaccounts.save') }}" data-check-url="{{ url('bankaccounts.check') }}" data-index-url="{{ url('bankaccounts.index') }}" data-detail-url="{{ url('bankaccounts.detail', {id: 0}) }}" enctype="multipart/form-data" autocomplete="off">
+<form id="form_alta" class="ba-form" {% if editando %}data-edit-id="{{ solicitud.id }}" data-edit-status="{{ solicitud.status }}" data-save-url="{{ url('bankaccounts.update', {id: solicitud.id}) }}"{% else %}data-save-url="{{ url('bankaccounts.save') }}"{% endif %} data-check-url="{{ url('bankaccounts.check') }}" data-index-url="{{ url('bankaccounts.index') }}" data-detail-url="{{ url('bankaccounts.detail', {id: 0}) }}" enctype="multipart/form-data" autocomplete="off">
     <div id="ba_error" class="alert alert-danger d-none"></div>
 
     <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 border-bottom pb-3 mb-3">
         <div>
-            <h1 class="h4 fw-bold mb-0">Nueva solicitud de alta de cuenta bancaria</h1>
-            <div class="small text-muted mt-1">Tesorería revisa la solicitud y la carátula del estado de cuenta; al aprobarla, la cuenta queda disponible para pagos. Los campos con <span class="ba-req">*</span> son obligatorios.</div>
+            <h1 class="h4 fw-bold mb-0">{{ editando ? 'Editar solicitud de alta #' ~ solicitud.id : 'Nueva solicitud de alta de cuenta bancaria' }}</h1>
+            {% if editando %}<div class="small text-muted mt-1">Puede corregir los datos mientras Tesorería no la apruebe ni la rechace.{% if solicitud.status == 1 %} Está pendiente de Tesorería: lo que cambie es lo que se revisará.{% endif %} Los campos con <span class="ba-req">*</span> son obligatorios.</div>
+            {% else %}<div class="small text-muted mt-1">Tesorería revisa la solicitud y la carátula del estado de cuenta; al aprobarla, la cuenta queda disponible para pagos. Los campos con <span class="ba-req">*</span> son obligatorios.</div>{% endif %}
         </div>
-        <div class="ba-solicitante"><span class="text-muted">Solicitante:</span><strong>{{ nombre }}</strong><span class="text-muted">·</span><span class="text-muted">{{ 'now'|date('d/m/Y') }}</span></div>
+        <div class="ba-solicitante"><span class="text-muted">Solicitante:</span><strong>{{ nombre }}</strong><span class="text-muted">·</span><span class="text-muted">{{ editando ? solicitud.fecha_solicitud|date('d/m/Y') : 'now'|date('d/m/Y') }}</span></div>
     </div>
 
     <div class="card border-0 shadow-sm mb-3"><div class="card-body">
@@ -66,7 +67,7 @@
                 <div class="ba-pagadores" id="ba_pagadores">
                     {% for e in empresas %}
                     <label class="form-check ba-pagador mb-0">
-                        <input class="form-check-input" type="checkbox" name="empresa_cods[]" value="{{ e.cod }}">
+                        <input class="form-check-input" type="checkbox" name="empresa_cods[]" value="{{ e.cod }}"{% if editando and e.cod in pagadores_sel %} checked{% endif %}>
                         <span class="form-check-label">{{ e.den }}</span>
                     </label>
                     {% endfor %}
@@ -75,30 +76,30 @@
             <div class="col-md-6 col-lg-2"><label>Banco <span class="ba-req">*</span></label>
                 <select name="banco" class="form-select" required>
                     <option value="">Seleccione...</option>
-                    {% for b in bancos %}<option value="{{ b.nombre }}">{{ b.nombre }}</option>{% endfor %}
+                    {% for b in bancos %}<option value="{{ b.nombre }}"{% if editando and solicitud.banco == b.nombre %} selected{% endif %}>{{ b.nombre }}</option>{% endfor %}
                 </select></div>
             <div class="col-md-6 col-lg-1"><label>Moneda <span class="ba-req">*</span></label>
                 <select name="moneda" class="form-select" required>
-                    {% for m in monedas %}<option value="{{ m }}">{{ m }}</option>{% endfor %}
+                    {% for m in monedas %}<option value="{{ m }}"{% if editando and solicitud.moneda == m %} selected{% endif %}>{{ m }}</option>{% endfor %}
                 </select></div>
             <div class="col-md-6 col-lg-2"><label><span id="ba_lbl_cuenta">Cuenta</span> <span class="ba-req">*</span></label>
-                <input type="text" name="num_cuenta" maxlength="20" inputmode="numeric" placeholder="Solo números" class="form-control ba-cuenta" required>
+                <input type="text" name="num_cuenta" maxlength="20" inputmode="numeric" placeholder="Solo números" class="form-control ba-cuenta" required{% if editando %} value="{{ solicitud.num_cuenta }}"{% endif %}>
                 <div id="ba_cuenta_info" class="ba-cuenta-info"></div></div>
             <div class="col-md-6 col-lg-2" id="ba_grp_clabe"><label>CLABE <span class="ba-req">*</span></label>
-                <input type="text" name="clabe" maxlength="18" inputmode="numeric" placeholder="18 dígitos" class="form-control ba-cuenta" required>
+                <input type="text" name="clabe" maxlength="18" inputmode="numeric" placeholder="18 dígitos" class="form-control ba-cuenta" required{% if editando %} value="{{ solicitud.clabe }}"{% endif %}>
                 <div id="ba_clabe_info" class="ba-cuenta-info"></div></div>
             <div class="col-md-6 col-lg-2 d-none" id="ba_grp_routing"><label>Routing number <span class="ba-req">*</span></label>
-                <input type="text" name="routing_number" maxlength="9" inputmode="numeric" placeholder="9 dígitos" class="form-control ba-cuenta" required disabled>
+                <input type="text" name="routing_number" maxlength="9" inputmode="numeric" placeholder="9 dígitos" class="form-control ba-cuenta" required disabled{% if editando %} value="{{ solicitud.routing_number }}"{% endif %}>
                 <div id="ba_routing_info" class="ba-cuenta-info"></div></div>
             <div class="col-md-6 col-lg-2"><label>Proveedor <span class="ba-req">*</span></label>
-                <input type="text" name="proveedor" maxlength="200" class="form-control" required></div>
+                <input type="text" name="proveedor" maxlength="200" class="form-control" required{% if editando %} value="{{ solicitud.proveedor }}"{% endif %}></div>
             <div class="col-md-6 col-lg-2"><label>Departamento <span class="ba-req">*</span></label>
                 <select name="departamento" class="form-select" required>
                     <option value="">Seleccione...</option>
-                    {% for d in departamentos %}<option value="{{ d }}">{{ d }}</option>{% endfor %}
+                    {% for d in departamentos %}<option value="{{ d }}"{% if editando and solicitud.departamento == d %} selected{% endif %}>{{ d }}</option>{% endfor %}
                 </select></div>
             <div class="col-12"><label>Dirección completa <span id="ba_req_direccion" class="ba-req">*</span> <small id="ba_opc_direccion" class="text-muted">(opcional en pesos)</small></label>
-                <input type="text" name="direccion" maxlength="300" class="form-control" placeholder="Calle, número, colonia, ciudad, estado, C.P., país"></div>
+                <input type="text" name="direccion" maxlength="300" class="form-control" placeholder="Calle, número, colonia, ciudad, estado, C.P., país"{% if editando %} value="{{ solicitud.benef_direccion }}"{% endif %}></div>
             <div class="col-12"><div class="small text-muted"><i class="fas fa-exclamation-circle text-warning"></i> Si el banco no aparece en la lista, solicite que se agregue al catálogo de bancos antes de enviar la solicitud.</div></div>
             <div class="col-12"><div id="ba_aviso_dup" class="alert alert-warning py-2 px-3 mb-0 d-none"></div></div>
         </div>
@@ -107,6 +108,9 @@
 
     <div class="card border-0 shadow-sm mb-3"><div class="card-body">
         <h6 class="mb-3">Carátula del estado de cuenta</h6>
+        {% if editando and solicitud.file_path %}
+        <div class="small mb-2"><i class="fas fa-paperclip"></i> Carátula actual: <a href="{{ url('bankaccounts.caratula', {id: solicitud.id}) }}" target="_blank" rel="noopener">{{ solicitud.original_filename }}</a>. Suba otra solo si quiere reemplazarla.</div>
+        {% endif %}
         <div class="ba-drop" id="ba_drop">
             <input type="file" name="caratula" class="ba-drop-input" accept=".pdf,.jpg,.jpeg,.png" aria-label="Carátula del estado de cuenta">
             <div class="ba-drop-vacio">
@@ -124,8 +128,8 @@
     </div></div>
 
     <div class="d-flex justify-content-end gap-2">
-        <a href="{{ url('bankaccounts.index') }}" class="btn btn-sm btn-outline-secondary">Cancelar</a>
-        <button type="submit" id="ba_enviar" class="btn btn-sm btn-primary"><i class="fas fa-paper-plane"></i> <span id="ba_enviar_txt">Guardar</span></button>
+        <a href="{{ editando ? url('bankaccounts.detail', {id: solicitud.id}) : url('bankaccounts.index') }}" class="btn btn-sm btn-outline-secondary">Cancelar</a>
+        <button type="submit" id="ba_enviar" class="btn btn-sm btn-primary"><i class="fas fa-paper-plane"></i> <span id="ba_enviar_txt">{{ editando ? 'Guardar cambios' : 'Guardar' }}</span></button>
     </div>
 </form>
 {% endblock %}

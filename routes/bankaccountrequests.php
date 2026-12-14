@@ -13,6 +13,8 @@ return [
         route('<int:id>/decision-modal/', [BankAccountRequests::class, 'decision_modal'], name: 'bankaccounts.decision_modal', methods: ['GET'], permission: 109),
         route('<int:id>/approve/', [BankAccountRequests::class, 'approve'], name: 'bankaccounts.approve', methods: ['POST'], permission: 109),
         route('<int:id>/reject/', [BankAccountRequests::class, 'reject'], name: 'bankaccounts.reject', methods: ['POST'], permission: 109),
+        route('<int:id>/edit/', [BankAccountRequests::class, 'edit'], name: 'bankaccounts.edit', methods: ['GET']),
+        route('<int:id>/update/', [BankAccountRequests::class, 'update'], name: 'bankaccounts.update', methods: ['POST']),
         route('<int:id>/upload/', [BankAccountRequests::class, 'upload'], name: 'bankaccounts.upload', methods: ['POST']),
         route('<int:id>/caratula/', [BankAccountRequests::class, 'caratula'], name: 'bankaccounts.caratula', methods: ['GET']),
         route('<int:id>/', [BankAccountRequests::class, 'detail'], name: 'bankaccounts.detail', methods: ['GET']),
