@@ -172,8 +172,8 @@ class BankAccountRequests
         $pendiente    = (int) $solicitud['status'] === BankAccountRequestsModel::ST_PENDIENTE;
         $puede_decidir = $pendiente && $this->es_tesoreria();
         $puede_subir   = (int) $solicitud['status'] === BankAccountRequestsModel::ST_BORRADOR && $this->es_propia($solicitud);
-        // Quien la capturó puede corregirla mientras Tesorería no la decida (borrador o pendiente).
-        $puede_editar  = BankAccountRequestsModel::es_editable($solicitud) && $this->es_propia($solicitud);
+        // Quien la capturó y Tesorería (109) pueden corregirla mientras no esté decidida (borrador o pendiente).
+        $puede_editar  = BankAccountRequestsModel::es_editable($solicitud) && ($this->es_propia($solicitud) || $this->es_tesoreria());
         $estatus      = self::ESTATUS;
         echo $this->twig->render($this->route . 'detail.html', compact('solicitud', 'duplicados', 'puede_decidir', 'puede_subir', 'puede_editar', 'estatus'));
     }
@@ -310,11 +310,11 @@ class BankAccountRequests
         json_output(['success' => true, 'id' => $id, 'message' => 'Solicitud enviada a Tesorería.']);
     }
 
-    /** Carga la solicitud para editarla: solo su dueño y solo mientras sea borrador o esté pendiente de Tesorería. */
+    /** Carga la solicitud para editarla: su dueño o Tesorería (109), y solo mientras sea borrador o esté pendiente. */
     private function solicitud_para_editar(int $id, bool $json)
     {
         $req = $this->model->get($id);
-        if (!$req || !$this->es_propia($req)) {
+        if (!$req || !($this->es_propia($req) || $this->es_tesoreria())) {
             $this->fail(403, 'No tiene acceso a esta solicitud.', $json);
         }
         if (!BankAccountRequestsModel::es_editable($req)) {
@@ -361,7 +361,7 @@ class BankAccountRequests
         $hayArchivo = !empty($_FILES['caratula']) && is_array($_FILES['caratula'])
             && ($_FILES['caratula']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE;
 
-        if (!$this->model->update_data($id, $this->user_id(), $d)) {
+        if (!$this->model->update_data($id, $d)) {
             $this->fail(409, 'La solicitud ya cambió de estado o no se pudo guardar; recargue la página.', true);
         }
 

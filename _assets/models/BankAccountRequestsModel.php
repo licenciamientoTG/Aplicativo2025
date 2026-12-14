@@ -203,11 +203,11 @@ class BankAccountRequestsModel extends Model
     }
 
     /**
-     * Actualiza los datos capturados de una solicitud del usuario que aún no se decide (borrador o pendiente).
-     * El UPDATE es condicional (dueño + estatus) para que no pise una solicitud que Tesorería acaba de aprobar
+     * Actualiza los datos capturados de una solicitud que aún no se decide (borrador o pendiente); quién puede
+     * hacerlo (dueño o Tesorería) lo valida el controlador. El UPDATE es condicional (estatus) para que no pise una solicitud que Tesorería acaba de aprobar
      * o rechazar. Reemplaza las razones sociales. Devuelve false si la solicitud ya no se podía editar.
      */
-    public function update_data(int $id, int $userId, array $d): bool
+    public function update_data(int $id, array $d): bool
     {
         $this->sql->beginTransaction();
         try {
@@ -217,13 +217,13 @@ class BankAccountRequestsModel extends Model
                         routing_number = ?, proveedor = ?, plaza_banxico = ?, sucursal = ?, tipo_cuenta_cod = ?,
                         benef_app_paterno = ?, benef_app_materno = ?, benef_log = ?, benef_direccion = ?, benef_ciudad = ?,
                         departamento = ?
-                  WHERE id = ? AND user_id = ? AND is_deleted = 0 AND status IN (?, ?);',
+                  WHERE id = ? AND is_deleted = 0 AND status IN (?, ?);',
                 [
                     $d['empresa_cod'], $d['banco'], $d['clave_banco'], $d['moneda'], $d['tipo_cuenta'], $d['num_cuenta'],
                     $d['clabe'] ?: null, $d['routing_number'] ?: null, $d['proveedor'], $d['plaza_banxico'], $d['sucursal'],
                     $d['tipo_cuenta_cod'], $d['benef_app_paterno'] ?: null, $d['benef_app_materno'] ?: null, $d['benef_log'],
                     $d['benef_direccion'] ?: null, $d['benef_ciudad'], $d['departamento'],
-                    $id, $userId, self::ST_BORRADOR, self::ST_PENDIENTE,
+                    $id, self::ST_BORRADOR, self::ST_PENDIENTE,
                 ]
             );
             if (!$filas) {
