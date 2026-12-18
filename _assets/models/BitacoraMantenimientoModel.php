@@ -1,5 +1,8 @@
 <?php
 class BitacoraMantenimientoModel extends Model {
+    public function esSuperAdmin(int $usuario): bool {
+        return (bool)$this->sql->select("SELECT TOP 1 u.Id FROM TG.dbo.Usuario u JOIN TG.dbo.Perfil p ON p.Id=u.IdPerfil WHERE u.Id=? AND u.Estatus=1 AND p.Nombre='Super Administrador' AND p.SuperUser=1",[$usuario]);
+    }
     public function permiso(int $usuario,string $accion): bool {
         if ($accion==='administrar' || $accion==='ejecutar') {
             $perfiles=$accion==='administrar' ? ['Jefe mantenimiento'] : ['Jefe mantenimiento','mantenimiento'];

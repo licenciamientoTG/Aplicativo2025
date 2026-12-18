@@ -3,6 +3,9 @@ class MantenimientoPersonalModel extends Model {
     public function autorizado(int $id): bool {
         return (bool)$this->sql->select("SELECT u.Id FROM TG.dbo.Usuario u JOIN TG.dbo.Perfil p ON p.Id=u.IdPerfil WHERE u.Id=? AND u.Estatus=1 AND p.Nombre='Jefe mantenimiento'",[$id]);
     }
+    public function puedeConsultar(int $id): bool {
+        return (bool)$this->sql->select("SELECT u.Id FROM TG.dbo.Usuario u JOIN TG.dbo.Perfil p ON p.Id=u.IdPerfil WHERE u.Id=? AND u.Estatus=1 AND (p.Nombre='Jefe mantenimiento' OR (p.Nombre='Super Administrador' AND p.SuperUser=1))",[$id]);
+    }
     public function usuarios(): array {
         return $this->sql->select("SELECT u.Id,u.Nombre,u.Usuario,ue.IdEstacion,e.Nombre Estacion FROM TG.dbo.Usuario u JOIN TG.dbo.Perfil p ON p.Id=u.IdPerfil JOIN (SELECT IdUsuario,MAX(IdEstacion) IdEstacion FROM TG.dbo.UsuarioEstacion GROUP BY IdUsuario HAVING COUNT(*)=1) ue ON ue.IdUsuario=u.Id LEFT JOIN TG.dbo.Estaciones e ON e.Codigo=ue.IdEstacion WHERE u.Estatus=1 AND p.Nombre='mantenimiento' ORDER BY u.Nombre,u.Id") ?: [];
     }

@@ -4,8 +4,9 @@ class mantenimiento_personal {
     public function __construct($twig) {$this->twig=$twig;$this->model=new MantenimientoPersonalModel();}
     private function actor(): int {$id=(int)($_SESSION['tg_user']['Id'] ?? 0);if(!$id || !$this->model->autorizado($id)){http_response_code(403);exit('Sin autorización.');}return $id;}
     public function index(): void {
-        $this->actor(); if(empty($_SESSION['mantenimiento_personal_csrf']))$_SESSION['mantenimiento_personal_csrf']=bin2hex(random_bytes(32));
-        try {$usuarios=$this->model->usuarios();$estaciones=$this->model->estaciones();$historial=$this->model->historial();$csrf=$_SESSION['mantenimiento_personal_csrf'];$mensaje=$_SESSION['mantenimiento_personal_mensaje'] ?? '';unset($_SESSION['mantenimiento_personal_mensaje']);echo $this->twig->render('views/mantenimiento_personal/index.html',compact('usuarios','estaciones','historial','csrf','mensaje'));}
+        $id=(int)($_SESSION['tg_user']['Id'] ?? 0); if(!$id || !$this->model->puedeConsultar($id)){http_response_code(403);exit('Sin autorización.');}
+        $puede_editar=$this->model->autorizado($id); if(empty($_SESSION['mantenimiento_personal_csrf']))$_SESSION['mantenimiento_personal_csrf']=bin2hex(random_bytes(32));
+        try {$usuarios=$this->model->usuarios();$estaciones=$this->model->estaciones();$historial=$this->model->historial();$csrf=$_SESSION['mantenimiento_personal_csrf'];$mensaje=$_SESSION['mantenimiento_personal_mensaje'] ?? '';unset($_SESSION['mantenimiento_personal_mensaje']);echo $this->twig->render('views/mantenimiento_personal/index.html',compact('usuarios','estaciones','historial','csrf','mensaje','puede_editar'));}
         catch(Throwable $e){error_log('Personal mantenimiento: '.$e->getMessage());http_response_code(500);echo 'No fue posible cargar el personal.';}
     }
     public function guardar(): void {
