@@ -4,6 +4,7 @@
 return [
     group('arqueo/', [
         route('index/', [Arqueo::class, 'index'], name: 'arqueo.index', methods: ['GET'], alias: ['arqueo']),
+        route('mensual/', [Arqueo::class, 'mensual'], name: 'arqueo.mensual', methods: ['GET']),
         route('cajas/<int:sesion_id>/', [Arqueo::class, 'cajas'], name: 'arqueo.cajas', methods: ['GET']),
         route('asignar-caja/', [Arqueo::class, 'asignar_caja'], name: 'arqueo.asignar_caja', methods: ['POST'], alias: ['arqueo/asignar_caja']),
         route('crear-sesion/', [Arqueo::class, 'crear_sesion'], name: 'arqueo.crear_sesion', methods: ['POST'], alias: ['arqueo/crear_sesion']),

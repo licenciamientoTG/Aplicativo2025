@@ -86,7 +86,7 @@
         <a href="{{ url('arqueo.auditoria', {sesion_id: sesion.id}) }}" class="btn btn-outline-light small" style="border-radius:15px; border-color:#fff;">
             <i class="fas fa-history"></i> Auditoría
         </a>
-        <a href="{{ url('arqueo.index') }}" class="btn btn-primary text-light small" style="border-radius:15px;">
+        <a href="{{ url(mensual ? 'arqueo.mensual' : 'arqueo.index') }}" class="btn btn-primary text-light small" style="border-radius:15px;">
             <i class="fas fa-backward"></i> Regresar
         </a>
     </span>

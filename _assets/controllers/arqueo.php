@@ -19,7 +19,11 @@ class Arqueo
 {
     private const PERM_ADMIN   = 73; // arqueo_admin    — auditor administrador
     private const PERM_AUDITOR = 74; // arqueo_capturar — usuario auditor (captura)
-    private const ELIMINAR_USER_IDS = [6296, 6215]; // alejandro.martinez, Alejandra.Blanco — únicos que pueden eliminar sesiones
+    private const PERM_MENSUAL = 119; // arqueo_mensual — arqueos mensuales (acceso total, solo a ese tipo)
+    private const ELIMINAR_USER_IDS = [6296, 6215]; // alejandro.martinez, Alejandra.Blanco — únicos que pueden eliminar sesiones SIMULTÁNEAS
+
+    private const TIPO_SIMULTANEO = 'simultaneo';
+    private const TIPO_MENSUAL    = 'mensual';
 
     /**
      * Sucursales del arqueo. Waterfill y Perez Serna tienen 2 cajas.
@@ -124,6 +128,12 @@ class Arqueo
                 return;
             }
         }
+        $this->denegar();
+    }
+
+    /** Responde 403 (JSON si es AJAX) y corta la ejecución. */
+    private function denegar(): void
+    {
         http_response_code(403);
         if ($this->es_ajax()) {
             header('Content-Type: application/json');
@@ -134,23 +144,84 @@ class Arqueo
         exit;
     }
 
+    /** Fecha de BD (string u objeto DateTime) -> 'Y-m-d', o '' si viene vacía. */
+    private function fecha_ymd($v): string
+    {
+        if ($v instanceof DateTimeInterface) {
+            return $v->format('Y-m-d');
+        }
+        return substr((string) $v, 0, 10);
+    }
+
+    /** ¿La sesión es un arqueo mensual? (sin columna `tipo` = simultáneo) */
+    private function es_mensual(array $sesion): bool
+    {
+        return ($sesion['tipo'] ?? self::TIPO_SIMULTANEO) === self::TIPO_MENSUAL;
+    }
+
+    /** ¿El usuario es "administrador" de ESTE tipo de sesión? (mensual: 119; simultáneo: 73) */
+    private function es_admin_de(array $sesion): bool
+    {
+        return authorized($this->es_mensual($sesion) ? self::PERM_MENSUAL : self::PERM_ADMIN);
+    }
+
+    /**
+     * Revisa el permiso contra el TIPO de la sesión. Mensual: solo 119.
+     * Simultáneo: admin (73) o, si $solo_admin es false, capturista (74).
+     * Evita entrar a una sesión de otro tipo escribiendo la URL.
+     */
+    private function exigir_acceso(array $sesion, bool $solo_admin = false): void
+    {
+        if ($this->es_mensual($sesion)) {
+            if (!authorized(self::PERM_MENSUAL)) {
+                $this->denegar();
+            }
+            return;
+        }
+        $permisos = $solo_admin ? [self::PERM_ADMIN] : [self::PERM_ADMIN, self::PERM_AUDITOR];
+        $this->guard($permisos);
+    }
+
+    /**
+     * Busca la sesión por id y exige permiso de administrador de su tipo.
+     * Para endpoints JSON que reciben sesion_id: corta con error si no existe.
+     */
+    private function sesion_admin_json(int $sesion_id): array
+    {
+        $sesion = $sesion_id > 0 ? $this->sesionesModel->find($sesion_id) : false;
+        if (!$sesion) {
+            $this->json(['success' => false, 'message' => 'Sesión no encontrada.']);
+        }
+        $this->exigir_acceso($sesion, true);
+        return $sesion;
+    }
+
     /**
      * ¿El usuario actual puede entrar/guardar esta caja?
      * Admin: siempre. Capturista: solo si la caja está asignada a él.
      * Caja sin asignar: solo admin.
      */
-    private function puede_capturar(array $caja): bool
+    private function puede_capturar(array $caja, array $sesion): bool
     {
-        if (authorized(self::PERM_ADMIN)) {
+        if ($this->es_admin_de($sesion)) {
             return true;
+        }
+        if ($this->es_mensual($sesion)) {
+            return false; // mensual: solo quien tiene el permiso 119, sin asignaciones
         }
         $asignado = (int) ($caja['asignado_user_id'] ?? 0);
         return $asignado > 0 && $asignado === (int) $this->user_id();
     }
 
-    /** Solo los usuarios fijados en ELIMINAR_USER_IDS (y con permiso admin) eliminan sesiones. */
-    private function puede_eliminar(): bool
+    /**
+     * Simultáneo: solo los usuarios fijados en ELIMINAR_USER_IDS (y con permiso admin).
+     * Mensual: cualquiera con el permiso 119 (siempre borrado lógico).
+     */
+    private function puede_eliminar(bool $mensual = false): bool
     {
+        if ($mensual) {
+            return authorized(self::PERM_MENSUAL);
+        }
         return in_array($this->user_id(), self::ELIMINAR_USER_IDS, true) && authorized(self::PERM_ADMIN);
     }
 
@@ -175,10 +246,26 @@ class Arqueo
     public function index(): void
     {
         $this->guard([self::PERM_ADMIN, self::PERM_AUDITOR]);
-        $sesiones = $this->sesionesModel->all();
+        $sesiones = $this->sesionesModel->all(self::TIPO_SIMULTANEO);
         $es_admin = authorized(self::PERM_ADMIN);
         $puede_eliminar = $this->puede_eliminar();
-        echo $this->twig->render($this->route . 'index.html', compact('sesiones', 'es_admin', 'puede_eliminar'));
+        $mensual = false;
+        echo $this->twig->render($this->route . 'index.html', compact('sesiones', 'es_admin', 'puede_eliminar', 'mensual'));
+    }
+
+    /**
+     * Lista de arqueos MENSUALES (solo permiso 119). Usa la misma vista que
+     * index(); quien tiene el permiso hace todo: crear, capturar, cerrar,
+     * ver concentrado/auditoría y eliminar (borrado lógico).
+     */
+    public function mensual(): void
+    {
+        $this->guard([self::PERM_MENSUAL]);
+        $sesiones       = $this->sesionesModel->all(self::TIPO_MENSUAL);
+        $es_admin       = true;
+        $puede_eliminar = $this->puede_eliminar(true);
+        $mensual        = true;
+        echo $this->twig->render($this->route . 'index.html', compact('sesiones', 'es_admin', 'puede_eliminar', 'mensual'));
     }
 
     /**
@@ -187,22 +274,28 @@ class Arqueo
      */
     public function cajas($sesion_id): void
     {
-        $this->guard([self::PERM_ADMIN, self::PERM_AUDITOR]);
+        $this->guard([self::PERM_ADMIN, self::PERM_AUDITOR, self::PERM_MENSUAL]);
 
         $sesion = $this->sesionesModel->find((int) $sesion_id);
         if (!$sesion) {
             (new Errors())->get404();
             return;
         }
-        $es_admin = authorized(self::PERM_ADMIN);
-        if ($es_admin) {
+        $this->exigir_acceso($sesion);
+        $mensual  = $this->es_mensual($sesion);
+        $es_admin = $this->es_admin_de($sesion);
+        if ($mensual) {
+            // Sin asignaciones: la dueña del permiso ve y captura todas las cajas.
+            $cajas    = $this->cajasModel->by_sesion((int) $sesion_id);
+            $usuarios = [];
+        } elseif ($es_admin) {
             $cajas    = $this->cajasModel->by_sesion((int) $sesion_id);
             $usuarios = $this->usuariosModel->get_users_by_permission(self::PERM_AUDITOR, false);
         } else {
             $cajas    = $this->cajasModel->by_sesion_asignadas((int) $sesion_id, (int) $this->user_id());
             $usuarios = [];
         }
-        echo $this->twig->render($this->route . 'cajas.html', compact('sesion', 'cajas', 'es_admin', 'usuarios'));
+        echo $this->twig->render($this->route . 'cajas.html', compact('sesion', 'cajas', 'es_admin', 'usuarios', 'mensual'));
     }
 
     /**
@@ -228,6 +321,10 @@ class Arqueo
         $sesion = $this->sesionesModel->find((int) $caja['sesion_id']);
         if (!$sesion) {
             $this->json(['success' => false, 'message' => 'Sesión no encontrada.']);
+        }
+        $this->exigir_acceso($sesion, true);
+        if ($this->es_mensual($sesion)) {
+            $this->json(['success' => false, 'message' => 'Los arqueos mensuales no usan asignación de cajas.']);
         }
         if ($sesion['estado'] === 'cerrado') {
             $this->json(['success' => false, 'message' => 'La sesión está cerrada; no se puede reasignar.']);
@@ -298,12 +395,19 @@ class Arqueo
      */
     public function crear_sesion(): void
     {
-        $this->guard([self::PERM_ADMIN]);
+        $this->guard([self::PERM_ADMIN, self::PERM_MENSUAL]);
         header('Content-Type: application/json');
 
         $in     = $this->input();
         $nombre = trim($in['nombre'] ?? '');
         $fecha  = trim($in['fecha'] ?? '');
+        $tipo   = ($in['tipo'] ?? '') === self::TIPO_MENSUAL ? self::TIPO_MENSUAL : self::TIPO_SIMULTANEO;
+        // Cada tipo exige su propio permiso (73 simultáneo / 119 mensual).
+        if (!authorized($tipo === self::TIPO_MENSUAL ? self::PERM_MENSUAL : self::PERM_ADMIN)) {
+            $this->denegar();
+        }
+        // Mensual: nace abierto (la única persona que captura no necesita "programar").
+        $estado_inicial = $tipo === self::TIPO_MENSUAL ? 'abierto' : 'programado';
 
         if ($nombre === '' || $fecha === '') {
             $this->json(['success' => false, 'message' => 'Nombre y fecha son obligatorios.']);
@@ -316,7 +420,7 @@ class Arqueo
 
         $this->sql_begin();
         try {
-            $sesion_id = $this->sesionesModel->create($nombre, $fecha, (int) $this->user_id());
+            $sesion_id = $this->sesionesModel->create($nombre, $fecha, (int) $this->user_id(), $tipo, $estado_inicial);
             if (!$sesion_id) {
                 throw new Exception('No se pudo crear la sesión.');
             }
@@ -347,7 +451,7 @@ class Arqueo
                 ArqueoAuditLogModel::ACC_CREAR_SESION,
                 (int) $sesion_id, null, null,
                 null,
-                ['nombre' => $nombre, 'fecha' => $fecha],
+                ['nombre' => $nombre, 'fecha' => $fecha, 'tipo' => $tipo],
                 $this->user_id(), $this->user_name()
             );
             if (!$ok_log) {
@@ -365,21 +469,22 @@ class Arqueo
     public function eliminar_sesion($sesion_id): void
     {
         header('Content-Type: application/json');
-        if (!$this->puede_eliminar()) {
-            http_response_code(403);
-            $this->json(['success' => false, 'message' => 'No autorizado.']);
-        }
+        $this->guard([self::PERM_ADMIN, self::PERM_MENSUAL]);
 
         $sesion = $this->sesionesModel->find((int) $sesion_id);
         if (!$sesion) {
             $this->json(['success' => false, 'message' => 'Sesión no encontrada.']);
+        }
+        if (!$this->puede_eliminar($this->es_mensual($sesion))) {
+            http_response_code(403);
+            $this->json(['success' => false, 'message' => 'No autorizado.']);
         }
         $ok = $this->sesionesModel->soft_delete((int) $sesion_id, (int) $this->user_id());
         if ($ok) {
             $this->auditLogModel->log(
                 ArqueoAuditLogModel::ACC_ELIMINAR_SESION,
                 (int) $sesion_id, null, null,
-                ['nombre' => $sesion['nombre'], 'fecha' => $sesion['fecha'], 'estado' => $sesion['estado']], null,
+                ['nombre' => $sesion['nombre'], 'fecha' => $sesion['fecha'], 'estado' => $sesion['estado'], 'tipo' => $sesion['tipo'] ?? self::TIPO_SIMULTANEO], null,
                 $this->user_id(), $this->user_name()
             );
         }
@@ -389,13 +494,14 @@ class Arqueo
     /** Abre una sesión: programado -> abierto. */
     public function abrir($sesion_id): void
     {
-        $this->guard([self::PERM_ADMIN]);
+        $this->guard([self::PERM_ADMIN, self::PERM_MENSUAL]);
         header('Content-Type: application/json');
 
         $sesion = $this->sesionesModel->find((int) $sesion_id);
         if (!$sesion) {
             $this->json(['success' => false, 'message' => 'Sesión no encontrada.']);
         }
+        $this->exigir_acceso($sesion, true);
         if ($sesion['estado'] !== 'programado') {
             $this->json(['success' => false, 'message' => 'Solo se puede abrir una sesión programada.']);
         }
@@ -417,13 +523,14 @@ class Arqueo
      */
     public function cerrar($sesion_id): void
     {
-        $this->guard([self::PERM_ADMIN]);
+        $this->guard([self::PERM_ADMIN, self::PERM_MENSUAL]);
         header('Content-Type: application/json');
 
         $sesion = $this->sesionesModel->find((int) $sesion_id);
         if (!$sesion) {
             $this->json(['success' => false, 'message' => 'Sesión no encontrada.']);
         }
+        $this->exigir_acceso($sesion, true);
         if ($sesion['estado'] !== 'abierto') {
             $this->json(['success' => false, 'message' => 'Solo se puede cerrar una sesión abierta.']);
         }
@@ -457,30 +564,36 @@ class Arqueo
     /** Formulario de captura de una caja (solo-lectura si la sesión está cerrada). */
     public function caja($caja_id): void
     {
-        $this->guard([self::PERM_AUDITOR, self::PERM_ADMIN]);
+        $this->guard([self::PERM_AUDITOR, self::PERM_ADMIN, self::PERM_MENSUAL]);
 
         $caja = $this->cajasModel->find((int) $caja_id);
         if (!$caja) {
             (new Errors())->get404();
             return;
         }
-        if (!$this->puede_capturar($caja)) {
+        $sesion = $this->sesionesModel->find((int) $caja['sesion_id']);
+        if (!$sesion) {
+            (new Errors())->get404();
+            return;
+        }
+        $this->exigir_acceso($sesion);
+        if (!$this->puede_capturar($caja, $sesion)) {
             http_response_code(403);
             echo 'No tienes asignada esta caja. Pide a un administrador que te la asigne.';
             return;
         }
-        $sesion         = $this->sesionesModel->find((int) $caja['sesion_id']);
+        $mensual        = $this->es_mensual($sesion);
         $denominaciones = $this->denominacionesModel->by_caja((int) $caja_id);
         $vales          = $this->valesModel->by_caja((int) $caja_id);
         // El administrador puede seguir modificando una sesión cerrada
         // (los cambios quedan en la bitácora de auditoría).
-        $solo_lectura   = ($sesion['estado'] === 'cerrado') && !authorized(self::PERM_ADMIN);
+        $solo_lectura   = ($sesion['estado'] === 'cerrado') && !$this->es_admin_de($sesion);
         $estructura     = self::DENOMINACIONES;
         // Waterfill (sucursal_id 1) maneja más vales que el resto.
         $max_vales      = ((int) $caja['sucursal_id'] === 1) ? 5 : 3;
 
         echo $this->twig->render($this->route . 'caja.html', compact(
-            'caja', 'sesion', 'denominaciones', 'vales', 'solo_lectura', 'estructura', 'max_vales'
+            'caja', 'sesion', 'denominaciones', 'vales', 'solo_lectura', 'estructura', 'max_vales', 'mensual'
         ));
     }
 
@@ -490,14 +603,20 @@ class Arqueo
      */
     public function imprimir_caja($caja_id): void
     {
-        $this->guard([self::PERM_AUDITOR, self::PERM_ADMIN]);
+        $this->guard([self::PERM_AUDITOR, self::PERM_ADMIN, self::PERM_MENSUAL]);
 
         $caja = $this->cajasModel->find((int) $caja_id);
         if (!$caja) {
             (new Errors())->get404();
             return;
         }
-        if (!$this->puede_capturar($caja)) {
+        $sesion = $this->sesionesModel->find((int) $caja['sesion_id']);
+        if (!$sesion) {
+            (new Errors())->get404();
+            return;
+        }
+        $this->exigir_acceso($sesion);
+        if (!$this->puede_capturar($caja, $sesion)) {
             http_response_code(403);
             echo 'No tienes asignada esta caja. Pide a un administrador que te la asigne.';
             return;
@@ -506,10 +625,10 @@ class Arqueo
             echo 'La caja aún no tiene captura guardada.';
             return;
         }
-        $sesion = $this->sesionesModel->find((int) $caja['sesion_id']);
         $vales  = $this->valesModel->by_caja((int) $caja_id);
 
-        echo $this->twig->render($this->route . 'caja_impresion.html', compact('caja', 'sesion', 'vales'));
+        $mensual = $this->es_mensual($sesion);
+        echo $this->twig->render($this->route . 'caja_impresion.html', compact('caja', 'sesion', 'vales', 'mensual'));
     }
 
     /**
@@ -523,21 +642,22 @@ class Arqueo
      */
     public function guardar_caja($caja_id): void
     {
-        $this->guard([self::PERM_AUDITOR, self::PERM_ADMIN]);
+        $this->guard([self::PERM_AUDITOR, self::PERM_ADMIN, self::PERM_MENSUAL]);
         header('Content-Type: application/json');
 
         $caja = $this->cajasModel->find((int) $caja_id);
         if (!$caja) {
             $this->json(['success' => false, 'message' => 'Caja no encontrada.']);
         }
-        if (!$this->puede_capturar($caja)) {
-            $this->json(['success' => false, 'message' => 'No tienes asignada esta caja.']);
-        }
         $sesion = $this->sesionesModel->find((int) $caja['sesion_id']);
         if (!$sesion) {
             $this->json(['success' => false, 'message' => 'Sesión no encontrada.']);
         }
-        if ($sesion['estado'] === 'cerrado' && !authorized(self::PERM_ADMIN)) {
+        $this->exigir_acceso($sesion);
+        if (!$this->puede_capturar($caja, $sesion)) {
+            $this->json(['success' => false, 'message' => 'No tienes asignada esta caja.']);
+        }
+        if ($sesion['estado'] === 'cerrado' && !$this->es_admin_de($sesion)) {
             $this->json(['success' => false, 'message' => 'La sesión está cerrada; la caja no se puede modificar.']);
         }
         if (!in_array($sesion['estado'], ['abierto', 'cerrado'], true)) {
@@ -564,6 +684,25 @@ class Arqueo
         // Tipos de cambio informativos: se guardan tal cual, no entran en cálculos.
         $totales['tipo_cambio_compra'] = (float) ($in['tipo_cambio_compra'] ?? 0);
         $totales['tipo_cambio_venta']  = (float) ($in['tipo_cambio_venta'] ?? 0);
+        // Mensual: cada sucursal se cuenta un día distinto. Se guarda la fecha
+        // capturada (o la de hoy si es el primer guardado y no se mandó).
+        $totales['fecha_arqueo'] = null;
+        if ($this->es_mensual($sesion)) {
+            $f = trim((string) ($in['fecha_arqueo'] ?? ''));
+            $d = DateTime::createFromFormat('!Y-m-d', $f);
+            if ($f !== '' && (!$d || $d->format('Y-m-d') !== $f)) {
+                $this->json(['success' => false, 'message' => 'Fecha de arqueo inválida.']);
+            }
+            if ($d) {
+                // Una caja no se cuenta en el futuro ni antes de que existiera el módulo.
+                if ($f > date('Y-m-d') || $f < '2020-01-01') {
+                    $this->json(['success' => false, 'message' => 'La fecha de arqueo no puede ser futura ni anterior a 2020.']);
+                }
+                $totales['fecha_arqueo'] = $f;
+            } else {
+                $totales['fecha_arqueo'] = $this->fecha_ymd($caja['fecha_arqueo'] ?? '') ?: date('Y-m-d');
+            }
+        }
 
         $snap_antes = $this->snapshot_caja(
             $caja,
@@ -606,13 +745,15 @@ class Arqueo
      */
     public function concentrado($sesion_id): void
     {
-        $this->guard([self::PERM_ADMIN]);
+        $this->guard([self::PERM_ADMIN, self::PERM_MENSUAL]);
 
         $sesion = $this->sesionesModel->find((int) $sesion_id);
         if (!$sesion) {
             (new Errors())->get404();
             return;
         }
+        $this->exigir_acceso($sesion, true);
+        $mensual = $this->es_mensual($sesion);
         $cajas  = $this->cajasModel->by_sesion((int) $sesion_id);
         $extras = $this->concentradoExtrasModel->by_sesion((int) $sesion_id);
 
@@ -675,19 +816,21 @@ class Arqueo
         unset($g);
 
         $concentrado = array_values($grupos);
-        echo $this->twig->render($this->route . 'concentrado.html', compact('sesion', 'concentrado'));
+        echo $this->twig->render($this->route . 'concentrado.html', compact('sesion', 'concentrado', 'mensual'));
     }
 
     /** Historial de auditoría de una sesión (solo admin). */
     public function auditoria($sesion_id): void
     {
-        $this->guard([self::PERM_ADMIN]);
+        $this->guard([self::PERM_ADMIN, self::PERM_MENSUAL]);
 
         $sesion = $this->sesionesModel->find((int) $sesion_id);
         if (!$sesion) {
             (new Errors())->get404();
             return;
         }
+        $this->exigir_acceso($sesion, true);
+        $mensual = $this->es_mensual($sesion);
         $logs = $this->auditLogModel->by_sesion((int) $sesion_id);
 
         // Mapa sucursal_id => nombre para mostrar en la tabla
@@ -696,7 +839,7 @@ class Arqueo
             $sucursales[$s['id']] = $s['nombre'];
         }
 
-        echo $this->twig->render($this->route . 'auditoria.html', compact('sesion', 'logs', 'sucursales'));
+        echo $this->twig->render($this->route . 'auditoria.html', compact('sesion', 'logs', 'sucursales', 'mensual'));
     }
 
     /**
@@ -708,7 +851,7 @@ class Arqueo
      */
     public function guardar_concentrado_extra(): void
     {
-        $this->guard([self::PERM_ADMIN]);
+        $this->guard([self::PERM_ADMIN, self::PERM_MENSUAL]);
         header('Content-Type: application/json');
 
         $in          = $this->input();
@@ -717,6 +860,7 @@ class Arqueo
         if ($sesion_id <= 0 || $sucursal_id <= 0) {
             $this->json(['success' => false, 'message' => 'Sesión y sucursal son obligatorias.']);
         }
+        $this->sesion_admin_json($sesion_id);
 
         $datos = [
             'capital_trabajo' => (float) ($in['capital_trabajo'] ?? 0),
@@ -777,13 +921,14 @@ class Arqueo
      */
     public function subir_imagen_concentrado(): void
     {
-        $this->guard([self::PERM_ADMIN]);
+        $this->guard([self::PERM_ADMIN, self::PERM_MENSUAL]);
 
         $sesion_id   = (int) ($_POST['sesion_id']   ?? 0);
         $sucursal_id = (int) ($_POST['sucursal_id'] ?? 0);
         if ($sesion_id <= 0 || $sucursal_id <= 0 || empty($_FILES['imagenes'])) {
             $this->json(['success' => false, 'message' => 'Faltan datos o archivos.']);
         }
+        $this->sesion_admin_json($sesion_id);
 
         $subidas = 0;
         $errores = [];
@@ -822,13 +967,14 @@ class Arqueo
     /** JSON: imágenes de una sucursal en una sesión. */
     public function imagenes_concentrado(): void
     {
-        $this->guard([self::PERM_ADMIN]);
+        $this->guard([self::PERM_ADMIN, self::PERM_MENSUAL]);
 
         $sesion_id   = (int) ($_GET['sesion_id']   ?? 0);
         $sucursal_id = (int) ($_GET['sucursal_id'] ?? 0);
         if ($sesion_id <= 0 || $sucursal_id <= 0) {
             $this->json(['success' => false, 'message' => 'Sesión y sucursal son obligatorias.']);
         }
+        $this->sesion_admin_json($sesion_id);
 
         $imagenes = array_map(function ($i) {
             return [
@@ -845,7 +991,7 @@ class Arqueo
     /** Sirve la imagen inline. GET /arqueo/ver_imagen_concentrado/{id} */
     public function ver_imagen_concentrado($imagen_id): void
     {
-        $this->guard([self::PERM_ADMIN]);
+        $this->guard([self::PERM_ADMIN, self::PERM_MENSUAL]);
 
         $img = $this->concentradoImagenesModel->get_by_id((int) $imagen_id);
         if (!$img || empty($img['file_path'])) {
@@ -853,6 +999,13 @@ class Arqueo
             echo 'Imagen no encontrada';
             return;
         }
+        $ses_img = $this->sesionesModel->find((int) $img['sesion_id']);
+        if (!$ses_img) {
+            http_response_code(404);
+            echo 'Imagen no encontrada';
+            return;
+        }
+        $this->exigir_acceso($ses_img, true);
 
         $fullPath = realpath(__DIR__ . '/../../' . $img['file_path']);
         $base     = realpath(__DIR__ . '/../../' . ArqueoConcentradoImagenesModel::UPLOAD_BASE);
@@ -881,7 +1034,7 @@ class Arqueo
      */
     public function eliminar_imagen_concentrado(): void
     {
-        $this->guard([self::PERM_ADMIN]);
+        $this->guard([self::PERM_ADMIN, self::PERM_MENSUAL]);
 
         $in        = $this->input();
         $imagen_id = (int) ($in['imagen_id'] ?? 0);
@@ -889,6 +1042,7 @@ class Arqueo
         if (!$img) {
             $this->json(['success' => false, 'message' => 'Imagen no encontrada.']);
         }
+        $this->sesion_admin_json((int) $img['sesion_id']);
 
         $ok = $this->concentradoImagenesModel->delete($imagen_id);
 
@@ -930,29 +1084,35 @@ class Arqueo
      */
     public function exportar_cajas($sesion_id): void
     {
-        $this->guard([self::PERM_ADMIN]);
+        $this->guard([self::PERM_ADMIN, self::PERM_MENSUAL]);
 
         $sesion = $this->sesionesModel->find((int) $sesion_id);
         if (!$sesion) {
             (new Errors())->get404();
             return;
         }
+        $this->exigir_acceso($sesion, true);
+        $mensual = $this->es_mensual($sesion);
         $cajas = $this->cajasModel->by_sesion((int) $sesion_id);
 
         $spreadsheet = new Spreadsheet();
         $sheet       = $spreadsheet->getActiveSheet();
         $sheet->setTitle('Cajas');
 
-        $sheet->fromArray(['Sucursal', 'Caja', 'Cajero', 'Asignado'], null, 'A1');
+        // Mensual: no hay asignación; la 4.ª columna es la fecha en que se contó cada caja.
+        $sheet->fromArray(['Sucursal', 'Caja', 'Cajero', $mensual ? 'Fecha de arqueo' : 'Asignado'], null, 'A1');
         $sheet->getStyle('A1:D1')->getFont()->setBold(true);
 
         $row = 2;
         foreach ($cajas as $c) {
+            $col4 = $mensual
+                ? (!empty($c['fecha_arqueo']) ? date('d/m/Y', strtotime($this->fecha_ymd($c['fecha_arqueo']))) : '—')
+                : ($c['asignado_nombre'] ?: 'Sin asignar');
             $sheet->fromArray([
                 $c['sucursal_nombre'],
                 (int) $c['caja_numero'],
                 $c['cajero_nombre'] ?: '—',
-                $c['asignado_nombre'] ?: 'Sin asignar',
+                $col4,
             ], null, "A{$row}");
             $row++;
         }
@@ -1050,6 +1210,7 @@ class Arqueo
             'costo_promedio'      => round((float) ($enc['costo_promedio'] ?? 0), 4),
             'tipo_cambio_compra'  => round((float) ($enc['tipo_cambio_compra'] ?? 0), 4),
             'tipo_cambio_venta'   => round((float) ($enc['tipo_cambio_venta'] ?? 0), 4),
+            'fecha_arqueo'        => $this->fecha_ymd($enc['fecha_arqueo'] ?? '') ?: null,
             'totales' => [
                 'total_fisico_dolares' => round((float) ($enc['total_fisico_dolares'] ?? 0), 2),
                 'total_fisico_mxn'     => round((float) ($enc['total_fisico_mxn'] ?? 0), 2),

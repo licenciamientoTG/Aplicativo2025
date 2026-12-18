@@ -278,14 +278,24 @@
       {% endif %}
       {% endif %}
 
-      {% if authorized(73) or authorized(74) %}
+      {% if authorized(73) or authorized(74) or authorized(119) %}
       <li class="sidebar-header">ARQUEO DOLLAR2GO</li>
+      {% if authorized(73) or authorized(74) %}
       <li class="sidebar-item">
         <a class="sidebar-link" href="{{ url('arqueo.index') }}">
           <i data-feather="dollar-sign"></i>
           <span class="align-middle">Arqueos</span>
         </a>
       </li>
+      {% endif %}
+      {% if authorized(119) %} {# Arqueos mensuales - acceso total #}
+      <li class="sidebar-item">
+        <a class="sidebar-link" href="{{ url('arqueo.mensual') }}">
+          <i data-feather="calendar"></i>
+          <span class="align-middle">Arqueos mensuales</span>
+        </a>
+      </li>
+      {% endif %}
       {% endif %}
 
       {% if authorized(62) %}

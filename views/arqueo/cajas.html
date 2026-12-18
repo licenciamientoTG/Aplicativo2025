@@ -21,7 +21,7 @@
             <i class="fas fa-file-excel"></i> Descargar Excel
         </a>
         {% endif %}
-        <a href="{{ url('arqueo.index') }}" class="btn btn-primary text-light small" style="border-radius:15px;">
+        <a href="{{ url(mensual ? 'arqueo.mensual' : 'arqueo.index') }}" class="btn btn-primary text-light small" style="border-radius:15px;">
             <i class="fas fa-backward"></i> Regresar
         </a>
     </span>
@@ -35,11 +35,11 @@
 </div>
 {% elseif sesion.estado == 'cerrado' %}
 <div class="alert alert-info">
-    <i class="fas fa-lock"></i> Arqueo <strong>cerrado</strong>. Las cajas son de solo lectura.
+    <i class="fas fa-lock"></i> Arqueo <strong>cerrado</strong>. {{ mensual ? 'Puedes seguir corrigiendo cajas; cada cambio queda en la auditoría.' : 'Las cajas son de solo lectura.' }}
 </div>
 {% endif %}
 
-{% if not es_admin and cajas is empty %}
+{% if not es_admin and not mensual and cajas is empty %}
 <div class="alert alert-warning">
     <i class="fas fa-user-slash"></i> No tienes cajas asignadas en este arqueo.
     Pide a un administrador que te asigne.
@@ -54,7 +54,7 @@
           <th>Sucursal</th>
           <th class="text-center">Caja</th>
           <th>Cajero</th>
-          <th>Asignado a</th>
+          <th>{{ mensual ? 'Fecha de arqueo' : 'Asignado a' }}</th>
           <th class="text-center">Estado</th>
           <th class="text-end">Resultado Final</th>
           <th class="text-end">Acción</th>
@@ -67,7 +67,9 @@
           <td class="text-center">{{ c.caja_numero }}</td>
           <td>{{ c.cajero_nombre }}</td>
           <td>
-            {% if es_admin and sesion.estado != 'cerrado' %}
+            {% if mensual %}
+            {{ c.fecha_arqueo ? c.fecha_arqueo|date('d/m/Y') : '—' }}
+            {% elseif es_admin and sesion.estado != 'cerrado' %}
             <select class="selectpicker select-asignar" data-live-search="true" data-size="8" data-width="190px" data-container="body" data-caja-id="{{ c.id }}">
               <option value="0">— Sin asignar —</option>
               {% for u in usuarios %}

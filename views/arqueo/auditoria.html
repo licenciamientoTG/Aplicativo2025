@@ -29,7 +29,7 @@
 {% block menutitle %}
 <div style="display:flex; justify-content:space-between; align-items:center;">
     <span>Auditoría — {{ sesion.nombre }} ({{ sesion.fecha|date('d/m/Y') }})</span>
-    <a href="{{ url('arqueo.index') }}" class="btn btn-primary text-light small" style="border-radius:15px;">
+    <a href="{{ url(mensual ? 'arqueo.mensual' : 'arqueo.index') }}" class="btn btn-primary text-light small" style="border-radius:15px;">
         <i class="fas fa-backward"></i> Regresar
     </a>
 </div>
@@ -124,7 +124,7 @@
     resultado_final: 'Resultado final',
     capital_trabajo: 'Capital de Trabajo', gastos_tramite: 'Gastos en trámite',
     adeudo: 'Adeudo', reinversion: 'Reinversión', utilidad: 'Utilidad',
-    estado: 'Estado', nombre: 'Nombre', fecha: 'Fecha',
+    estado: 'Estado', nombre: 'Nombre', fecha: 'Fecha', tipo: 'Tipo', fecha_arqueo: 'Fecha de arqueo',
     numero_vale: 'Número de vale', concepto: 'Concepto',
     dolares: 'Dólares', mxn: 'MXN',
     asignado_user_id: 'Usuario asignado (id)', asignado_nombre: 'Usuario asignado',
