@@ -1777,6 +1777,7 @@ async function cash_sales_table(){
             .search(this.value) // Busca el valor del input
             .draw(); // Redibuja la tabla
     });
+    var pesos = $.fn.dataTable.render.number(',', '.', 2, '$');
     let cash_sales_table =$('#cash_sales_table').DataTable({
         order: [0, "asc"],
         colReorder: true,
@@ -1787,9 +1788,22 @@ async function cash_sales_table(){
             {
                 extend: 'excel',
                 className: 'btn btn-success',
-                text: ' Excel'
+                text: '<i class="fas fa-file-excel"></i> Excel',
+                // 'export' no existe en render.number: Excel recibe el número crudo, no el texto "$1,234.50"
+                exportOptions: { orthogonal: 'export' }
             },
         ],
+        language: {
+            search: 'Buscar:',
+            lengthMenu: 'Mostrar _MENU_ renglones',
+            info: '_START_–_END_ de _TOTAL_ renglones',
+            infoEmpty: '0 renglones',
+            infoFiltered: '(filtrados de _MAX_)',
+            zeroRecords: 'Ningún renglón coincide con los filtros',
+            emptyTable: 'Sin ventas de contado para la estación y fechas elegidas',
+            loadingRecords: 'Cargando…',
+            paginate: { first: 'Primera', last: 'Última', next: 'Siguiente', previous: 'Anterior' }
+        },
         ajax: {
             method: 'POST',
             data: {
@@ -1818,18 +1832,19 @@ async function cash_sales_table(){
             }
         },
         columns: [
-            { data: 'Fecha' },
+            { data: 'Fecha', name: 'Fecha' },
             { data: 'Gasolinera' },
             { data: 'Turno' },
-            { data: 'Dolares' },
-            { data: 'Dolares2' },
-            { data: 'Mn' },
-            { data: 'Morralla' },
-            { data: 'Cheques' },
-            { data: 'INTERL - Efectivo' },
+            { data: 'Dolares', name: 'Dolares', className: 'cs-num', render: pesos },
+            // Dolares2 sin "$": no está claro si son dólares o pesos, así que solo lleva separadores
+            { data: 'Dolares2', name: 'Dolares2', className: 'cs-num', render: $.fn.dataTable.render.number(',', '.', 2) },
+            { data: 'Mn', name: 'Mn', className: 'cs-num', render: pesos },
+            { data: 'Morralla', name: 'Morralla', className: 'cs-num', render: pesos },
+            { data: 'Cheques', name: 'Cheques', className: 'cs-num', render: pesos },
+            { data: 'INTERL - Efectivo', name: 'Interl', className: 'cs-num', render: pesos },
         ],
         deferRender: true,
-        // destroy: true, 
+        // destroy: true,
         createdRow: function (row, data, dataIndex) {
         },
         initComplete: function () {
@@ -1837,7 +1852,18 @@ async function cash_sales_table(){
             // addStationSummaryRow(dynamicColumns);  // Agregar fila de sumatoria por estación
 
         },
-        footerCallback: function (row, data, start, end, display) {
+        // Totales de los renglones que quedan tras el buscador y los filtros; columnas por nombre porque colReorder las mueve
+        footerCallback: function () {
+            var api = this.api();
+            var visibles = { search: 'applied' };
+            var filtrado = api.rows(visibles).count() < api.rows().count();
+            $(api.column('Fecha:name').footer()).text(filtrado ? 'Total filtrado' : 'Total');
+            ['Dolares', 'Dolares2', 'Mn', 'Morralla', 'Cheques', 'Interl'].forEach(function (nombre) {
+                var col = api.column(nombre + ':name', visibles);
+                var tot = col.data().reduce(function (a, b) { return a + (parseFloat(b) || 0); }, 0);
+                var fmt = nombre === 'Dolares2' ? $.fn.dataTable.render.number(',', '.', 2) : pesos;
+                $(api.column(nombre + ':name').footer()).text(fmt.display(tot));
+            });
         }
     });
 }
@@ -1879,9 +1905,22 @@ async function values_report_table(){
             {
                 extend: 'excel',
                 className: 'btn btn-success',
-                text: ' Excel'
+                text: '<i class="fas fa-file-excel"></i> Excel',
+                // 'export' no existe en render.number: Excel recibe el número crudo, no el texto "$1,234.50"
+                exportOptions: { orthogonal: 'export' }
             },
         ],
+        language: {
+            search: 'Buscar:',
+            lengthMenu: 'Mostrar _MENU_ renglones',
+            info: '_START_–_END_ de _TOTAL_ renglones',
+            infoEmpty: '0 renglones',
+            infoFiltered: '(filtrados de _MAX_)',
+            zeroRecords: 'Ningún renglón coincide con los filtros',
+            emptyTable: 'Sin ingresos para la estación, fechas y valores elegidos',
+            loadingRecords: 'Cargando…',
+            paginate: { first: 'Primera', last: 'Última', next: 'Siguiente', previous: 'Anterior' }
+        },
         ajax: {
             method: 'POST',
             data: {
@@ -1910,17 +1949,38 @@ async function values_report_table(){
             }
         },
         columns: [
-            { data: 'Estacion' },
+            { data: 'Estacion', name: 'Estacion' },
             { data: 'Fecha' },
             { data: 'Isla' },
             { data: 'Turno' },
-            { data: 'Valor' },
-            { data: 'Cantidad' },
-            { data: 'Monto' },
+            { data: 'Valor', name: 'Valor' },
+            { data: 'Cantidad', name: 'Cantidad', className: 'vr-num', render: $.fn.dataTable.render.number(',', '.', 3) },
+            { data: 'Monto', name: 'Monto', className: 'vr-num', render: $.fn.dataTable.render.number(',', '.', 2, '$') },
         ],
         deferRender: true,
         initComplete: function () {
             $('.table-responsive').removeClass('loading');
+        },
+        // Totales de los renglones que quedan tras el buscador y los filtros por columna
+        // Columnas por nombre (no por índice) porque colReorder puede moverlas
+        footerCallback: function () {
+            var api = this.api();
+            var visibles = { search: 'applied' };
+            var suma = function (col) {
+                return api.column(col, visibles).data().reduce(function (a, b) { return a + (parseFloat(b) || 0); }, 0);
+            };
+            var filtrado = api.rows(visibles).count() < api.rows().count();
+            $(api.column('Estacion:name').footer()).text(filtrado ? 'Total filtrado' : 'Total');
+
+            // Cantidad solo se suma si todos los renglones son del mismo tipo de valor: mezclar tipos no da una cifra con sentido
+            var tipos = api.column('Valor:name', visibles).data().unique().count();
+            var $cantidad = $(api.column('Cantidad:name').footer());
+            if (tipos <= 1) {
+                $cantidad.text($.fn.dataTable.render.number(',', '.', 3).display(suma('Cantidad:name'))).removeAttr('title');
+            } else {
+                $cantidad.text('—').attr('title', 'Hay ' + tipos + ' tipos de valor; filtre uno para sumar la cantidad');
+            }
+            $(api.column('Monto:name').footer()).text($.fn.dataTable.render.number(',', '.', 2, '$').display(suma('Monto:name')));
         }
     });
 }

@@ -1,6 +1,12 @@
 {% extends "views/layouts/base.html" %}
 {% block title %}Reporte de Valores{% endblock %}
-{% block mycss %}{% endblock %}
+{% block mycss %}
+<style>
+    #values_report_table td.vr-num,
+    #values_report_table th.vr-num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    #values_report_table tfoot th { border-top: 2px solid #dee2e6; font-weight: 700; white-space: nowrap; }
+</style>
+{% endblock %}
 {% block menutitle %}Reporte de Valores{% endblock %}
 {% block content %}
 
@@ -59,20 +65,20 @@
                             <th>Isla</th>
                             <th>Turno</th>
                             <th>Valor</th>
-                            <th>Cantidad</th>
-                            <th>Monto</th>
+                            <th class="vr-num">Cantidad</th>
+                            <th class="vr-num">Monto</th>
                         </tr>
                     </thead>
                     <tbody></tbody>
                     <tfoot>
                         <tr>
-                            <th>Estación</th>
-                            <th>Fecha</th>
-                            <th>Isla</th>
-                            <th>Turno</th>
-                            <th>Valor</th>
-                            <th>Cantidad</th>
-                            <th>Monto</th>
+                            <th>Total</th>
+                            <th></th>
+                            <th></th>
+                            <th></th>
+                            <th></th>
+                            <th class="vr-num"></th>
+                            <th class="vr-num"></th>
                         </tr>
                     </tfoot>
                 </table>

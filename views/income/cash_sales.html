@@ -51,6 +51,10 @@ table.dataTable tfoot th, table.dataTable tfoot td {
     color: #ffffff !important;
 
 }
+#cash_sales_table td.cs-num,
+#cash_sales_table th.cs-num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#cash_sales_table tfoot th { font-weight: 700; white-space: nowrap; }
+
 .border_OG{
     border: 0.5px solid #0c202091 !important;
     background-color: #6d7277e8;
@@ -102,26 +106,26 @@ table.dataTable tfoot th, table.dataTable tfoot td {
                             <th>Fecha</th>
                             <th>Estacion</th>
                             <th>Turno</th>
-                            <th>Dolares (MN)</th>
-                            <th>Dolares2</th>
-                            <th>MN</th>
-                            <th>Morralla</th>
-                            <th>Cheque</th>
-                            <th>INTERL - Efectivo</th>
+                            <th class="cs-num">Dolares (MN)</th>
+                            <th class="cs-num">Dolares2</th>
+                            <th class="cs-num">MN</th>
+                            <th class="cs-num">Morralla</th>
+                            <th class="cs-num">Cheque</th>
+                            <th class="cs-num">INTERL - Efectivo</th>
                         </tr>
                     </thead>
                     <tbody></tbody>
                     <tfoot>
                         <tr>
-                            <th>Fecha</th>
-                            <th>Estacion</th>
-                            <th>Turno</th>
-                            <th>Dolares (MN)</th>
-                            <th>Dolares2</th>
-                            <th>MN</th>
-                            <th>Morralla</th>
-                            <th>Cheque</th>
-                            <th>INTERL - Efectivo</th>
+                            <th>Total</th>
+                            <th></th>
+                            <th></th>
+                            <th class="cs-num"></th>
+                            <th class="cs-num"></th>
+                            <th class="cs-num"></th>
+                            <th class="cs-num"></th>
+                            <th class="cs-num"></th>
+                            <th class="cs-num"></th>
                         </tr>
                     </tfoot>
                 </table>
