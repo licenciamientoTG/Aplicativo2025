@@ -1,0 +1,108 @@
+{# views/arqueo/calificaciones.html — Concentrado de calificaciones de la auditoría operativa (arqueos mensuales) #}
+{% extends "views/layouts/base.html" %}
+{% import _self as m %}
+{% macro nivel(v) %}{% if v is null %}nivel-na{% elseif v >= 96 %}nivel-ok{% elseif v >= 90 %}nivel-bien{% elseif v >= 80 %}nivel-ries{% else %}nivel-mal{% endif %}{% endmacro %}
+{% macro pct(v) %}{{ v is null ? '—' : (v|number_format(2, '.', ',') ~ '%') }}{% endmacro %}
+{% block title %}Concentrado de calificaciones — {{ sesion.nombre }}{% endblock %}
+{% block mycss %}
+<style>
+    .cal-tabla { width:100%; font-size:.9rem; border-collapse:collapse; }
+    .cal-tabla thead th { background:#1e293b; color:#fff; font-size:.72rem; text-transform:uppercase; letter-spacing:.05em;
+                          padding:.65rem .8rem; text-align:center; white-space:nowrap; }
+    .cal-tabla thead th.izq { text-align:left; }
+    .cal-tabla tbody td { padding:.55rem .8rem; border-bottom:1px solid #e9ecef; text-align:center; font-variant-numeric:tabular-nums; }
+    .cal-tabla tbody td.izq { text-align:left; }
+    .cal-tabla tbody tr:hover { background:rgb(28 69 135 / 4%); }
+    .cal-tabla td.pos { color:#adb5bd; width:44px; }
+    .cal-tabla td.suc a { font-weight:600; color:#1e293b; text-decoration:none; }
+    .cal-tabla td.suc a:hover { text-decoration:underline; }
+    .cal-tabla td.fecha { color:#64748b; white-space:nowrap; }
+    .cal-tabla td.val { font-weight:600; }
+    .cal-tabla td.prom { font-weight:800; background:#f8fafc; border-left:2px solid #e2e8f0; }
+    .cal-tabla tr.sin-aud td { color:#94a3b8; }
+    .cal-tabla tfoot td { padding:.65rem .8rem; text-align:center; font-weight:700; background:#f1f5f9; border-top:3px double #1e293b;
+                          font-variant-numeric:tabular-nums; }
+    .cal-tabla tfoot td.izq { text-align:right; text-transform:uppercase; font-size:.75rem; letter-spacing:.05em; }
+    .nivel-ok   { color:#198754; background:rgb(25 135 84 / 10%); }
+    .nivel-bien { color:#0077b3; background:rgb(0 149 218 / 10%); }
+    .nivel-ries { color:#B45309; background:rgb(180 83 9 / 12%); }
+    .nivel-mal  { color:#dc3545; background:rgb(220 53 69 / 10%); }
+    .nivel-na   { color:#94a3b8; }
+    .prov { color:#B45309; font-weight:700; cursor:help; }
+    .escala { display:flex; flex-wrap:wrap; gap:.6rem; margin-top:1rem; }
+    .escala .item { border-radius:.4rem; padding:.35rem .7rem; font-size:.78rem; font-weight:600; }
+    .escala .rango { font-variant-numeric:tabular-nums; margin-right:.4rem; }
+    @media print {
+        .no-print, #sidebar, .navbar { display:none !important; }
+        .cal-tabla thead th, .cal-tabla td, .escala .item { -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+    }
+</style>
+{% endblock %}
+{% block menutitle %}
+<div style="display:flex; justify-content:space-between; align-items:center;">
+    <span>Concentrado de calificaciones — {{ sesion.nombre }}</span>
+    <span class="no-print">
+        <button type="button" class="btn btn-outline-light small" style="border-radius:15px; border-color:#fff;" onclick="window.print()">
+            <i class="fas fa-print"></i> Imprimir
+        </button>
+        <a href="{{ url('arqueo.mensual') }}" class="btn btn-primary text-light small" style="border-radius:15px;">
+            <i class="fas fa-backward"></i> Regresar
+        </a>
+    </span>
+</div>
+{% endblock %}
+{% block content %}
+
+<div class="card">
+  <div class="card-body table-responsive">
+    <div class="small text-muted mb-2">
+      Auditoría operativa · {{ auditadas }} de {{ filas|length }} sucursales con auditoría, ordenadas de mayor a menor promedio.
+    </div>
+    <table class="cal-tabla">
+      <thead>
+        <tr>
+          <th>#</th>
+          <th class="izq">Sucursal</th>
+          <th>Fecha</th>
+          {% for clave, titulo in titulos %}<th>{{ titulo }}</th>{% endfor %}
+          <th>Promedio por sucursal</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for f in filas %}
+        <tr class="{{ f.auditada ? '' : 'sin-aud' }}">
+          <td class="pos">{{ loop.index }}</td>
+          <td class="izq suc">
+            <a href="{{ url('arqueo.operativa', {sesion_id: sesion.id, sucursal_id: f.sucursal_id}) }}">{{ f.sucursal }}</a>
+            {% if f.pendientes > 0 %}<span class="prov" title="Faltan {{ f.pendientes }} punto(s) por evaluar: calificación provisional">*</span>{% endif %}
+          </td>
+          <td class="fecha">{{ f.fecha ? f.fecha|date('d/m/Y') : (f.auditada ? '—' : 'Sin auditoría') }}</td>
+          {% for clave, titulo in titulos %}
+          <td class="val {{ m.nivel(attribute(f, clave)) }}">{{ m.pct(attribute(f, clave)) }}</td>
+          {% endfor %}
+          <td class="prom {{ m.nivel(f.final) }}">{{ m.pct(f.final) }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      <tfoot>
+        <tr>
+          <td colspan="3" class="izq">Promedio general</td>
+          {% for clave, titulo in titulos %}
+          <td class="{{ m.nivel(promedios[clave]) }}">{{ m.pct(promedios[clave]) }}</td>
+          {% endfor %}
+          <td class="{{ m.nivel(promedios.final) }}">{{ m.pct(promedios.final) }}</td>
+        </tr>
+      </tfoot>
+    </table>
+
+    <div class="escala">
+      <span class="item nivel-ok"><span class="rango">96 – 100</span> Sin hallazgo · Satisfactorio</span>
+      <span class="item nivel-bien"><span class="rango">90 – 95.99</span> Aceptable</span>
+      <span class="item nivel-ries"><span class="rango">80 – 89.99</span> Con riesgo de afectación patrimonial · Crítico</span>
+      <span class="item nivel-mal"><span class="rango">0 – 79.99</span> Omisión de procedimiento · Insatisfactorio</span>
+    </div>
+    <div class="small text-muted mt-2">* Calificación provisional: la auditoría de esa sucursal tiene puntos sin evaluar.</div>
+  </div>
+</div>
+
+{% endblock %}

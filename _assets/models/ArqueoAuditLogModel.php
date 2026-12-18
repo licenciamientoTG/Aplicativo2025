@@ -17,6 +17,7 @@ class ArqueoAuditLogModel extends Model
     const ACC_SUBIR_IMAGEN        = 'SUBIR_IMAGEN';
     const ACC_ELIMINAR_IMAGEN     = 'ELIMINAR_IMAGEN';
     const ACC_ELIMINAR_SESION     = 'ELIMINAR_SESION';
+    const ACC_GUARDAR_OPERATIVA   = 'GUARDAR_OPERATIVA';
 
     /**
      * Inserta un movimiento. $antes/$despues son arrays (o null) y se

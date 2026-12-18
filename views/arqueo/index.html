@@ -70,7 +70,7 @@
 {% endfor %}
 
 <div class="row g-3 mb-3">
-    <div class="col-6 {{ mensual ? 'col-lg-4' : 'col-lg-3' }}">
+    <div class="col-6 col-lg-3">
         <div class="kpi-card">
             <div class="kpi-icon kpi-rojo"><i class="fas fa-clipboard-list"></i></div>
             <div>
@@ -79,7 +79,9 @@
             </div>
         </div>
     </div>
-    <div class="col-6 {{ mensual ? 'col-lg-4' : 'col-lg-3' }}">
+    {# Los mensuales no se cierran: solo se muestra el total. #}
+    {% if not mensual %}
+    <div class="col-6 col-lg-3">
         <div class="kpi-card">
             <div class="kpi-icon kpi-verde"><i class="fas fa-lock-open"></i></div>
             <div>
@@ -88,7 +90,7 @@
             </div>
         </div>
     </div>
-    {% if not mensual %}
+
     <div class="col-6 col-lg-3">
         <div class="kpi-card">
             <div class="kpi-icon kpi-ambar"><i class="fas fa-calendar-alt"></i></div>
@@ -98,8 +100,7 @@
             </div>
         </div>
     </div>
-    {% endif %}
-    <div class="col-6 {{ mensual ? 'col-lg-4' : 'col-lg-3' }}">
+    <div class="col-6 col-lg-3">
         <div class="kpi-card">
             <div class="kpi-icon kpi-azul"><i class="fas fa-lock"></i></div>
             <div>
@@ -108,6 +109,7 @@
             </div>
         </div>
     </div>
+    {% endif %}
 </div>
 
 <div class="card">
@@ -142,14 +144,19 @@
                     <td class="text-end">
                         <div class="acciones-sesion">
                             {% if s.estado != 'programado' %}
-                            <a href="{{ url('arqueo.cajas', {sesion_id: s.id}) }}" class="btn btn-sm btn-outline-primary" title="Captura por caja">
-                                <i class="fas fa-cash-register"></i> Cajas
+                            <a href="{{ url('arqueo.cajas', {sesion_id: s.id}) }}" class="btn btn-sm btn-outline-primary" title="{{ mensual ? 'Sucursales del arqueo' : 'Captura por caja' }}">
+                                <i class="fas fa-{{ mensual ? 'building' : 'cash-register' }}"></i> {{ mensual ? 'Sucursales' : 'Cajas' }}
                             </a>
                             {% endif %}
                             {% if es_admin %}
                             <a href="{{ url('arqueo.concentrado', {sesion_id: s.id}) }}" class="btn btn-sm btn-outline-secondary" title="Concentrado de la sesión">
                                 <i class="fas fa-table"></i> Concentrado
                             </a>
+                            {% if mensual %}
+                            <a href="{{ url('arqueo.calificaciones', {sesion_id: s.id}) }}" class="btn btn-sm btn-outline-secondary" title="Calificaciones de la auditoría operativa por sucursal">
+                                <i class="fas fa-chart-bar"></i> Concentrado de calificaciones
+                            </a>
+                            {% endif %}
                             {% else %}
                             <button type="button" class="btn btn-sm btn-outline-secondary" title="Concentrado de la sesión"
                                     onclick="alertify.error('Solo los administradores pueden ver el concentrado.')">
@@ -161,7 +168,7 @@
                                 <button class="btn btn-sm btn-success" onclick="abrirSesion({{ s.id }})" title="Abrir arqueo">
                                     <i class="fas fa-lock-open"></i> Abrir
                                 </button>
-                                {% elseif s.estado == 'abierto' %}
+                                {% elseif s.estado == 'abierto' and not mensual %}
                                 <button class="btn btn-sm btn-primary" onclick="cerrarSesion({{ s.id }})" title="Cerrar arqueo">
                                     <i class="fas fa-lock"></i> Cerrar
                                 </button>

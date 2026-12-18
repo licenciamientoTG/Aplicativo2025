@@ -63,6 +63,8 @@ class Tesoreria
         '0652978520',    // Banorte, Estación Custodia SA de CV (catálogo Id 3362, agregada 2026-12-17)
         '066001530012',  // Banregio, Diaz Gas SA de CV (catálogo Id 3351, agregada 2026-12-17)
         '0191789880',    // BBVA, Diaz Gas SA de CV (catálogo Id 3348, agregada 2026-12-17)
+        '65508237291',   // Santander, SMA Picachos SA de CV (CLABE ...2910, catálogo Id 1928, agregada 2026-12-18)
+        '65508237533',   // Santander, SMA Ventanas SA de CV (CLABE ...5331, catálogo Id 1929, agregada 2026-12-18)
     ];
 
     /**

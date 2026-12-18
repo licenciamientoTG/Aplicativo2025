@@ -83,6 +83,7 @@ class Arqueo
     public ArqueoConcentradoImagenesModel $concentradoImagenesModel;
     public ArqueoCapitalBaseModel $capitalBaseModel;
     public ArqueoAuditLogModel $auditLogModel;
+    public ArqueoOperativaModel $operativaModel;
     public UsuariosModel $usuariosModel;
 
     public function __construct($twig)
@@ -97,6 +98,7 @@ class Arqueo
         $this->concentradoImagenesModel = new ArqueoConcentradoImagenesModel();
         $this->capitalBaseModel       = new ArqueoCapitalBaseModel();
         $this->auditLogModel          = new ArqueoAuditLogModel();
+        $this->operativaModel         = new ArqueoOperativaModel();
         $this->usuariosModel          = new UsuariosModel();
     }
 
@@ -295,7 +297,8 @@ class Arqueo
             $cajas    = $this->cajasModel->by_sesion_asignadas((int) $sesion_id, (int) $this->user_id());
             $usuarios = [];
         }
-        echo $this->twig->render($this->route . 'cajas.html', compact('sesion', 'cajas', 'es_admin', 'usuarios', 'mensual'));
+        $operativas = $mensual ? $this->operativaModel->resumen_by_sesion((int) $sesion_id) : [];
+        echo $this->twig->render($this->route . 'cajas.html', compact('sesion', 'cajas', 'es_admin', 'usuarios', 'mensual', 'operativas'));
     }
 
     /**
@@ -531,6 +534,9 @@ class Arqueo
             $this->json(['success' => false, 'message' => 'Sesión no encontrada.']);
         }
         $this->exigir_acceso($sesion, true);
+        if ($this->es_mensual($sesion)) {
+            $this->json(['success' => false, 'message' => 'Los arqueos mensuales no se cierran.']);
+        }
         if ($sesion['estado'] !== 'abierto') {
             $this->json(['success' => false, 'message' => 'Solo se puede cerrar una sesión abierta.']);
         }
@@ -733,6 +739,374 @@ class Arqueo
             $this->cajasModel->sql->rollBack();
             $this->json(['success' => false, 'message' => $e->getMessage()]);
         }
+    }
+
+    /* ===================================================================== */
+    /* Auditoría operativa (solo arqueos mensuales, permiso 119)             */
+    /* ===================================================================== */
+
+    private const OP_TITULOS = [
+        'operativa'  => 'Operativa',
+        'imagen'     => 'Imagen',
+        'mobiliario' => 'Mobiliario',
+        'seguridad'  => 'Seguridad',
+        'legal'      => 'Legal',
+    ];
+
+    /** Nombre de la sucursal por id (null si no existe en SUCURSALES). */
+    private function sucursal_nombre(int $sucursal_id): ?string
+    {
+        foreach (self::SUCURSALES as $s) {
+            if ($s['id'] === $sucursal_id) {
+                return $s['nombre'];
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Calificaciones de la auditoría operativa. Por sección:
+     * puntos cumplidos / puntos evaluados * 100 (no_aplica y pendiente no
+     * cuentan). Final = promedio de las secciones con puntos evaluados.
+     * $resultados: item_id => 'cumple'|'no_cumple'|'no_aplica'|'pendiente'.
+     */
+    private function calcular_operativa(array $items, array $resultados): array
+    {
+        $r   = $this->resumen_secciones_operativa($items, $resultados);
+        $cal = [];
+        foreach (array_keys(self::OP_TITULOS) as $sec) {
+            $cal[$sec] = $r['secciones'][$sec]['pct'];
+        }
+        $cal['final']      = $r['final'];
+        $cal['pendientes'] = $r['pendientes'];
+        return $cal;
+    }
+
+    /**
+     * Por sección: alcance (puntos evaluados), obtenido (puntos cumplidos) y
+     * % de cumplimiento; más el promedio final y los puntos pendientes.
+     */
+    private function resumen_secciones_operativa(array $items, array $resultados): array
+    {
+        $secciones = [];
+        foreach (array_keys(self::OP_TITULOS) as $sec) {
+            $secciones[$sec] = ['alcance' => 0, 'obtenido' => 0, 'pct' => null];
+        }
+        $pendientes = 0;
+        foreach ($items as $it) {
+            $res = $resultados[(int) $it['id']] ?? 'pendiente';
+            $sec = $it['seccion'];
+            if ($res === 'cumple') {
+                $secciones[$sec]['obtenido'] += (int) $it['puntos'];
+                $secciones[$sec]['alcance']  += (int) $it['puntos'];
+            } elseif ($res === 'no_cumple') {
+                $secciones[$sec]['alcance'] += (int) $it['puntos'];
+            } elseif ($res === 'pendiente') {
+                $pendientes++;
+            }
+        }
+        $suma = 0.0;
+        $n = 0;
+        foreach ($secciones as $sec => &$s) {
+            if ($s['alcance'] > 0) {
+                $s['pct'] = round($s['obtenido'] / $s['alcance'] * 100, 2);
+                $suma += $s['pct'];
+                $n++;
+            }
+        }
+        unset($s);
+        return [
+            'secciones'  => $secciones,
+            'final'      => $n > 0 ? round($suma / $n, 2) : null,
+            'pendientes' => $pendientes,
+        ];
+    }
+
+    /** Sesión mensual + sucursal válida o corta con 404/JSON. Devuelve [sesion, nombre_sucursal]. */
+    private function contexto_operativa(int $sesion_id, int $sucursal_id, bool $json): array
+    {
+        $sesion = $this->sesionesModel->find($sesion_id);
+        $nombre = $this->sucursal_nombre($sucursal_id);
+        if (!$sesion || $nombre === null) {
+            if ($json) {
+                $this->json(['success' => false, 'message' => 'Sesión o sucursal no encontrada.']);
+            }
+            (new Errors())->get404();
+            exit;
+        }
+        $this->exigir_acceso($sesion, true);
+        if (!$this->es_mensual($sesion)) {
+            if ($json) {
+                $this->json(['success' => false, 'message' => 'La auditoría operativa solo aplica a arqueos mensuales.']);
+            }
+            (new Errors())->get404();
+            exit;
+        }
+        return [$sesion, $nombre];
+    }
+
+    /** Formulario de la auditoría operativa de una sucursal. */
+    public function operativa($sesion_id, $sucursal_id): void
+    {
+        $this->guard([self::PERM_MENSUAL]);
+        [$sesion, $sucursal_nombre] = $this->contexto_operativa((int) $sesion_id, (int) $sucursal_id, false);
+        $sucursal_id = (int) $sucursal_id;
+
+        $items = $this->operativaModel->items();
+        $aud   = $this->operativaModel->find((int) $sesion_id, $sucursal_id);
+        $det   = $aud ? $this->operativaModel->detalle((int) $aud['id']) : [];
+
+        if (!$aud) {
+            // Valores iniciales: el cajero de la caja ya capturada y el usuario actual como auditor.
+            $cajero = '';
+            foreach ($this->cajasModel->by_sesion((int) $sesion_id) as $c) {
+                if ((int) $c['sucursal_id'] === $sucursal_id && trim((string) $c['cajero_nombre']) !== '') {
+                    $cajero = $c['cajero_nombre'];
+                    break;
+                }
+            }
+            $aud = [
+                'cajero_nombre'    => $cajero,
+                'encargado_nombre' => '',
+                'auditor_nombre'   => $this->user_name(),
+                'fecha'            => date('Y-m-d'),
+                'cal_final'        => null,
+                'pendientes'       => count($items),
+            ];
+        } else {
+            $aud['fecha'] = $this->fecha_ymd($aud['fecha'] ?? '');
+        }
+
+        $secciones = [];
+        foreach (self::OP_TITULOS as $clave => $titulo) {
+            $secciones[$clave] = ['titulo' => $titulo, 'items' => []];
+        }
+        foreach ($items as $it) {
+            $r = $det[(int) $it['id']] ?? null;
+            $it['resultado'] = $r['resultado'] ?? 'pendiente';
+            $it['hallazgo']  = $r['hallazgo'] ?? '';
+            $secciones[$it['seccion']]['items'][] = $it;
+        }
+
+        $mensual = true;
+        echo $this->twig->render($this->route . 'operativa.html', compact(
+            'sesion', 'sucursal_id', 'sucursal_nombre', 'secciones', 'aud', 'mensual'
+        ));
+    }
+
+    /**
+     * Concentrado de calificaciones de la auditoría operativa: una fila por
+     * sucursal con las 5 secciones y el promedio, de mayor a menor. Las
+     * sucursales sin auditoría van al final. Solo arqueos mensuales (119).
+     */
+    public function calificaciones($sesion_id): void
+    {
+        $this->guard([self::PERM_MENSUAL]);
+        $sesion = $this->sesionesModel->find((int) $sesion_id);
+        if (!$sesion) {
+            (new Errors())->get404();
+            return;
+        }
+        $this->exigir_acceso($sesion, true);
+        if (!$this->es_mensual($sesion)) {
+            (new Errors())->get404();
+            return;
+        }
+
+        $auditorias = $this->operativaModel->by_sesion((int) $sesion_id);
+        $claves = ['operativa', 'imagen', 'mobiliario', 'seguridad', 'legal'];
+        $filas = [];
+        $vistas = [];
+        foreach (self::SUCURSALES as $s) {
+            if (isset($vistas[$s['id']])) {
+                continue; // Waterfill y Perez Serna tienen 2 cajas pero una sola auditoría
+            }
+            $vistas[$s['id']] = true;
+            $a = $auditorias[$s['id']] ?? null;
+            $fila = [
+                'sucursal_id' => $s['id'],
+                'sucursal'    => $s['nombre'],
+                'auditada'    => $a !== null,
+                'final'       => $a && $a['cal_final'] !== null ? (float) $a['cal_final'] : null,
+                'pendientes'  => $a ? (int) $a['pendientes'] : 0,
+                'fecha'       => $a ? $this->fecha_ymd($a['fecha'] ?? '') : '',
+            ];
+            foreach ($claves as $c) {
+                $fila[$c] = $a && $a['cal_' . $c] !== null ? (float) $a['cal_' . $c] : null;
+            }
+            $filas[] = $fila;
+        }
+        // Mayor promedio primero; sin calificación al final (orden estable por nombre).
+        usort($filas, function ($x, $y) {
+            if ($x['final'] === null && $y['final'] === null) {
+                return strcmp($x['sucursal'], $y['sucursal']);
+            }
+            if ($x['final'] === null) { return 1; }
+            if ($y['final'] === null) { return -1; }
+            return $y['final'] <=> $x['final'] ?: strcmp($x['sucursal'], $y['sucursal']);
+        });
+
+        // Promedio de cada columna sobre las sucursales que sí tienen calificación.
+        $promedios = [];
+        foreach (array_merge($claves, ['final']) as $c) {
+            $vals = array_filter(array_column($filas, $c), fn($v) => $v !== null);
+            $promedios[$c] = $vals ? round(array_sum($vals) / count($vals), 2) : null;
+        }
+        $auditadas = count(array_filter($filas, fn($f) => $f['auditada']));
+
+        $titulos = self::OP_TITULOS;
+        $mensual = true;
+        echo $this->twig->render($this->route . 'calificaciones.html', compact(
+            'sesion', 'filas', 'promedios', 'titulos', 'auditadas', 'mensual'
+        ));
+    }
+
+    /**
+     * Carátula imprimible de la auditoría operativa de una sucursal
+     * (resumen de las 5 secciones, calificación final y firmas).
+     */
+    public function caratula($sesion_id, $sucursal_id): void
+    {
+        $this->guard([self::PERM_MENSUAL]);
+        [$sesion, $sucursal_nombre] = $this->contexto_operativa((int) $sesion_id, (int) $sucursal_id, false);
+
+        $aud = $this->operativaModel->find((int) $sesion_id, (int) $sucursal_id);
+        if (!$aud) {
+            echo 'Aún no hay una auditoría operativa guardada para esta sucursal.';
+            return;
+        }
+        $items = $this->operativaModel->items();
+        $det   = $this->operativaModel->detalle((int) $aud['id']);
+        $resultados = [];
+        foreach ($items as $it) {
+            $resultados[(int) $it['id']] = $det[(int) $it['id']]['resultado'] ?? 'pendiente';
+        }
+        $resumen = $this->resumen_secciones_operativa($items, $resultados);
+        $aud['fecha'] = $this->fecha_ymd($aud['fecha'] ?? '');
+
+        $titulos = self::OP_TITULOS;
+        echo $this->twig->render($this->route . 'caratula.html', compact(
+            'sesion', 'sucursal_nombre', 'aud', 'resumen', 'titulos'
+        ));
+    }
+
+    /**
+     * Guarda la auditoría operativa. POST JSON: cajero_nombre, encargado_nombre,
+     * auditor_nombre, fecha, items[] => {item_id, resultado, hallazgo}.
+     * Se permite guardado parcial: los puntos sin resultado quedan 'pendiente'.
+     */
+    public function guardar_operativa($sesion_id, $sucursal_id): void
+    {
+        $this->guard([self::PERM_MENSUAL]);
+        header('Content-Type: application/json');
+        [$sesion, ] = $this->contexto_operativa((int) $sesion_id, (int) $sucursal_id, true);
+        $sesion_id   = (int) $sesion_id;
+        $sucursal_id = (int) $sucursal_id;
+
+        $in = $this->input();
+
+        $fecha = trim((string) ($in['fecha'] ?? ''));
+        if ($fecha === '') {
+            $fecha = date('Y-m-d');
+        }
+        $d = DateTime::createFromFormat('!Y-m-d', $fecha);
+        if (!$d || $d->format('Y-m-d') !== $fecha) {
+            $this->json(['success' => false, 'message' => 'Fecha de auditoría inválida.']);
+        }
+        if ($fecha > date('Y-m-d') || $fecha < '2020-01-01') {
+            $this->json(['success' => false, 'message' => 'La fecha de la auditoría no puede ser futura ni anterior a 2020.']);
+        }
+
+        $texto = fn($v, int $max) => mb_substr(trim((string) $v), 0, $max);
+        $enc = [
+            'cajero_nombre'    => $texto($in['cajero_nombre'] ?? '', 120),
+            'encargado_nombre' => $texto($in['encargado_nombre'] ?? '', 120),
+            'auditor_nombre'   => $texto($in['auditor_nombre'] ?? '', 120),
+            'fecha'            => $fecha,
+        ];
+
+        // Solo se aceptan puntos del catálogo; los demás se ignoran.
+        $items = $this->operativaModel->items();
+        $por_id = [];
+        foreach ($items as $it) {
+            $por_id[(int) $it['id']] = $it;
+        }
+        $enviados = [];
+        foreach ((array) ($in['items'] ?? []) as $row) {
+            if (is_array($row) && isset($row['item_id'])) {
+                $enviados[(int) $row['item_id']] = $row;
+            }
+        }
+        $detalle = [];
+        $resultados = [];
+        foreach ($por_id as $id => $it) {
+            $row = $enviados[$id] ?? [];
+            $res = in_array($row['resultado'] ?? '', ArqueoOperativaModel::RESULTADOS, true) ? $row['resultado'] : 'pendiente';
+            $hall = $res === 'no_cumple' ? $texto($row['hallazgo'] ?? '', 300) : '';
+            $detalle[] = [
+                'item_id'  => $id,
+                'puntos'   => (int) $it['puntos'],
+                'resultado' => $res,
+                'hallazgo' => $hall !== '' ? $hall : null,
+            ];
+            $resultados[$id] = $res;
+        }
+        $cal = $this->calcular_operativa($items, $resultados);
+
+        // Snapshot plano antes/después para la bitácora (solo lo que cambió se ve en el diff).
+        $snapshot = function (?array $aud, array $res, array $hall) use ($por_id): array {
+            $s = [
+                'cajero_nombre'    => $aud['cajero_nombre'] ?? null,
+                'encargado_nombre' => $aud['encargado_nombre'] ?? null,
+                'auditor_nombre'   => $aud['auditor_nombre'] ?? null,
+                'fecha_arqueo'     => $aud['fecha'] ?? null,
+                'cal_final'        => $aud['cal_final'] ?? null,
+            ];
+            foreach ($por_id as $id => $it) {
+                $clave = self::OP_TITULOS[$it['seccion']] . ' ' . $it['orden'] . '. ' . mb_substr($it['descripcion'], 0, 45);
+                $r = $res[$id] ?? 'pendiente';
+                $s[$clave] = $r . (($hall[$id] ?? '') !== '' ? ' — ' . $hall[$id] : '');
+            }
+            return $s;
+        };
+        $previa = $this->operativaModel->find($sesion_id, $sucursal_id);
+        $res_antes = $hall_antes = [];
+        if ($previa) {
+            foreach ($this->operativaModel->detalle((int) $previa['id']) as $iid => $r) {
+                $res_antes[$iid]  = $r['resultado'];
+                $hall_antes[$iid] = (string) ($r['hallazgo'] ?? '');
+            }
+            $previa['fecha'] = $this->fecha_ymd($previa['fecha'] ?? '');
+        }
+        $hall_despues = [];
+        foreach ($detalle as $x) {
+            $hall_despues[$x['item_id']] = (string) ($x['hallazgo'] ?? '');
+        }
+        $antes   = $previa ? $snapshot($previa, $res_antes, $hall_antes) : null;
+        $despues = $snapshot($enc + ['cal_final' => $cal['final']], $resultados, $hall_despues);
+        $despues['fecha_arqueo'] = $enc['fecha'];
+
+        $this->sql_begin();
+        try {
+            $id = $this->operativaModel->guardar($sesion_id, $sucursal_id, $enc, $cal, $detalle, $this->user_id());
+            if (!$id) {
+                throw new Exception('No se pudo guardar la auditoría operativa.');
+            }
+            $ok_log = $this->auditLogModel->log(
+                ArqueoAuditLogModel::ACC_GUARDAR_OPERATIVA,
+                $sesion_id, null, $sucursal_id,
+                $antes, $despues,
+                $this->user_id(), $this->user_name()
+            );
+            if (!$ok_log) {
+                throw new Exception('No se pudo registrar la auditoría.');
+            }
+            $this->operativaModel->sql->commit();
+        } catch (Exception $e) {
+            $this->operativaModel->sql->rollBack();
+            $this->json(['success' => false, 'message' => $e->getMessage()]);
+        }
+        $this->json(['success' => true, 'calificaciones' => $cal]);
     }
 
     /* ===================================================================== */
