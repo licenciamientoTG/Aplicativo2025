@@ -247,3 +247,34 @@ $nombre_estacion_sin_codigo = new \Twig\TwigFunction('nombre_estacion_sin_codigo
 });
 $twig->addFunction($nombre_estacion_sin_codigo);
 
+
+// Accesos de navegación; los controladores vuelven a comprobarlos.
+$twig->addFunction(new \Twig\TwigFunction('bitacora_mantenimiento_access', function () {
+    $id=(int)($_SESSION['tg_user']['Id'] ?? 0);
+    if (!$id || !class_exists('BitacoraMantenimientoModel')) return false;
+    try { $model=new BitacoraMantenimientoModel(); return $model->permiso($id,'administrar') || $model->permiso($id,'ejecutar') || (bool)$model->estaciones($id); }
+    catch (Throwable $e) { error_log('Twig bitácora mantenimiento: '.$e->getMessage()); return false; }
+}));
+$twig->addFunction(new \Twig\TwigFunction('station_managers_access', function () {
+    $id=(int)($_SESSION['tg_user']['Id'] ?? 0);
+    if (!$id || !class_exists('ZoneManagersModel')) return false;
+    try {
+        $model=new ZoneManagersModel();
+        $table=$model->sql->select("SELECT OBJECT_ID(N'[TG].[dbo].[tg_jefes_zona]', N'U') AS id");
+        if (empty($table[0]['id'])) return false;
+        return $model->isSuperAdmin($id) || (bool)$model->sql->select('SELECT TOP 1 u.Id FROM TG.dbo.Usuario u JOIN TG.dbo.tg_jefes_zona z ON z.usuario_id=u.Id WHERE u.Id=? AND u.Estatus=1',[$id]);
+    } catch (Throwable $e) { error_log('Twig control encargados: '.$e->getMessage()); return false; }
+}));
+$twig->addFunction(new \Twig\TwigFunction('zone_managers_access', function () {
+    $id=(int)($_SESSION['tg_user']['Id'] ?? 0);
+    if (!$id || !class_exists('ZoneManagersModel')) return false;
+    try { $model=new ZoneManagersModel(); $table=$model->sql->select("SELECT OBJECT_ID(N'[TG].[dbo].[tg_jefes_zona]', N'U') AS id"); return !empty($table[0]['id']) && $model->isSuperAdmin($id); }
+    catch (Throwable $e) { error_log('Twig jefes de zona: '.$e->getMessage()); return false; }
+}));
+
+$twig->addFunction(new \Twig\TwigFunction('mantenimiento_personal_access', function () {
+    $id=(int)($_SESSION['tg_user']['Id'] ?? 0);
+    if (!$id || !class_exists('MantenimientoPersonalModel')) return false;
+    try { return (new MantenimientoPersonalModel())->autorizado($id); }
+    catch (Throwable $e) { error_log('Twig personal mantenimiento: '.$e->getMessage()); return false; }
+}));

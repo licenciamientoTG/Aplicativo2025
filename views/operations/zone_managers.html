@@ -1,0 +1,10 @@
+{% extends "views/layouts/base.html" %}
+{% block title %}Jefes de zona{% endblock %}
+{% block menutitle %}Jefes de zona{% endblock %}
+{% block content %}
+<div class="container-fluid py-3"><h1 class="h3">Jefes de zona</h1>
+<p>Las asignaciones autorizan la gestión de encargados en las estaciones de la zona seleccionada.</p>
+{% if message %}<div class="alert alert-info" role="status">{{ message }}</div>{% endif %}
+<section class="card mb-3"><div class="card-body"><h2 class="h5">Asignar zona</h2><form method="post" action="/zonemanagers/save" class="row g-3"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="assign"><div class="col-md-6"><label class="form-label" for="user">Usuario activo</label><select class="form-select" id="user" name="user" required><option value="">Seleccione un usuario</option>{% for user in users %}<option value="{{ user.Id }}">{{ user.Nombre }} · {{ user.Usuario }}</option>{% endfor %}</select></div><div class="col-md-3"><label class="form-label" for="zone">Zona</label><select class="form-select" name="zone" id="zone" required><option value="">Seleccione una zona</option>{% for zone in zones %}<option value="{{ zone.Zona }}">{{ zone.Zona }}</option>{% endfor %}</select></div><div class="col-md-auto align-self-end"><button class="btn btn-primary" type="submit">Asignar</button></div></form></div></section>
+<section class="card"><div class="card-body"><h2 class="h5">Asignaciones actuales</h2>{% for item in assignments %}<div class="border-bottom py-2"><p>{{ item.Nombre }} · {{ item.Usuario }} · Zona {{ item.zona }}<br>Asignó: {{ item.actor|default('No disponible') }} · {{ item.asignado_en }}</p><form method="post" action="/zonemanagers/save"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="remove"><input type="hidden" name="user" value="{{ item.usuario_id }}"><input type="hidden" name="zone" value="{{ item.zona }}"><button class="btn btn-outline-danger" type="submit">Quitar asignación</button></form></div>{% else %}<p>No hay jefes de zona asignados.</p>{% endfor %}</div></section></div>
+{% endblock %}

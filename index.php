@@ -28,6 +28,34 @@ $routePath  = $_GET['url'] ?? ltrim($currentPath, '/');
 $routeMatch = Router::match($routePath, $_SERVER['REQUEST_METHOD']);
 $routeIsPublic = isset($routeMatch['route']) && $routeMatch['route']['public'];
 
+// Los encargados administrados pueden ser dados de baja o cambiados de
+// estación mientras tienen una sesión abierta. No se debe seguir usando la
+// estación que quedó guardada al iniciar sesión después de ese movimiento.
+if (isset($_SESSION['tg_user']['Id']) && ($_SESSION['tg_user']['profile'] ?? '') === 'Encargado Estacion') {
+    require_once CLASSES . 'common' . DS . 'MySqlPdoHandler.class.php';
+    $sessionDb = MySqlPdoHandler::getInstance();
+    $sessionDb->connect('TG');
+    $controlTable = $sessionDb->select("SELECT OBJECT_ID(N'[TG].[dbo].[tg_encargados_control]', N'U') AS id");
+    if (!empty($controlTable[0]['id'])) {
+        $current = $sessionDb->select('SELECT u.Estatus, ue.IdEstacion, h.id AS periodo FROM [TG].[dbo].[tg_encargados_control] c INNER JOIN [TG].[dbo].[Usuario] u ON u.Id = c.usuario_id LEFT JOIN [TG].[dbo].[UsuarioEstacion] ue ON ue.IdUsuario = u.Id LEFT JOIN [TG].[dbo].[tg_encargados_historial] h ON h.usuario_id = u.Id AND h.fin IS NULL WHERE c.usuario_id = ?', [(int)$_SESSION['tg_user']['Id']]);
+        if ($current && (count($current) !== 1 || (int)$current[0]['Estatus'] !== 1 || (int)($current[0]['IdEstacion'] ?? 0) !== (int)($_SESSION['tg_user']['IdEstacion'] ?? 0) || empty($current[0]['periodo']) || (int)$current[0]['periodo'] !== (int)($_SESSION['tg_encargado_periodo'] ?? 0))) {
+            unset($_SESSION['tg_user']);
+        }
+    }
+}
+
+// Los movimientos del personal de mantenimiento también cambian la estación
+// usada por otras pantallas que leen el valor guardado en la sesión.
+if (isset($_SESSION['tg_user']['Id']) && ($_SESSION['tg_user']['profile'] ?? '') === 'mantenimiento') {
+    require_once CLASSES . 'common' . DS . 'MySqlPdoHandler.class.php';
+    $sessionDb = MySqlPdoHandler::getInstance();
+    $sessionDb->connect('TG');
+    $current = $sessionDb->select('SELECT u.Estatus, ue.IdEstacion FROM [TG].[dbo].[Usuario] u LEFT JOIN [TG].[dbo].[UsuarioEstacion] ue ON ue.IdUsuario=u.Id WHERE u.Id=?', [(int)$_SESSION['tg_user']['Id']]);
+    if (count($current) !== 1 || (int)$current[0]['Estatus'] !== 1 || (int)($current[0]['IdEstacion'] ?? 0) !== (int)($_SESSION['tg_user']['IdEstacion'] ?? 0)) {
+        unset($_SESSION['tg_user']);
+    }
+}
+
 // Si no hay sesión y la ruta NO está en el whitelist, forzamos login
 if (!isset($_SESSION['tg_user']) && !$routeIsPublic && !in_array($currentPath, $publicRoutes)) {
     // Las peticiones AJAX (DataTables, $.ajax, fetch con Accept json) reciben

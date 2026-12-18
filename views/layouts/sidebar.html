@@ -30,6 +30,19 @@
         </a>
       </li>
 
+      {% if bitacora_mantenimiento_access() %}
+      <li class="sidebar-item"><a class="sidebar-link" href="/bitacora_mantenimiento/index"><i data-feather="tool"></i> <span class="align-middle">Bitácora de mantenimiento</span></a></li>
+      {% endif %}
+      {% if mantenimiento_personal_access() %}
+      <li class="sidebar-item"><a class="sidebar-link" href="{{ url('mantenimiento_personal.index') }}"><i data-feather="users"></i> <span class="align-middle">Personal de mantenimiento</span></a></li>
+      {% endif %}
+      {% if zone_managers_access() %}
+      <li class="sidebar-item"><a class="sidebar-link" href="/zonemanagers/index"><i data-feather="map"></i> <span class="align-middle">Jefes de zona</span></a></li>
+      {% endif %}
+      {% if station_managers_access() %}
+      <li class="sidebar-item"><a class="sidebar-link" href="/stationmanagers/index"><i data-feather="users"></i> <span class="align-middle">Control de encargados</span></a></li>
+      {% endif %}
+
       {% if authorized(62) %}
       <li class="sidebar-header">Reportes</li>
       <li class="sidebar-item">

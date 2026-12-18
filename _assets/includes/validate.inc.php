@@ -56,6 +56,16 @@
         session_set_cookie_params(['httponly' => true, 'samesite' => 'Lax']);
         session_start();
         $_SESSION['tg_user'] = $info_usuario[0];
+        // Vincular la sesión al periodo vigente evita reutilizarla después de
+        // una baja y posterior reactivación en la misma estación.
+        unset($_SESSION['tg_encargado_periodo']);
+        if (($info_usuario[0]['profile'] ?? '') === 'Encargado Estacion') {
+            $controlTable = $MySqlHandler->select("SELECT OBJECT_ID(N'[TG].[dbo].[tg_encargados_historial]', N'U') AS id");
+            if (!empty($controlTable[0]['id'])) {
+                $periodo = $MySqlHandler->select('SELECT TOP 1 id FROM [TG].[dbo].[tg_encargados_historial] WHERE usuario_id=? AND fin IS NULL ORDER BY id DESC', [(int)$info_usuario[0]['Id']]);
+                if ($periodo) $_SESSION['tg_encargado_periodo'] = (int)$periodo[0]['id'];
+            }
+        }
 
         if (in_array('41', explode(',', $_SESSION['tg_user']['permissions']))) {
             binnacle_register($_SESSION['tg_user']['Id'], 'Login', 'Inicio de sesión', $_POST['ip'], 'Login', 'Login');

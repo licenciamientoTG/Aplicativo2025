@@ -3,6 +3,7 @@
 {% block mycss %}{% endblock %}
 {% block menutitle %}Permisos{% endblock %}
 {% block content %}
+<input type="hidden" id="it-permissions-csrf" value="{{ tableros_csrf|default('')|e('html_attr') }}">
 <div class="card">
     <div class="card-header pb-0">
         <div class="card-actions float-end">

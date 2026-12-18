@@ -37,6 +37,20 @@ class It{
         $this->pageVisitsModel = new PageVisitsModel;
     }
 
+    private function requireUserAdmin(array $permissions, bool $write=false): void {
+        $id=(int)($_SESSION['tg_user']['Id'] ?? 0);
+        $allowed=false;
+        foreach ($permissions as $permission) {
+            if ($id && $this->usersModel->sql->select('SELECT TOP 1 u.Id FROM TG.dbo.Usuario u JOIN TG.dbo.tg_permissions_users pu ON pu.user_id=u.Id JOIN TG.dbo.tg_permissions p ON p.id=pu.permission_id WHERE u.Id=? AND u.Estatus=1 AND p.id=? AND p.status=1',[$id,$permission])) { $allowed=true; break; }
+        }
+        if (!$allowed) { http_response_code(403); exit('Sin autorización.'); }
+        if ($write) {
+            if (($_SERVER['REQUEST_METHOD'] ?? '')!=='POST') { http_response_code(405); exit('Método no permitido.'); }
+            $token=$_POST['csrf_token'] ?? '';
+            if (!is_string($token) || empty($_SESSION['tableros_csrf']) || !hash_equals($_SESSION['tableros_csrf'],$token)) { http_response_code(403); exit('Token de seguridad inválido.'); }
+        }
+    }
+
     /**
      * @return void
      */
@@ -376,6 +390,7 @@ class It{
      * @return void
      */
     public function users() : void {
+        $this->requireUserAdmin([4]);
         echo $this->twig->render($this->route . 'users.html');
     }
 
@@ -383,6 +398,7 @@ class It{
      * @return void
      */
     public function datatables_users() : void {
+        $this->requireUserAdmin([4]);
         $data = [];
 
         foreach ($this->usersModel->get_users() as $user) {
@@ -420,6 +436,7 @@ class It{
      * @return void
      */
     public function permission_users($user_id) : void{
+        $this->requireUserAdmin([4]);
         echo $this->twig->render($this->route . 'permission_users.html', compact('user_id'));
     }
 
@@ -428,6 +445,7 @@ class It{
      * @throws Exception
      */
     public function datatables_permissions_users() : void {
+        $this->requireUserAdmin([4]);
         $data = [];
         foreach ($this->permissionsUsersModel->get_permissions_users($_GET['user_id']) as $permission) {
             $data[] = array(
@@ -450,19 +468,19 @@ class It{
      * @throws Exception
      */
     public function assignPermission() {
-        // 4 = Usuarios (vista por usuario), 5 = Permisos (vista por permiso).
-        if (!authorized(4) && !authorized(5)) {
-            http_response_code(403);
-            return json_output(0);
-        }
-        $check = in_array($_GET['check'] ?? '', ['0', '1']) ? (int)$_GET['check'] : 0;
-        return json_output($this->permissionsUsersModel->assignPermission((int)$_GET['user_id'], (int)$_GET['permission_id'], $check));
+        $this->requireUserAdmin([4,5],true);
+        $user=filter_var($_POST['user_id'] ?? null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        $permission=filter_var($_POST['permission_id'] ?? null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        $check=$_POST['check'] ?? null;
+        if (!$user || !$permission || !in_array((string)$check,['0','1'],true)) { http_response_code(400); return json_output(0); }
+        return json_output($this->permissionsUsersModel->assignPermission($user,$permission,(int)$check));
     }
 
     /**
      * @return void
      */
     public function permissions() : void {
+        $this->requireUserAdmin([5], ($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET');
         if (preg_match('/GET/i',$_SERVER['REQUEST_METHOD'])){
             echo $this->twig->render($this->route . 'permissions.html');
         } else {
@@ -482,6 +500,7 @@ class It{
      * @throws Exception
      */
     public function datatables_permissions() : void {
+        $this->requireUserAdmin([5]);
         $data = [];
         foreach ($this->permissionsModel->get_permissions() as $permission) {
             $actions = "
@@ -516,11 +535,7 @@ class It{
      * @throws Exception
      */
     public function permission_users_modal() : void {
-        if (!authorized(5)) {
-            http_response_code(403);
-            echo '<p class="text-danger text-center m-3">No autorizado</p>';
-            return;
-        }
+        $this->requireUserAdmin([5]);
         $permission_id = (int)($_GET['permission_id'] ?? 0);
         $permission = $permission_id > 0 ? $this->permissionsUsersModel->get_permission($permission_id) : false;
         if (!$permission) {
@@ -537,6 +552,7 @@ class It{
      * @return void
      */
     public function permissionModal() : void {
+        $this->requireUserAdmin([5]);
         $modal = [
             "title"    => "Permisos",
             "size"     => "modal-sm",
@@ -781,6 +797,7 @@ class It{
      * @throws Exception
      */
     public function userModal() : void {
+        $this->requireUserAdmin([4]);
         $profiles = $this->profileModel->all();
         $modal = [
             "title"    => "Agregar usuario",
@@ -797,6 +814,7 @@ class It{
      * @throws Exception
      */
     public function editUserModal($id) : void {
+        $this->requireUserAdmin([4]);
         $user = $this->usersModel->get_user($id);
         $profiles = $this->profileModel->all();
         $departments = $this->departamentosModel->all();
@@ -815,6 +833,7 @@ class It{
      * @throws Exception
      */
     public function changePasswordModal() :void {
+        $this->requireUserAdmin([4], ($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET');
         $id = $_GET['id'] ?? $_POST['id'] ?? null;
         $user = $this->usersModel->get_user($id);
         if (preg_match('/GET/i',$_SERVER['REQUEST_METHOD'])){
@@ -826,7 +845,9 @@ class It{
             ];
             json_output($modal);
         } else {
-            if ($this->usersModel->changePassword($user['Id'], $_POST['password1'])) {
+            $password=$_POST['password1'] ?? null; $confirmation=$_POST['password2'] ?? null;
+            if (!$user || !is_string($password) || $password==='' || !is_string($confirmation) || !hash_equals($password,$confirmation)) { http_response_code(400); json_output(0); return; }
+            if ($this->usersModel->changePassword($user['Id'], $password)) {
                 json_output(1);
             } else {
                 json_output(0);
@@ -839,6 +860,7 @@ class It{
      * @throws Exception
      */
     public function userForm() {
+        $this->requireUserAdmin([4],true);
         if (preg_match('/POST/i',$_SERVER['REQUEST_METHOD'])){
             return json_output($this->usersModel->add(trim($_POST['name']), trim($_POST['username']), trim($_POST['password']), $_POST['profile_id'], trim(strtolower($_POST['email']))));
         }
@@ -851,6 +873,7 @@ class It{
      * @throws Exception
      */
     public function editUserForm() {
+        $this->requireUserAdmin([4],true);
         $username = trim($_POST['username'] ?? '');
         if ($username !== '' && $this->usersModel->usernameTaken($username, $_POST['id'])) {
             return json_output(2); // Usuario duplicado

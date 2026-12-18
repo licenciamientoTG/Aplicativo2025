@@ -1133,8 +1133,9 @@ function assignPermission(checkbox, onDone) {
     $(checkbox).prop('disabled', true);
     $.ajax({
         url: '/it/assignPermission',
-        method: 'GET',
+        method: 'POST',
         data: {
+            'csrf_token': $('#it-permissions-csrf').val(),
             'user_id' : user_id,
             'permission_id': permission_id,
             'check': (isChecked ? 1 : 0 ),
@@ -1454,6 +1455,7 @@ $(document).on("submit", "#changePasswordForm", function (event) {
     if (password1 !== password2) {
         $('#password2').addClass('is-invalid'); // Agregar una clase de Bootstrap para resaltar en rojo
         $('#password2-error').text('Las contraseñas no coinciden').show();
+        return;
     }
 
     let formData = $("#changePasswordForm").serialize(); // Obtén los datos del formulario

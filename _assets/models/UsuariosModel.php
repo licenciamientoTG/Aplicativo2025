@@ -92,6 +92,12 @@ class UsuariosModel extends Model{
      * @throws Exception
      */
     function editUser($name, $profile_id, $email, $IdEstacion, $status, $id, $department_id = null, $username = null) : bool {
+        // Los cambios de usuarios administrados deben pasar por el módulo que
+        // mantiene los intervalos de asignación en la misma transacción.
+        $controlTable = $this->sql->select("SELECT OBJECT_ID('[TG].[dbo].[tg_encargados_control]', 'U') AS id");
+        if (!empty($controlTable[0]['id']) && $this->sql->select('SELECT usuario_id FROM [TG].[dbo].[tg_encargados_control] WHERE usuario_id = ?', [$id])) {
+            throw new RuntimeException('Administre este encargado desde su módulo de control.');
+        }
         $department_id = ($department_id === '' || $department_id === null) ? null : (int)$department_id;
         $query = 'UPDATE [TG].[dbo].[Usuario] SET
                     [Nombre] = ?,[Estatus] = ?,[IdPerfil] = ?,[Correo] = ?,[IdDepartamento] = ?,[Usuario] = ISNULL(?, [Usuario])

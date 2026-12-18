@@ -1,0 +1,101 @@
+<?php
+class bitacora_mantenimiento
+{
+    private $twig;
+    private BitacoraMantenimientoModel $model;
+    public function __construct($twig) { $this->twig=$twig; $this->model=new BitacoraMantenimientoModel(); }
+    private function uid(): int { return (int)($_SESSION['tg_user']['Id'] ?? 0); }
+    private function fallo(string $mensaje,int $status=400): void { http_response_code($status); json_output(['success'=>false,'message'=>$mensaje]); }
+    private function permiso(string $accion): bool { return $this->uid()>0 && $this->model->permiso($this->uid(),$accion); }
+    private function entrada(): array {
+        $json=file_get_contents('php://input');
+        $data=json_decode($json,true);
+        return is_array($data) ? $data : $_POST;
+    }
+    private function acceso(array $d,string $accion,bool $escritura,bool $permitirEncargado=false): ?int {
+        
+        $estacion=filter_var($d['estacion'] ?? null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        $encargado=$estacion && $this->model->encargado($this->uid(),$estacion);
+        $perfilPermitido=$encargado && $permitirEncargado;
+        $ejecutorGlobal=$permitirEncargado && $this->permiso('ejecutar');
+        if (!$this->permiso($accion) && !$this->permiso('administrar') && !$perfilPermitido && !$ejecutorGlobal) { $this->fallo('Sin permiso para esta acción.',403); return null; }
+        if ($escritura) {
+            if ($_SERVER['REQUEST_METHOD']!=='POST') { $this->fallo('Método no permitido.',405); return null; }
+            $token=$_SERVER['HTTP_X_CSRF_TOKEN'] ?? ($d['csrf_token'] ?? '');
+            if (!is_string($token) || empty($_SESSION['tableros_csrf']) || !hash_equals($_SESSION['tableros_csrf'],$token)) { $this->fallo('Token de seguridad inválido.',403); return null; }
+        } elseif ($_SERVER['REQUEST_METHOD']!=='GET') { $this->fallo('Método no permitido.',405); return null; }
+        $estacion=filter_var($d['estacion'] ?? null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        if (!$estacion || !$this->model->estacionExiste($estacion) || (!$this->permiso('administrar') && !$ejecutorGlobal && !$encargado)) { $this->fallo('No tiene acceso a esta estación.',403); return null; }
+        return $estacion;
+    }
+    private function fecha($valor): ?string {
+        if (!is_string($valor) || !preg_match('/^\d{4}-\d{2}-\d{2}$/D',$valor)) return null;
+        $f=DateTimeImmutable::createFromFormat('!Y-m-d',$valor);
+        return $f && $f->format('Y-m-d')===$valor ? $valor : null;
+    }
+    private function texto($valor,int $max,bool $requerido=false): ?string {
+        if (!is_string($valor)) return null;
+        $valor=trim($valor);
+        if ($valor==='' || mb_strlen($valor)>$max) return null;
+        return $valor;
+    }
+    public function index(): void {
+        if (!$this->permiso('ver') && !$this->permiso('administrar') && !$this->permiso('ejecutar') && !$this->model->estaciones($this->uid())) { http_response_code(403); echo 'Sin permiso para consultar la bitácora.'; return; }
+        $puede_programar=$this->permiso('administrar');
+        $estaciones=$this->model->estaciones($this->uid(),$puede_programar || $this->permiso('ejecutar'));
+        echo $this->twig->render('views/bitacora_mantenimiento/index.html',compact('estaciones','puede_programar')); 
+    }
+    public function listar(): void {
+        $estacion=$this->acceso($_GET,'ver',false,true); if (!$estacion) return;
+        json_output(['success'=>true]+$this->model->listar($estacion));
+    }
+    public function responsables(): void {
+        if (!$this->permiso('administrar')) { $this->fallo('Solo Mantenimiento puede consultar responsables.',403); return; }
+        $estacion=$this->acceso($_GET,'ver',false); if (!$estacion) return;
+        $tipo=$_GET['tipo'] ?? '';
+        if (!in_array($tipo,['mantenimiento','encargado'],true)) { $this->fallo('Tipo de responsable inválido.'); return; }
+        json_output(['success'=>true,'usuarios'=>$this->model->responsables($estacion,$tipo)]);
+    }
+    public function programar(): void {
+        if (!$this->permiso('administrar')) { $this->fallo('Solo Mantenimiento puede programar.',403); return; }
+        $d=$this->entrada(); $estacion=$this->acceso($d,'capturar',true); if (!$estacion) return;
+        $actividad=$this->texto($d['actividad'] ?? null,500,true); $fecha=$this->fecha($d['fecha_programada'] ?? null);
+        $firmas=filter_var($d['firmas_requeridas'] ?? null,FILTER_VALIDATE_INT);
+        $proveedor=$this->texto($d['proveedor'] ?? '',200);
+        $tipo=$d['responsable_tipo'] ?? ($proveedor !== null ? 'proveedor' : 'mantenimiento');
+        if (!in_array($tipo,['mantenimiento','encargado','proveedor'],true) || ($tipo==='proveedor') !== ($proveedor !== null) || !$actividad || !$fecha || !in_array($firmas,[1,2],true) || ($proveedor !== null && $firmas !== 1) || mb_strlen(trim((string)($d['responsable_mantenimiento'] ?? '')))>200 || mb_strlen(trim((string)($d['responsable_encargado'] ?? '')))>200 || (int)(new DateTimeImmutable($fecha))->format('N')>5 || (isset($d['proveedor']) && mb_strlen(trim((string)$d['proveedor']))>200)) { $this->fallo('Datos inválidos: indique actividad, fecha programada de lunes a viernes y una o dos firmas.'); return; }
+        $responsableId=null;
+        if ($tipo!=='proveedor') {
+            $responsableId=filter_var($d['responsable_usuario_id'] ?? null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            $responsable=null;
+            foreach ($this->model->responsables($estacion,$tipo) as $usuario) if ((int)$usuario['Id']===$responsableId) { $responsable=$usuario; break; }
+            if (!$responsable) { $this->fallo('Seleccione un responsable activo válido para la estación y el tipo de actividad.'); return; }
+            if ($tipo==='mantenimiento') $d['responsable_mantenimiento']=$responsable['Nombre'];
+            else $d['responsable_encargado']=$responsable['Nombre'];
+        }
+        $id=$this->model->programar(['estacion'=>$estacion,'actividad'=>$actividad,'fecha_programada'=>$fecha,'firmas_requeridas'=>$firmas,'proveedor'=>$proveedor,'responsable_tipo'=>$tipo,'responsable_usuario_id'=>$responsableId,'responsable_mantenimiento'=>$this->texto($d['responsable_mantenimiento'] ?? '',200),'responsable_encargado'=>$this->texto($d['responsable_encargado'] ?? '',200)],$this->uid()); json_output(['success'=>true,'id'=>$id]);
+    }
+    public function activar(): void {
+        $d=$this->entrada(); $estacion=$this->acceso($d,'capturar',true); if (!$estacion) return;
+        $id=filter_var($d['programacion_id'] ?? null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        if (!$id || !$this->model->activar($estacion,$id)) { $this->fallo('No se puede activar: revise la actividad y el mes programado.'); return; }
+        json_output(['success'=>true]);
+    }
+    public function firmar(): void {
+        $d=$this->entrada(); $estacion=$this->acceso($d,'capturar',true,true); if (!$estacion) return;
+        $id=filter_var($d['programacion_id'] ?? null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]); $fecha=$this->fecha($d['fecha_real'] ?? null); $proveedor=$this->texto($d['proveedor'] ?? '',200);
+        if (!$id || !$fecha || $fecha>date('Y-m-d') || (isset($d['proveedor']) && mb_strlen(trim((string)$d['proveedor']))>200)) { $this->fallo('Indique una fecha real válida no futura y proveedor válido.'); return; }
+        try { $this->model->firmar(['estacion'=>$estacion,'programacion_id'=>$id,'fecha_real'=>$fecha,'proveedor'=>$proveedor],$this->uid()); json_output(['success'=>true]); }
+        catch (DomainException $e) { $this->fallo($e->getMessage()); }
+        catch (Throwable $e) { error_log('Bitácora de mantenimiento: '.$e->getMessage()); $this->fallo('No fue posible guardar la firma.',500); }
+    }
+    public function manual(): void {
+        $d=$this->entrada(); $estacion=$this->acceso($d,'capturar',true,true); if (!$estacion) return;
+        $actividad=$this->texto($d['actividad'] ?? null,500,true); $fecha=$this->fecha($d['fecha_real'] ?? null); $proveedor=$this->texto($d['proveedor'] ?? '',200);
+        if (!$actividad || !$fecha || (isset($d['proveedor']) && mb_strlen(trim((string)$d['proveedor']))>200)) { $this->fallo('Indique actividad, fecha válida y proveedor válido.'); return; }
+        if ($proveedor !== null && !$this->model->encargado($this->uid(),$estacion)) { $this->fallo('Las actividades de proveedor solo las registra el encargado.',403); return; }
+        try { $id=$this->model->manual(['estacion'=>$estacion,'actividad'=>$actividad,'fecha_real'=>$fecha,'proveedor'=>$proveedor],$this->uid()); json_output(['success'=>true,'id'=>$id]); }
+        catch (DomainException $e) { $this->fallo($e->getMessage()); }
+        catch (Throwable $e) { error_log('Bitácora de mantenimiento: '.$e->getMessage()); $this->fallo('No fue posible guardar el registro.',500); }
+    }
+}

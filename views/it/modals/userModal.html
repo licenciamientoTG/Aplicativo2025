@@ -1,4 +1,5 @@
 <form action="/it/users" method="post" id="userForm">
+<input type="hidden" name="csrf_token" value="{{ tableros_csrf|default('')|e('html_attr') }}">
     <div class="modal-body">
         <div class="mb-3">
             <label for="profile_id" class="form-label">Perfil: <b class="text-danger">*</b></label>
