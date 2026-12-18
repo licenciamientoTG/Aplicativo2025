@@ -1,6 +1,6 @@
 {# views/arqueo/index.html — Lista de sesiones de arqueo Dollar2Go #}
 {% extends "views/layouts/base.html" %}
-{% block title %}Arqueos Dollar2Go{% endblock %}
+{% block title %}{{ mensual ? 'Arqueos mensuales Dollar2Go' : 'Arqueos Dollar2Go' }}{% endblock %}
 {% block mycss %}
 <style>
     /* ---- Tarjetas KPI ---- */
@@ -49,7 +49,7 @@
 {% endblock %}
 {% block menutitle %}
 <div style="display:flex; justify-content:space-between; align-items:center;">
-    Arqueos Simultáneos Dollar2Go
+    {{ mensual ? 'Arqueos Mensuales Dollar2Go' : 'Arqueos Simultáneos Dollar2Go' }}
     {% if es_admin %}
     <button class="btn btn-primary text-light" style="border-radius:15px;" onclick="abrirModalCrearSesion()">
         <i class="fas fa-plus"></i> Nuevo arqueo
@@ -79,6 +79,8 @@
             </div>
         </div>
     </div>
+    {# Los mensuales no se cierran: solo se muestra el total. #}
+    {% if not mensual %}
     <div class="col-6 col-lg-3">
         <div class="kpi-card">
             <div class="kpi-icon kpi-verde"><i class="fas fa-lock-open"></i></div>
@@ -88,6 +90,7 @@
             </div>
         </div>
     </div>
+
     <div class="col-6 col-lg-3">
         <div class="kpi-card">
             <div class="kpi-icon kpi-ambar"><i class="fas fa-calendar-alt"></i></div>
@@ -106,6 +109,7 @@
             </div>
         </div>
     </div>
+    {% endif %}
 </div>
 
 <div class="card">
@@ -140,14 +144,19 @@
                     <td class="text-end">
                         <div class="acciones-sesion">
                             {% if s.estado != 'programado' %}
-                            <a href="{{ url('arqueo.cajas', {sesion_id: s.id}) }}" class="btn btn-sm btn-outline-primary" title="Captura por caja">
-                                <i class="fas fa-cash-register"></i> Cajas
+                            <a href="{{ url('arqueo.cajas', {sesion_id: s.id}) }}" class="btn btn-sm btn-outline-primary" title="{{ mensual ? 'Sucursales del arqueo' : 'Captura por caja' }}">
+                                <i class="fas fa-{{ mensual ? 'building' : 'cash-register' }}"></i> {{ mensual ? 'Sucursales' : 'Cajas' }}
                             </a>
                             {% endif %}
                             {% if es_admin %}
                             <a href="{{ url('arqueo.concentrado', {sesion_id: s.id}) }}" class="btn btn-sm btn-outline-secondary" title="Concentrado de la sesión">
                                 <i class="fas fa-table"></i> Concentrado
                             </a>
+                            {% if mensual %}
+                            <a href="{{ url('arqueo.calificaciones', {sesion_id: s.id}) }}" class="btn btn-sm btn-outline-secondary" title="Calificaciones de la auditoría operativa por sucursal">
+                                <i class="fas fa-chart-bar"></i> Concentrado de calificaciones
+                            </a>
+                            {% endif %}
                             {% else %}
                             <button type="button" class="btn btn-sm btn-outline-secondary" title="Concentrado de la sesión"
                                     onclick="alertify.error('Solo los administradores pueden ver el concentrado.')">
@@ -159,7 +168,7 @@
                                 <button class="btn btn-sm btn-success" onclick="abrirSesion({{ s.id }})" title="Abrir arqueo">
                                     <i class="fas fa-lock-open"></i> Abrir
                                 </button>
-                                {% elseif s.estado == 'abierto' %}
+                                {% elseif s.estado == 'abierto' and not mensual %}
                                 <button class="btn btn-sm btn-primary" onclick="cerrarSesion({{ s.id }})" title="Cerrar arqueo">
                                     <i class="fas fa-lock"></i> Cerrar
                                 </button>
@@ -188,20 +197,22 @@
   <div class="modal-dialog">
     <div class="modal-content">
       <div class="modal-header">
-        <h5 class="modal-title">Programar nuevo arqueo</h5>
+        <h5 class="modal-title">{{ mensual ? 'Nuevo arqueo mensual' : 'Programar nuevo arqueo' }}</h5>
         <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
       </div>
       <div class="modal-body">
+        <input type="hidden" id="tipo_sesion" value="{{ mensual ? 'mensual' : 'simultaneo' }}">
         <div class="mb-3">
           <label class="form-label">Nombre</label>
-          <input type="text" id="nuevo_nombre" class="form-control" placeholder="ARQUEO SIMULTANEO JUNIO 2026">
+          <input type="text" id="nuevo_nombre" class="form-control" placeholder="{{ mensual ? 'ARQUEO MENSUAL DICIEMBRE 2026' : 'ARQUEO SIMULTANEO JUNIO 2026' }}">
         </div>
         <div class="mb-3">
-          <label class="form-label">Fecha del arqueo</label>
+          <label class="form-label">{{ mensual ? 'Fecha de inicio del arqueo' : 'Fecha del arqueo' }}</label>
           <input type="date" id="nuevo_fecha" class="form-control">
         </div>
         <p class="text-muted small mb-0">
           Se crearán automáticamente las {{ '16' }} cajas (14 sucursales; Waterfill y Perez Serna con 2 cajas).
+          {% if mensual %}El arqueo queda abierto; cada caja registra el día en que se cuenta.{% endif %}
         </p>
       </div>
       <div class="modal-footer">

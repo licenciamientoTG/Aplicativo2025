@@ -38,7 +38,10 @@
             <h1 class="h4 fw-bold mb-0">Alta de cuenta bancaria #{{ solicitud.id }}</h1>
             <span class="badge-estatus st-{{ solicitud.status }}">{{ estatus[solicitud.status] ?? solicitud.status }}</span>
         </div>
-        <a href="{{ url('bankaccounts.index') }}" class="btn btn-sm btn-outline-secondary"><i class="fas fa-arrow-left"></i> Volver</a>
+        <div class="d-flex gap-2">
+            {% if puede_editar %}<a href="{{ url('bankaccounts.edit', {id: solicitud.id}) }}" class="btn btn-sm btn-primary"><i class="fas fa-edit"></i> Editar</a>{% endif %}
+            <a href="{{ url('bankaccounts.index') }}" class="btn btn-sm btn-outline-secondary"><i class="fas fa-arrow-left"></i> Volver</a>
+        </div>
     </div>
 
     {% if duplicados.catalogo or duplicados.solicitudes %}

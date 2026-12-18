@@ -31,9 +31,10 @@ function crearSesion() {
     toastr.warning("Nombre y fecha son obligatorios.");
     return;
   }
-  ajaxJson(routeUrl('arqueo.crear_sesion'), { nombre: nombre, fecha: fecha }).then((res) => {
+  const tipo = ($("#tipo_sesion").val() || "simultaneo");
+  ajaxJson(routeUrl('arqueo.crear_sesion'), { nombre: nombre, fecha: fecha, tipo: tipo }).then((res) => {
     if (res.success) {
-      toastr.success("Arqueo programado.");
+      toastr.success(tipo === "mensual" ? "Arqueo mensual creado." : "Arqueo programado.");
       setTimeout(() => location.reload(), 800);
     } else {
       toastr.error(res.message || "No se pudo crear.");
@@ -277,6 +278,9 @@ function guardarCaja() {
     denominaciones: denominaciones,
     vales: vales,
   };
+  // Solo en arqueos mensuales: día en que se contó esta caja.
+  const fechaEl = document.getElementById("fecha_arqueo");
+  if (fechaEl && fechaEl.value) payload.fecha_arqueo = fechaEl.value;
 
   ajaxJson(routeUrl('arqueo.guardar_caja', { caja_id: cajaId }), payload).then((res) => {
     if (res.success) {

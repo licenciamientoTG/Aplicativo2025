@@ -178,7 +178,7 @@
         // ya registrada en Cuentas bancarias o en otra alta (pendiente, aprobada o borrador).
         function avisoDuplicado() {
             var usd = esUsd();
-            var datos = { cuenta: $cuenta.val(), clabe: usd ? '' : $clabe.val(), banco: $form.find('[name=banco]').val() || '' };
+            var datos = { cuenta: $cuenta.val(), clabe: usd ? '' : $clabe.val(), banco: $form.find('[name=banco]').val() || '', excepto: $form.data('edit-id') || 0 };
             clearTimeout(timer);
             if (datos.cuenta.length < 4 && datos.clabe.length < 18) { $aviso.addClass('d-none'); return; }
             timer = setTimeout(function () {
@@ -222,7 +222,13 @@
         // El botón dice qué pasará: sin carátula queda como borrador
         var $archivo = $form.find('[name=caratula]');
         $archivo.on('change', function () {
-            $('#ba_enviar_txt').text(this.files && this.files.length ? 'Enviar a Tesorería' : 'Guardar');
+            var tiene = !!(this.files && this.files.length);
+            if ($form.data('edit-id')) {
+                // Editando: un borrador con carátula nueva se envía a Tesorería; lo demás solo guarda los cambios
+                $('#ba_enviar_txt').text(tiene && Number($form.data('edit-status')) === 4 ? 'Guardar y enviar a Tesorería' : 'Guardar cambios');
+            } else {
+                $('#ba_enviar_txt').text(tiene ? 'Enviar a Tesorería' : 'Guardar');
+            }
         });
 
         // Razones sociales que pueden pagar: casillas, al menos una

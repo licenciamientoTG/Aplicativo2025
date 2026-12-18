@@ -21,7 +21,7 @@
             <i class="fas fa-file-excel"></i> Descargar Excel
         </a>
         {% endif %}
-        <a href="{{ url('arqueo.index') }}" class="btn btn-primary text-light small" style="border-radius:15px;">
+        <a href="{{ url(mensual ? 'arqueo.mensual' : 'arqueo.index') }}" class="btn btn-primary text-light small" style="border-radius:15px;">
             <i class="fas fa-backward"></i> Regresar
         </a>
     </span>
@@ -35,11 +35,11 @@
 </div>
 {% elseif sesion.estado == 'cerrado' %}
 <div class="alert alert-info">
-    <i class="fas fa-lock"></i> Arqueo <strong>cerrado</strong>. Las cajas son de solo lectura.
+    <i class="fas fa-lock"></i> Arqueo <strong>cerrado</strong>. {{ mensual ? 'Puedes seguir corrigiendo cajas; cada cambio queda en la auditoría.' : 'Las cajas son de solo lectura.' }}
 </div>
 {% endif %}
 
-{% if not es_admin and cajas is empty %}
+{% if not es_admin and not mensual and cajas is empty %}
 <div class="alert alert-warning">
     <i class="fas fa-user-slash"></i> No tienes cajas asignadas en este arqueo.
     Pide a un administrador que te asigne.
@@ -54,7 +54,7 @@
           <th>Sucursal</th>
           <th class="text-center">Caja</th>
           <th>Cajero</th>
-          <th>Asignado a</th>
+          <th>{{ mensual ? 'Fecha de arqueo' : 'Asignado a' }}</th>
           <th class="text-center">Estado</th>
           <th class="text-end">Resultado Final</th>
           <th class="text-end">Acción</th>
@@ -67,7 +67,9 @@
           <td class="text-center">{{ c.caja_numero }}</td>
           <td>{{ c.cajero_nombre }}</td>
           <td>
-            {% if es_admin and sesion.estado != 'cerrado' %}
+            {% if mensual %}
+            {{ c.fecha_arqueo ? c.fecha_arqueo|date('d/m/Y') : '—' }}
+            {% elseif es_admin and sesion.estado != 'cerrado' %}
             <select class="selectpicker select-asignar" data-live-search="true" data-size="8" data-width="190px" data-container="body" data-caja-id="{{ c.id }}">
               <option value="0">— Sin asignar —</option>
               {% for u in usuarios %}
@@ -88,6 +90,26 @@
             {{ c.estado == 'completado' ? (c.resultado_final|number_format(2,'.',',')) : '—' }}
           </td>
           <td class="text-end">
+            {% if mensual %}
+            {% set op = operativas[c.sucursal_id] ?? null %}
+            <a href="{{ url('arqueo.caja', {caja_id: c.id}) }}" class="btn btn-sm btn-primary">
+              <i class="fas fa-cash-register"></i> Cajas
+            </a>
+            <a href="{{ url('arqueo.operativa', {sesion_id: sesion.id, sucursal_id: c.sucursal_id}) }}"
+               class="btn btn-sm {{ op ? 'btn-success' : 'btn-outline-primary' }}" title="Auditoría operativa de {{ c.sucursal_nombre }}">
+              <i class="fas fa-clipboard-check"></i> Operativa{% if op and op.cal_final is not null %} <span class="ms-1">{{ op.cal_final|number_format(1, '.', ',') }}%</span>{% endif %}
+            </a>
+            {% if op %}
+            <a href="{{ url('arqueo.caratula', {sesion_id: sesion.id, sucursal_id: c.sucursal_id}) }}" target="_blank"
+               class="btn btn-sm btn-outline-secondary" title="Carátula de la auditoría operativa de {{ c.sucursal_nombre }}">
+              <i class="fas fa-file-alt"></i> Carátula
+            </a>
+            {% else %}
+            <button type="button" class="btn btn-sm btn-outline-secondary" disabled title="Primero captura y guarda la Operativa de esta sucursal">
+              <i class="fas fa-file-alt"></i> Carátula
+            </button>
+            {% endif %}
+            {% else %}
             <a href="{{ url('arqueo.caja', {caja_id: c.id}) }}" class="btn btn-sm {{ sesion.estado == 'cerrado' ? 'btn-outline-secondary' : 'btn-primary' }}">
               {% if sesion.estado == 'cerrado' %}
                 <i class="fas fa-eye"></i> Ver
@@ -97,6 +119,7 @@
                 <i class="fas fa-cash-register"></i> Capturar
               {% endif %}
             </a>
+            {% endif %}
           </td>
         </tr>
         {% endfor %}

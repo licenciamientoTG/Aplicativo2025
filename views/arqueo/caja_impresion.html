@@ -57,7 +57,7 @@
         <img src="{{ IMAGES }}arqueo/logo_dollar2go.png" alt="Dollar2Go" class="logo">
         <div>
             <h1>Arqueo de Caja — Dollar2Go</h1>
-            <div>{{ sesion.nombre }} &middot; {{ sesion.fecha|date('d/m/Y') }}</div>
+            <div>{{ sesion.nombre }} &middot; {{ (mensual and caja.fecha_arqueo ? caja.fecha_arqueo : sesion.fecha)|date('d/m/Y') }}</div>
         </div>
     </div>
     <div class="der">
@@ -175,7 +175,7 @@ function descargarPDF() {
     btn.textContent = 'Generando PDF…';
     html2pdf().set({
         margin: [10, 12],
-        filename: 'Arqueo_{{ caja.sucursal_nombre|replace({" ": "_"}) }}_Caja{{ caja.caja_numero }}_{{ sesion.fecha|date("Y-m-d") }}.pdf',
+        filename: 'Arqueo_{{ caja.sucursal_nombre|replace({" ": "_"}) }}_Caja{{ caja.caja_numero }}_{{ (mensual and caja.fecha_arqueo ? caja.fecha_arqueo : sesion.fecha)|date("Y-m-d") }}.pdf',
         image: { type: 'jpeg', quality: 0.95 },
         html2canvas: { scale: 2, useCORS: true },
         jsPDF: { unit: 'mm', format: 'letter', orientation: 'portrait' },

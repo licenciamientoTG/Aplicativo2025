@@ -1,0 +1,146 @@
+{# views/arqueo/caratula.html — Carátula imprimible de la auditoría operativa (standalone, sin layout) #}
+{% set final = resumen.final %}
+{% if final is null %}{% set nivel = '' %}{% set nivel_color = '#6c757d' %}
+{% elseif final >= 96 %}{% set nivel = 'Sin hallazgo · Satisfactorio' %}{% set nivel_color = '#198754' %}
+{% elseif final >= 90 %}{% set nivel = 'Aceptable' %}{% set nivel_color = '#0095DA' %}
+{% elseif final >= 80 %}{% set nivel = 'Con riesgo de afectación patrimonial · Crítico' %}{% set nivel_color = '#B45309' %}
+{% else %}{% set nivel = 'Omisión de procedimiento · Insatisfactorio' %}{% set nivel_color = '#dc3545' %}
+{% endif %}
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Carátula auditoría operativa — {{ sucursal_nombre }}</title>
+<style>
+    @page { size: letter; margin: 14mm 16mm; }
+    * { box-sizing: border-box; }
+    body { font-family: Arial, Helvetica, sans-serif; font-size: 12px; color: #212529;
+           margin: 0 auto; max-width: 720px; padding: 16px; }
+    h1 { font-size: 17px; margin: 0; color: #83160E; text-transform: uppercase; letter-spacing: .05em; }
+    .encabezado { display: flex; justify-content: space-between; align-items: center;
+                  border-bottom: 3px solid #83160E; padding-bottom: 8px; margin-bottom: 14px; }
+    .encabezado .izq { display: flex; align-items: center; gap: 14px; }
+    .encabezado .logo { height: 48px; width: auto; }
+    .encabezado .der { text-align: right; font-size: 11px; color: #555; }
+    .sucursal { text-align: center; margin: 16px 0 18px; }
+    .sucursal .nombre { font-size: 26px; font-weight: 700; color: #1C4587; text-transform: uppercase; letter-spacing: .04em; }
+    .sucursal .fecha { font-size: 13px; color: #555; margin-top: 2px; }
+    .datos { display: flex; flex-wrap: wrap; gap: 4px 28px; margin-bottom: 14px; }
+    .datos b { color: #1C4587; }
+    .subtitulo { font-size: 12px; font-weight: 700; color: #83160E; text-transform: uppercase;
+                 letter-spacing: .05em; margin: 14px 0 6px; }
+    table { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
+    th, td { border: 1px solid #adb5bd; padding: 6px 10px; }
+    th { background: #1C4587; color: #fff; text-align: left; font-size: 11px; text-transform: uppercase;
+         letter-spacing: .04em; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    tr.resumen td { font-weight: 700; font-size: 14px; border-top: 3px double #212529; background: #f1f3f5;
+                    -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .nivel { margin-top: 10px; padding: 10px 14px; border: 2px solid {{ nivel_color }}; color: {{ nivel_color }};
+             font-weight: 700; text-align: center; font-size: 13px; text-transform: uppercase; letter-spacing: .03em; }
+    .aviso { margin-top: 10px; padding: 6px 10px; background: #fff3cd; border: 1px solid #ffe69c; font-size: 11px; }
+    .firmas { display: flex; justify-content: space-around; gap: 40px; margin-top: 80px; }
+    .firma { flex: 1; text-align: center; }
+    .firma .nombre { font-weight: 700; font-size: 12px; min-height: 16px; }
+    .firma .linea { border-top: 1px solid #212529; margin: 2px 12px 0; padding-top: 4px; font-size: 11px; color: #555; }
+    .no-print { text-align: center; margin-top: 22px; }
+    .no-print button { padding: 6px 18px; cursor: pointer; margin: 0 4px; }
+    @media print { .no-print { display: none; } body { padding: 0; } }
+</style>
+</head>
+<body>
+
+<div id="formato">
+
+<div class="encabezado">
+    <div class="izq">
+        <img src="{{ IMAGES }}arqueo/logo_dollar2go.png" alt="Dollar2Go" class="logo">
+        <div>
+            <h1>Auditoría operativa</h1>
+            <div>Dollar2Go &middot; {{ sesion.nombre }}</div>
+        </div>
+    </div>
+    <div class="der">Impreso: {{ "now"|date('d/m/Y H:i') }}</div>
+</div>
+
+<div class="sucursal">
+    <div class="nombre">{{ sucursal_nombre }}</div>
+    {% if aud.fecha %}<div class="fecha">Fecha de auditoría: {{ aud.fecha|date('d/m/Y') }}</div>{% endif %}
+</div>
+
+<div class="datos">
+    <div><b>Encargado:</b> {{ aud.encargado_nombre ?: '—' }}</div>
+    <div><b>Auditor:</b> {{ aud.auditor_nombre ?: '—' }}</div>
+</div>
+
+<div class="subtitulo">Detalle de la auditoría</div>
+<table>
+    <thead>
+        <tr>
+            <th>Sección</th>
+            <th class="num">Alcance</th>
+            <th class="num">Calificación</th>
+            <th class="num">% Cump.</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for clave, titulo in titulos %}
+        {% set s = resumen.secciones[clave] %}
+        <tr>
+            <td>{{ titulo }}</td>
+            <td class="num">{{ s.alcance }}</td>
+            <td class="num">{{ s.obtenido }}</td>
+            <td class="num">{{ s.pct is null ? '—' : (s.pct|number_format(2, '.', ',') ~ '%') }}</td>
+        </tr>
+        {% endfor %}
+        <tr class="resumen">
+            <td colspan="3">Resumen (promedio de las secciones)</td>
+            <td class="num">{{ final is null ? '—' : (final|number_format(2, '.', ',') ~ '%') }}</td>
+        </tr>
+    </tbody>
+</table>
+
+{% if nivel %}<div class="nivel">{{ nivel }}</div>{% endif %}
+{% if resumen.pendientes > 0 %}
+<div class="aviso">Calificación provisional: faltan {{ resumen.pendientes }} punto(s) por evaluar.</div>
+{% endif %}
+
+<div class="firmas">
+    <div class="firma">
+        <div class="nombre">{{ aud.cajero_nombre }}</div>
+        <div class="linea">Cajero</div>
+    </div>
+    <div class="firma">
+        <div class="nombre">{{ aud.auditor_nombre }}</div>
+        <div class="linea">Nombre y firma del auditor</div>
+    </div>
+</div>
+
+</div>{# /formato #}
+
+<div class="no-print">
+    <button type="button" id="btn-descargar">Descargar PDF</button>
+    <button type="button" onclick="window.print()">Imprimir</button>
+    <button type="button" onclick="window.close()">Cerrar</button>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/html2pdf.js@0.10.1/dist/html2pdf.bundle.min.js"></script>
+<script>
+document.getElementById('btn-descargar').addEventListener('click', function () {
+    var btn = this;
+    btn.disabled = true;
+    btn.textContent = 'Generando PDF…';
+    html2pdf().set({
+        margin: [10, 12],
+        filename: 'Caratula_operativa_{{ sucursal_nombre|replace({" ": "_"}) }}_{{ aud.fecha ? aud.fecha|date("Y-m-d") : "sin_fecha" }}.pdf',
+        image: { type: 'jpeg', quality: 0.95 },
+        html2canvas: { scale: 2, useCORS: true },
+        jsPDF: { unit: 'mm', format: 'letter', orientation: 'portrait' },
+        pagebreak: { mode: ['css', 'legacy'] }
+    }).from(document.getElementById('formato')).save()
+      .then(function () { btn.disabled = false; btn.textContent = 'Descargar PDF'; })
+      .catch(function () { btn.disabled = false; btn.textContent = 'Descargar PDF'; alert('No se pudo generar el PDF.'); });
+});
+</script>
+</body>
+</html>

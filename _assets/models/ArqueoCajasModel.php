@@ -79,6 +79,7 @@ class ArqueoCajasModel extends Model
                 diferencia_dolares   = ?,
                 diferencia_mxn       = ?,
                 resultado_final      = ?,
+                fecha_arqueo         = COALESCE(CAST(? AS DATE), fecha_arqueo),
                 estado               = 'completado',
                 updated_at           = GETDATE()
             WHERE id = ?;
@@ -101,6 +102,7 @@ class ArqueoCajasModel extends Model
             $t['diferencia_dolares']   ?? 0,
             $t['diferencia_mxn']       ?? 0,
             $t['resultado_final']      ?? 0,
+            $t['fecha_arqueo']         ?? null, // solo arqueos mensuales; null = no tocar
             $id,
         ]);
     }

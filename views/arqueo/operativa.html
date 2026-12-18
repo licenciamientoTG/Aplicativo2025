@@ -1,0 +1,244 @@
+{# views/arqueo/operativa.html — Auditoría operativa de una sucursal (solo arqueos mensuales) #}
+{% extends "views/layouts/base.html" %}
+{% block title %}Auditoría operativa — {{ sucursal_nombre }}{% endblock %}
+{% block mycss %}
+<style>
+    .op-wrap { color:#1e293b; }
+    .op-card { background:#fff; border:1px solid #e2e8f0; border-radius:.75rem; box-shadow:0 1px 2px rgb(0 0 0 / 5%); overflow:hidden; margin-bottom:1.25rem; }
+    .op-card-head { background:#1e293b; color:#fff; padding:.6rem 1.1rem; display:flex; justify-content:space-between; align-items:center; gap:1rem; }
+    .op-card-head h2 { font-size:.85rem; font-weight:600; margin:0; color:#fff; }
+    .op-card-head .sec-cal { font-size:.85rem; font-weight:700; font-variant-numeric:tabular-nums; }
+    .op-pad { padding:1.1rem; }
+    .op-label { display:block; font-size:.68rem; font-weight:600; color:#64748b; text-transform:uppercase; letter-spacing:.06em; margin-bottom:.3rem; }
+    .op-input { display:block; width:100%; border-radius:.4rem; border:1px solid #cbd5e1; padding:.45rem .65rem; font-size:.875rem; background:#fffef0; }
+    .op-input:focus { outline:none; border-color:#3b82f6; box-shadow:0 0 0 3px rgb(59 130 246 / 15%); background:#fff; }
+
+    /* Resumen */
+    .op-resumen { display:grid; grid-template-columns:repeat(5, 1fr) 1.4fr; gap:.75rem; }
+    .op-kpi { border:1px solid #e2e8f0; border-radius:.6rem; padding:.7rem .8rem; background:#f8fafc; }
+    .op-kpi .k-lbl { font-size:.68rem; text-transform:uppercase; letter-spacing:.05em; color:#64748b; font-weight:600; }
+    .op-kpi .k-val { font-size:1.35rem; font-weight:700; font-variant-numeric:tabular-nums; line-height:1.2; }
+    .op-kpi.final { background:#fff; border-width:2px; }
+    .op-kpi .k-txt { font-size:.75rem; font-weight:600; }
+    .nivel-ok   { color:#198754; border-color:#198754 !important; }
+    .nivel-bien { color:#0095DA; border-color:#0095DA !important; }
+    .nivel-ries { color:#B45309; border-color:#B45309 !important; }
+    .nivel-mal  { color:#dc3545; border-color:#dc3545 !important; }
+    .nivel-na   { color:#94a3b8; }
+    @media (max-width: 991.98px) { .op-resumen { grid-template-columns:repeat(2, 1fr); } }
+
+    /* Tabla de puntos */
+    .op-tabla { width:100%; font-size:.875rem; border-collapse:collapse; }
+    .op-tabla thead th { background:#f8fafc; font-size:.68rem; font-weight:600; color:#64748b; text-transform:uppercase; letter-spacing:.04em; padding:.5rem .8rem; border-bottom:1px solid #e2e8f0; }
+    .op-tabla tbody td { padding:.5rem .8rem; border-bottom:1px solid #f1f5f9; vertical-align:middle; }
+    .op-tabla tr.grupo td { background:#f1f5f9; font-weight:700; font-size:.75rem; text-transform:uppercase; letter-spacing:.05em; color:#475569; }
+    .op-tabla td.pts { text-align:center; font-weight:700; font-variant-numeric:tabular-nums; width:70px; }
+    .op-tabla td.res { white-space:nowrap; width:240px; }
+    .op-tabla td.hall { width:26%; min-width:180px; }
+    .op-tabla tr.fila-no_cumple { background:rgb(220 53 69 / 6%); }
+    .op-tabla tr.fila-no_aplica { background:#f8fafc; color:#94a3b8; }
+    .op-tabla tr.fila-no_aplica td.pts { text-decoration:line-through; }
+    .btn-res { font-size:.75rem; padding:.25rem .55rem; }
+    .hall-input { width:100%; border:1px solid #cbd5e1; border-radius:.35rem; padding:.3rem .5rem; font-size:.8rem; }
+    .hall-input:disabled { background:#f8fafc; border-color:#e2e8f0; }
+
+    .btn-guardar-flotante { position:fixed; bottom:1.5rem; right:1.5rem; z-index:1030; background:#2563eb; border:none; color:#fff; padding:.8rem 1.5rem; border-radius:2rem; font-weight:600; font-size:.9rem; display:flex; align-items:center; gap:.55rem; box-shadow:0 4px 14px rgb(37 99 235 / 40%); }
+    .btn-guardar-flotante:hover { background:#1d4ed8; color:#fff; }
+</style>
+{% endblock %}
+{% block menutitle %}
+<div style="display:flex; justify-content:space-between; align-items:center;">
+    <span>Auditoría operativa — {{ sucursal_nombre }} <small class="text-muted">· {{ sesion.nombre }}</small></span>
+    <a href="{{ url('arqueo.cajas', {sesion_id: sesion.id}) }}" class="btn btn-primary text-light small" style="border-radius:15px;">
+        <i class="fas fa-backward"></i> Regresar
+    </a>
+</div>
+{% endblock %}
+{% block content %}
+<div class="op-wrap">
+
+<div class="op-card">
+  <div class="op-pad row g-3">
+    <div class="col-md-3">
+      <label class="op-label">Sucursal</label>
+      <input type="text" class="op-input" style="background:#f8fafc;" value="{{ sucursal_nombre }}" disabled>
+    </div>
+    <div class="col-md-3">
+      <label class="op-label">Cajero</label>
+      <input type="text" id="op_cajero" class="op-input" value="{{ aud.cajero_nombre }}" maxlength="120">
+    </div>
+    <div class="col-md-2">
+      <label class="op-label">Encargado</label>
+      <input type="text" id="op_encargado" class="op-input" value="{{ aud.encargado_nombre }}" maxlength="120">
+    </div>
+    <div class="col-md-2">
+      <label class="op-label">Auditor</label>
+      <input type="text" id="op_auditor" class="op-input" value="{{ aud.auditor_nombre }}" maxlength="120">
+    </div>
+    <div class="col-md-2">
+      <label class="op-label">Fecha</label>
+      <input type="date" id="op_fecha" class="op-input" value="{{ aud.fecha }}">
+    </div>
+  </div>
+</div>
+
+<div class="op-card">
+  <div class="op-pad">
+    <div class="op-resumen">
+      {% for clave, s in secciones %}
+      <div class="op-kpi" id="kpi_{{ clave }}">
+        <div class="k-lbl">{{ s.titulo }}</div>
+        <div class="k-val">—</div>
+      </div>
+      {% endfor %}
+      <div class="op-kpi final" id="kpi_final">
+        <div class="k-lbl">Calificación final</div>
+        <div class="k-val">—</div>
+        <div class="k-txt"></div>
+      </div>
+    </div>
+    <div class="small text-muted mt-2" id="op_pendientes"></div>
+  </div>
+</div>
+
+<form id="form_operativa" onsubmit="return false;">
+{% for clave, s in secciones %}
+<div class="op-card" data-seccion="{{ clave }}">
+  <div class="op-card-head">
+    <h2>{{ s.titulo }}</h2>
+    <span class="sec-cal" id="cal_{{ clave }}">—</span>
+  </div>
+  <div class="table-responsive">
+    <table class="op-tabla">
+      <thead>
+        <tr>
+          <th class="text-center">Puntos</th>
+          <th>Descripción</th>
+          <th>Resultado</th>
+          <th>Hallazgo / incumplimiento</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% set grupo_actual = '' %}
+        {% for it in s.items %}
+          {% if it.grupo and it.grupo != grupo_actual %}
+            {% set grupo_actual = it.grupo %}
+            {% if s.items|length > 0 and (clave == 'imagen') %}
+            <tr class="grupo"><td colspan="4">{{ it.grupo }}</td></tr>
+            {% endif %}
+          {% endif %}
+        <tr class="fila-{{ it.resultado }}" data-item-id="{{ it.id }}" data-puntos="{{ it.puntos }}" data-seccion="{{ clave }}">
+          <td class="pts">{{ it.puntos }}</td>
+          <td>{{ it.descripcion }}</td>
+          <td class="res">
+            <div class="btn-group" role="group">
+              <input type="radio" class="btn-check op-res" name="res_{{ it.id }}" id="r_{{ it.id }}_c" value="cumple" {{ it.resultado == 'cumple' ? 'checked' : '' }}>
+              <label class="btn btn-outline-success btn-res" for="r_{{ it.id }}_c">Cumple</label>
+              <input type="radio" class="btn-check op-res" name="res_{{ it.id }}" id="r_{{ it.id }}_n" value="no_cumple" {{ it.resultado == 'no_cumple' ? 'checked' : '' }}>
+              <label class="btn btn-outline-danger btn-res" for="r_{{ it.id }}_n">No cumple</label>
+              <input type="radio" class="btn-check op-res" name="res_{{ it.id }}" id="r_{{ it.id }}_a" value="no_aplica" {{ it.resultado == 'no_aplica' ? 'checked' : '' }}>
+              <label class="btn btn-outline-secondary btn-res" for="r_{{ it.id }}_a">N/A</label>
+            </div>
+          </td>
+          <td class="hall">
+            <input type="text" class="hall-input" maxlength="300" value="{{ it.hallazgo }}" placeholder="Describe el hallazgo" {{ it.resultado == 'no_cumple' ? '' : 'disabled' }}>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endfor %}
+</form>
+
+<button type="button" class="btn-guardar-flotante" onclick="guardarOperativa()">
+  <i class="fas fa-save"></i> Guardar auditoría
+</button>
+
+</div>
+{% endblock %}
+{% block myjs %}
+<script src="{{ js_v('arqueo.js') }}"></script>
+<script>
+  var SESION_ID = {{ sesion.id|json_encode|raw }};
+  var SUCURSAL_ID = {{ sucursal_id|json_encode|raw }};
+  var SECCIONES = ['operativa', 'imagen', 'mobiliario', 'seguridad', 'legal'];
+
+  // Escala de la métrica de evaluación del formato original.
+  function nivel(p) {
+    if (p === null) return { cls: 'nivel-na', txt: '' };
+    if (p >= 96) return { cls: 'nivel-ok',   txt: 'Sin hallazgo · Satisfactorio' };
+    if (p >= 90) return { cls: 'nivel-bien', txt: 'Aceptable' };
+    if (p >= 80) return { cls: 'nivel-ries', txt: 'Riesgo de afectación patrimonial · Crítico' };
+    return { cls: 'nivel-mal', txt: 'Omisión de procedimiento · Insatisfactorio' };
+  }
+  function pct(n) { return n === null ? '—' : n.toFixed(2).replace(/\.00$/, '') + '%'; }
+  function pintar(el, p) {
+    el.classList.remove('nivel-ok', 'nivel-bien', 'nivel-ries', 'nivel-mal', 'nivel-na');
+    el.classList.add(nivel(p).cls);
+  }
+
+  // Misma fórmula que Arqueo::calcular_operativa: cumplidos / evaluados * 100.
+  function recalcularOperativa() {
+    var cumpl = {}, evalu = {}, pend = 0, suma = 0, n = 0;
+    SECCIONES.forEach(function (s) { cumpl[s] = 0; evalu[s] = 0; });
+    document.querySelectorAll('#form_operativa tr[data-item-id]').forEach(function (tr) {
+      var sel = tr.querySelector('.op-res:checked');
+      var res = sel ? sel.value : 'pendiente';
+      var pts = parseInt(tr.dataset.puntos, 10) || 0, sec = tr.dataset.seccion;
+      tr.className = 'fila-' + res;
+      tr.querySelector('.hall-input').disabled = (res !== 'no_cumple');
+      if (res === 'cumple') { cumpl[sec] += pts; evalu[sec] += pts; }
+      else if (res === 'no_cumple') { evalu[sec] += pts; }
+      else if (res === 'pendiente') { pend++; }
+    });
+    SECCIONES.forEach(function (s) {
+      var p = evalu[s] > 0 ? cumpl[s] / evalu[s] * 100 : null;
+      if (p !== null) { suma += p; n++; }
+      var kpi = document.querySelector('#kpi_' + s + ' .k-val');
+      kpi.textContent = pct(p); pintar(kpi, p);
+      var cab = document.getElementById('cal_' + s);
+      cab.textContent = pct(p);
+    });
+    var fin = n > 0 ? suma / n : null;
+    var kf = document.getElementById('kpi_final');
+    kf.querySelector('.k-val').textContent = pct(fin);
+    kf.querySelector('.k-txt').textContent = nivel(fin).txt;
+    pintar(kf, fin);
+    document.getElementById('op_pendientes').textContent = pend > 0
+      ? 'Faltan ' + pend + ' punto(s) por evaluar; la calificación es provisional.'
+      : 'Todos los puntos están evaluados.';
+  }
+
+  function guardarOperativa() {
+    var items = [];
+    document.querySelectorAll('#form_operativa tr[data-item-id]').forEach(function (tr) {
+      var sel = tr.querySelector('.op-res:checked');
+      items.push({
+        item_id: parseInt(tr.dataset.itemId, 10),
+        resultado: sel ? sel.value : 'pendiente',
+        hallazgo: tr.querySelector('.hall-input').value,
+      });
+    });
+    var payload = {
+      cajero_nombre: document.getElementById('op_cajero').value,
+      encargado_nombre: document.getElementById('op_encargado').value,
+      auditor_nombre: document.getElementById('op_auditor').value,
+      fecha: document.getElementById('op_fecha').value,
+      items: items,
+    };
+    ajaxJson(routeUrl('arqueo.guardar_operativa', { sesion_id: SESION_ID, sucursal_id: SUCURSAL_ID }), payload)
+      .then(function (res) {
+        if (res.success) toastr.success('Auditoría operativa guardada.');
+        else toastr.error(res.message || 'No se pudo guardar.');
+      })
+      .catch(function () { toastr.error('Error de red al guardar.'); });
+  }
+
+  document.addEventListener('DOMContentLoaded', function () {
+    document.querySelectorAll('.op-res').forEach(function (r) { r.addEventListener('change', recalcularOperativa); });
+    recalcularOperativa();
+  });
+</script>
+{% endblock %}

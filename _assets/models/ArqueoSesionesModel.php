@@ -8,16 +8,17 @@
 class ArqueoSesionesModel extends Model
 {
     /**
-     * Lista todas las sesiones (DESC por fecha) con el conteo de cajas
-     * completadas vs total.
+     * Lista las sesiones de un tipo ('simultaneo' | 'mensual'), DESC por
+     * fecha, con el conteo de cajas completadas vs total.
      */
-    public function all(): array
+    public function all(string $tipo = 'simultaneo'): array
     {
         $query = "
             SELECT  s.id,
                     s.nombre,
                     s.fecha,
                     s.estado,
+                    s.tipo,
                     s.created_by,
                     s.closed_by,
                     s.closed_at,
@@ -27,10 +28,10 @@ class ArqueoSesionesModel extends Model
                     (SELECT COUNT(*) FROM [TG].[dbo].[arqueo_cajas] c
                         WHERE c.sesion_id = s.id AND c.estado = 'completado') AS cajas_completadas
             FROM [TG].[dbo].[arqueo_sesiones] s
-            WHERE s.deleted_at IS NULL
+            WHERE s.deleted_at IS NULL AND s.tipo = ?
             ORDER BY s.fecha DESC, s.id DESC;
         ";
-        return $this->sql->select($query) ?: [];
+        return $this->sql->select($query, [$tipo]) ?: [];
     }
 
     public function find($id)
@@ -43,16 +44,17 @@ class ArqueoSesionesModel extends Model
     }
 
     /**
-     * Crea la sesión en estado 'programado' y devuelve su id.
+     * Crea la sesión y devuelve su id. Simultáneo nace 'programado';
+     * mensual nace 'abierto' (lo decide el controlador).
      */
-    public function create(string $nombre, string $fecha, int $created_by)
+    public function create(string $nombre, string $fecha, int $created_by, string $tipo = 'simultaneo', string $estado = 'programado')
     {
         $query = "
             INSERT INTO [TG].[dbo].[arqueo_sesiones]
-                ([nombre],[fecha],[estado],[created_by],[created_at])
-            VALUES (?, ?, 'programado', ?, GETDATE());
+                ([nombre],[fecha],[estado],[tipo],[created_by],[created_at])
+            VALUES (?, ?, ?, ?, ?, GETDATE());
         ";
-        return $this->sql->insert($query, [$nombre, $fecha, $created_by]);
+        return $this->sql->insert($query, [$nombre, $fecha, $estado, $tipo, $created_by]);
     }
 
     /**

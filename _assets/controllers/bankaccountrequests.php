@@ -153,8 +153,9 @@ class BankAccountRequests
         $monedas       = array_keys(BankAccountRequestsModel::DIVISAS);
         $departamentos = BankAccountRequestsModel::DEPARTAMENTOS;
         $nombre        = $_SESSION['tg_user']['Nombre'] ?? ($_SESSION['tg_user']['Usuario'] ?? '');
+        $editando      = false;
         echo $this->twig->render($this->route . 'form.html', compact(
-            'empresas', 'bancos', 'monedas', 'departamentos', 'nombre'
+            'empresas', 'bancos', 'monedas', 'departamentos', 'nombre', 'editando'
         ));
     }
 
@@ -171,8 +172,10 @@ class BankAccountRequests
         $pendiente    = (int) $solicitud['status'] === BankAccountRequestsModel::ST_PENDIENTE;
         $puede_decidir = $pendiente && $this->es_tesoreria();
         $puede_subir   = (int) $solicitud['status'] === BankAccountRequestsModel::ST_BORRADOR && $this->es_propia($solicitud);
+        // Quien la capturó y Tesorería (109) pueden corregirla mientras no esté decidida (borrador o pendiente).
+        $puede_editar  = BankAccountRequestsModel::es_editable($solicitud) && ($this->es_propia($solicitud) || $this->es_tesoreria());
         $estatus      = self::ESTATUS;
-        echo $this->twig->render($this->route . 'detail.html', compact('solicitud', 'duplicados', 'puede_decidir', 'puede_subir', 'estatus'));
+        echo $this->twig->render($this->route . 'detail.html', compact('solicitud', 'duplicados', 'puede_decidir', 'puede_subir', 'puede_editar', 'estatus'));
     }
 
     /** JSON de aviso mientras se captura: la misma regla que bloquea al guardar. */
@@ -182,7 +185,7 @@ class BankAccountRequests
         $clabe  = $limpia('clabe');
         $cuenta = $limpia('cuenta');
         $banco  = $this->texto($_GET['banco'] ?? '', 100);
-        $msg = $this->model->cuenta_registrada($clabe, $cuenta, $banco);
+        $msg = $this->model->cuenta_registrada($clabe, $cuenta, $banco, (int) ($_GET['excepto'] ?? 0));  // al editar, la solicitud no choca consigo misma
         json_output(['mensaje' => $msg !== null ? str_replace(' No se guardó la solicitud.', '', $msg) : null]);
     }
 
@@ -305,6 +308,96 @@ class BankAccountRequests
         }
         $this->notificar_nueva_solicitud($id);
         json_output(['success' => true, 'id' => $id, 'message' => 'Solicitud enviada a Tesorería.']);
+    }
+
+    /** Carga la solicitud para editarla: su dueño o Tesorería (109), y solo mientras sea borrador o esté pendiente. */
+    private function solicitud_para_editar(int $id, bool $json)
+    {
+        $req = $this->model->get($id);
+        if (!$req || !($this->es_propia($req) || $this->es_tesoreria())) {
+            $this->fail(403, 'No tiene acceso a esta solicitud.', $json);
+        }
+        if (!BankAccountRequestsModel::es_editable($req)) {
+            $this->fail(409, 'La solicitud ya fue decidida por Tesorería y no se puede editar.', $json);
+        }
+        return $req;
+    }
+
+    /** Formulario de edición: el mismo de la alta, con los datos actuales. */
+    public function edit($id): void
+    {
+        $solicitud = $this->solicitud_para_editar((int) $id, false);
+        $solicitud['pagadores'] = $this->pagadores_de($solicitud, $this->pagadores_seguro([(int) $solicitud['id']]));
+        $pagadores_sel = array_map('intval', array_column($solicitud['pagadores'], 'cod'));
+        $empresas      = $this->catalogModel->empresas();
+        $bancos        = $this->model->banks();
+        $monedas       = array_keys(BankAccountRequestsModel::DIVISAS);
+        $departamentos = BankAccountRequestsModel::DEPARTAMENTOS;
+        $nombre        = $solicitud['solicitante'] ?? '';
+        $editando      = true;
+        echo $this->twig->render($this->route . 'form.html', compact(
+            'empresas', 'bancos', 'monedas', 'departamentos', 'nombre', 'solicitud', 'pagadores_sel', 'editando'
+        ));
+    }
+
+    /** Guarda la edición. Una carátula nueva reemplaza a la anterior; un borrador con carátula pasa a Tesorería. */
+    public function update($id): void
+    {
+        $req = $this->solicitud_para_editar((int) $id, true);
+        $id  = (int) $req['id'];
+
+        $faltante = $this->model->esquema_faltante();
+        if ($faltante !== null) {
+            json_output(['success' => false, 'message' => 'No se puede guardar todavía: ' . $faltante . ' No se guardó nada.']);
+        }
+        [$d, $error] = $this->validar();
+        if ($error !== null) {
+            json_output(['success' => false, 'message' => $error]);
+        }
+        $repetida = $this->model->cuenta_registrada($d['clabe'], $d['num_cuenta'], $d['banco'], $id);
+        if ($repetida !== null) {
+            json_output(['success' => false, 'message' => str_replace('No se guardó la solicitud.', 'No se guardaron los cambios.', $repetida)]);
+        }
+        $hayArchivo = !empty($_FILES['caratula']) && is_array($_FILES['caratula'])
+            && ($_FILES['caratula']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE;
+
+        if (!$this->model->update_data($id, $d)) {
+            $this->fail(409, 'La solicitud ya cambió de estado o no se pudo guardar; recargue la página.', true);
+        }
+
+        $aviso = '';
+        if ($hayArchivo) {
+            $rutaAnterior = (string) ($req['file_path'] ?? '');
+            $err = $this->guardar_caratula($id, $_FILES['caratula']);
+            if ($err !== null) {
+                json_output(['success' => true, 'id' => $id, 'warning' => true,
+                    'message' => 'Cambios guardados, pero la carátula nueva no se pudo subir (se conserva la anterior): ' . $err]);
+            }
+            $this->borrar_caratula_anterior($id, $rutaAnterior);
+            if ((int) $req['status'] === BankAccountRequestsModel::ST_BORRADOR && $this->model->submit($id)) {
+                $this->notificar_nueva_solicitud($id);
+                $aviso = ' La solicitud se envió a Tesorería.';
+            }
+        }
+        json_output(['success' => true, 'id' => $id, 'message' => 'Cambios guardados.' . $aviso]);
+    }
+
+    /** Si la carátula nueva quedó en otra ruta (otra extensión o mes), quita el archivo viejo. Nunca rompe el guardado. */
+    private function borrar_caratula_anterior(int $id, string $rutaAnterior): void
+    {
+        try {
+            $actual = $this->model->get($id);
+            if ($rutaAnterior === '' || !$actual || (string) $actual['file_path'] === $rutaAnterior) {
+                return;
+            }
+            $raiz = realpath(__DIR__ . '/../../' . BankAccountRequestsModel::UPLOAD_BASE);
+            $ruta = realpath(__DIR__ . '/../../' . $rutaAnterior);
+            if ($raiz && $ruta && is_file($ruta) && strncmp($ruta, $raiz . DIRECTORY_SEPARATOR, strlen($raiz) + 1) === 0) {
+                @unlink($ruta);
+            }
+        } catch (Throwable $e) {
+            error_log('BankAccountRequests::borrar_caratula_anterior(#' . $id . '): ' . $e->getMessage());
+        }
     }
 
     /** Asunto y cuerpo HTML del aviso de solicitud nueva. Todo texto de usuario va escapado. */
