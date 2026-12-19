@@ -1,9 +1,12 @@
 <form action="/it/users" method="post" id="editUserForm">
 <input type="hidden" name="csrf_token" value="{{ tableros_csrf|default('')|e('html_attr') }}">
     <div class="modal-body">
+        {% if managed %}
+        <div class="alert alert-info small">Este usuario es un encargado: su estación y status se cambian en <a href="/stationmanagers/index">Control de encargados</a>. El perfil no se puede modificar.</div>
+        {% endif %}
         <div class="mb-3">
             <label for="profile_id" class="form-label">Perfil: <b class="text-danger">*</b></label>
-            <select class="selectpicker w-100" data-live-search="true" name="profile_id" id="profile_id" placeholder="Perfil" required>
+            <select class="selectpicker w-100" data-live-search="true" name="profile_id" id="profile_id" placeholder="Perfil" required {{ managed ? 'disabled' : '' }}>
                 {% for profile in profiles %}
                 <option value="{{ profile.Id }}" {{ (profile.Id == user.IdPerfil) ? 'selected' : '' }}>{{ profile.Nombre }}</option>
                 {% endfor %}
@@ -32,7 +35,7 @@
         </div>
         <div class="mb-3">
             <label for="IdEstacion" class="form-label">Estación: </label>
-            <select class="selectpicker w-100" data-live-search="true" name="IdEstacion" id="IdEstacion" placeholder="Estación">
+            <select class="selectpicker w-100" data-live-search="true" name="IdEstacion" id="IdEstacion" placeholder="Estación" {{ managed ? 'disabled' : '' }}>
                 {% for station in stations %}
                 <option value="{{ station.Codigo }}" {{ user.Estacion == station.Nombre ? 'selected' : '' }}>{{ station.Nombre }}</option>
                 {% endfor %}
@@ -40,9 +43,9 @@
         </div>
         <div class="mb-3">
             <label for="status" class="form-label">Status: </label>
-            <select class="selectpicker w-100" data-live-search="true" name="status" id="status" placeholder="Status">
-                <option value="1" selected>Activo</option>
-                <option value="0">Inactivo</option>
+            <select class="selectpicker w-100" data-live-search="true" name="status" id="status" placeholder="Status" {{ managed ? 'disabled' : '' }}>
+                <option value="1" {{ user.Estatus != 0 ? 'selected' : '' }}>Activo</option>
+                <option value="0" {{ user.Estatus == 0 ? 'selected' : '' }}>Inactivo</option>
             </select>
         </div>
     </div>

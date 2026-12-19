@@ -819,11 +819,12 @@ class It{
         $profiles = $this->profileModel->all();
         $departments = $this->departamentosModel->all();
         $stations = $this->estacionesModel->get_stations();
+        $managed = $this->usersModel->esEncargadoControlado($id);
         $modal = [
             "title"    => "Editar usuario",
             "size"     => "modal-sm",
             "position" => "modal-dialog-centered",
-            "content"  => $this->twig->render($this->route . 'modals/editUserModal.html', compact('profiles', 'departments', 'user', 'stations'))
+            "content"  => $this->twig->render($this->route . 'modals/editUserModal.html', compact('profiles', 'departments', 'user', 'stations', 'managed'))
         ];
         json_output($modal);
     }
@@ -878,7 +879,7 @@ class It{
         if ($username !== '' && $this->usersModel->usernameTaken($username, $_POST['id'])) {
             return json_output(2); // Usuario duplicado
         }
-        $rs = $this->usersModel->editUser(trim($_POST['name']), $_POST['profile_id'], trim(strtolower($_POST['email'])), $_POST['IdEstacion'], $_POST['status'], $_POST['id'], $_POST['department_id'] ?? null, $username !== '' ? $username : null);
+        $rs = $this->usersModel->editUser(trim($_POST['name']), $_POST['profile_id'] ?? null, trim(strtolower($_POST['email'])), $_POST['IdEstacion'] ?? null, $_POST['status'] ?? null, $_POST['id'], $_POST['department_id'] ?? null, $username !== '' ? $username : null);
         return json_output(($rs ? 1 : 0));
     }
 
