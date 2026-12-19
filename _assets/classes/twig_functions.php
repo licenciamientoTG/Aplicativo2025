@@ -255,6 +255,12 @@ $twig->addFunction(new \Twig\TwigFunction('bitacora_mantenimiento_access', funct
     try { $model=new BitacoraMantenimientoModel(); return $model->esSuperAdmin($id) || $model->permiso($id,'administrar') || $model->permiso($id,'ejecutar') || (bool)$model->estaciones($id); }
     catch (Throwable $e) { error_log('Twig bitácora mantenimiento: '.$e->getMessage()); return false; }
 }));
+$twig->addFunction(new \Twig\TwigFunction('bitacora_programacion_access', function () {
+    $id=(int)($_SESSION['tg_user']['Id'] ?? 0);
+    if (!$id || !class_exists('BitacoraMantenimientoModel')) return false;
+    try { $model=new BitacoraMantenimientoModel(); return $model->esSuperAdmin($id) || $model->permiso($id,'administrar'); }
+    catch (Throwable $e) { error_log('Twig programación mantenimiento: '.$e->getMessage()); return false; }
+}));
 $twig->addFunction(new \Twig\TwigFunction('station_managers_access', function () {
     $id=(int)($_SESSION['tg_user']['Id'] ?? 0);
     if (!$id || !class_exists('ZoneManagersModel')) return false;

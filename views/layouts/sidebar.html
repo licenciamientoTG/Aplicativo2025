@@ -762,6 +762,9 @@
       {% if bitacora_mantenimiento_access() %}
       <li class="sidebar-item"><a class="sidebar-link" href="/bitacora_mantenimiento/index"><i data-feather="tool"></i> <span class="align-middle">Bitácora de mantenimiento</span></a></li>
       {% endif %}
+      {% if bitacora_programacion_access() %}
+      <li class="sidebar-item"><a class="sidebar-link" href="{{ url('bitacora_mantenimiento.programacion') }}"><i data-feather="calendar"></i> <span class="align-middle">Programación de mantenimiento</span></a></li>
+      {% endif %}
       {% if mantenimiento_personal_access() %}
       <li class="sidebar-item"><a class="sidebar-link" href="{{ url('mantenimiento_personal.index') }}"><i data-feather="users"></i> <span class="align-middle">Personal de mantenimiento</span></a></li>
       {% endif %}

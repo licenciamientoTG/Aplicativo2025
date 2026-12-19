@@ -2,6 +2,7 @@
 return [
     group('bitacora-mantenimiento/', [
         route('', [bitacora_mantenimiento::class, 'index'], name: 'bitacora_mantenimiento.index', methods: ['GET'], alias: ['bitacora_mantenimiento/index']),
+        route('programacion/', [bitacora_mantenimiento::class, 'programacion'], name: 'bitacora_mantenimiento.programacion', methods: ['GET'], alias: ['bitacora_mantenimiento/programacion']),
         route('listar/', [bitacora_mantenimiento::class, 'listar'], name: 'bitacora_mantenimiento.listar', methods: ['GET'], alias: ['bitacora_mantenimiento/listar']),
         route('responsables/', [bitacora_mantenimiento::class, 'responsables'], name: 'bitacora_mantenimiento.responsables', methods: ['GET'], alias: ['bitacora_mantenimiento/responsables']),
         route('programar/', [bitacora_mantenimiento::class, 'programar'], name: 'bitacora_mantenimiento.programar', methods: ['POST'], alias: ['bitacora_mantenimiento/programar']),

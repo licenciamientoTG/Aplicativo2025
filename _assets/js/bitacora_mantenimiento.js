@@ -17,7 +17,7 @@
   }
   async function load() {
     const stationId=station.value, sequence=++state.loadSequence;
-    state.loadedStation=null; $('bm-print').replaceChildren(); state.programaciones=[]; state.registros=[]; state.firmas=[]; render();
+    state.loadedStation=null; $('bm-print')?.replaceChildren(); state.programaciones=[]; state.registros=[]; state.firmas=[]; render();
     if (!stationId) return;
     try {
       const result=await request('listar',null,stationId);
@@ -41,9 +41,11 @@
   function validateDate() { const input=$('p-date'), value=input.value; const weekend=value && [0,6].includes(day(value).getDay()); input.setCustomValidity(weekend?'Selecciona un día de lunes a viernes.':''); }
   function renderPrograms() {
     const body=$('bm-programs');body.replaceChildren();
-    state.programaciones.forEach(p=>{
+    const programs=$('bm-sign') ? state.programaciones.filter(p=>p.ActivadoEn && !p.RegistroId) : state.programaciones;
+    programs.forEach(p=>{
       const tr=body.insertRow();cell(tr,datePart(p.FechaProgramada));cell(tr,p.Actividad);cell(tr,`${p.FirmasActuales || 0} / ${p.FirmasRequeridas}`);
       const action=cell(tr,'');
+      if(!$('bm-sign')) { action.textContent=p.RegistroId ? 'Registrado' : (p.ActivadoEn ? 'Disponible para firma' : 'Programado'); return; }
       if(p.RegistroId) { action.textContent='Registrado'; return; }
       if(!p.ActivadoEn) { action.textContent='Pendiente del mes programado'; return; }
       if(root.dataset.readOnly==='1') { action.textContent='Pendiente de firma'; return; }
@@ -57,7 +59,7 @@
         $('bm-sign-panel').hidden=false; signCalendar(); $('s-month').focus();
       });action.appendChild(b);
     });
-    if(!state.programaciones.length){const tr=body.insertRow();const c=cell(tr,'No hay programaciones para esta estación.');c.colSpan=4;}
+    if(!programs.length){const tr=body.insertRow();const c=cell(tr,$('bm-sign') ? 'No hay actividades pendientes de firma para esta estación.' : 'No hay programaciones para esta estación.');c.colSpan=4;}
   }
   function signCalendar() {
     const [year,month]=$('s-month').value.split('-').map(Number), area=$('s-calendar');area.replaceChildren();if(!year||!month)return;
@@ -65,10 +67,10 @@
     for(let i=0;i<(new Date(year,month-1,1).getDay()+6)%7;i++)area.appendChild(document.createElement('span'));
     for(let n=1;n<=new Date(year,month,0).getDate();n++){const d=new Date(year,month-1,n),value=localDate(d),b=document.createElement('button');b.type='button';b.textContent=n;b.disabled=[0,6].includes(d.getDay());b.setAttribute('aria-label',`${value}${b.disabled?' (fin de semana, no disponible)':''}`);if(value===$('s-date').value)b.classList.add('bm-day-selected');b.addEventListener('click',()=>{$('s-date').value=value;$('s-date').setCustomValidity('');signCalendar()});area.appendChild(b);}
   }
-  $('s-month').addEventListener('change',signCalendar);
-  $('s-date').addEventListener('change',()=>{const value=$('s-date').value;$('s-date').setCustomValidity(value&&[0,6].includes(day(value).getDay())?'Selecciona un día de lunes a viernes.':'');if(value){$('s-month').value=value.slice(0,7);signCalendar()}});
-  $('s-cancel').addEventListener('click',()=>{$('bm-sign-panel').hidden=true});
-  $('bm-sign').addEventListener('submit',async e=>{e.preventDefault();const form=e.currentTarget,button=form.querySelector('button[type=submit],button:not([type])');if(!form.reportValidity())return;button.disabled=true;try{await request('firmar',{programacion_id:form.dataset.programacionId,...Object.fromEntries(new FormData(form))});$('bm-sign-panel').hidden=true;await load();message('Firma guardada.');}catch(err){message(err.message)}finally{button.disabled=false}});
+  $('s-month')?.addEventListener('change',signCalendar);
+  $('s-date')?.addEventListener('change',()=>{const value=$('s-date').value;$('s-date').setCustomValidity(value&&[0,6].includes(day(value).getDay())?'Selecciona un día de lunes a viernes.':'');if(value){$('s-month').value=value.slice(0,7);signCalendar()}});
+  $('s-cancel')?.addEventListener('click',()=>{$('bm-sign-panel').hidden=true});
+  $('bm-sign')?.addEventListener('submit',async e=>{e.preventDefault();const form=e.currentTarget,button=form.querySelector('button[type=submit],button:not([type])');if(!form.reportValidity())return;button.disabled=true;try{await request('firmar',{programacion_id:form.dataset.programacionId,...Object.fromEntries(new FormData(form))});$('bm-sign-panel').hidden=true;await load();message('Firma guardada.');}catch(err){message(err.message)}finally{button.disabled=false}});
   function filtered() { const from=$('bm-from').value,to=$('bm-to').value; return state.registros.filter(r=>{const d=datePart(r.FechaBitacora);return (!from||d>=from)&&(!to||d<=to)}); }
   function names(r) {
     const signatures=state.firmas.filter(f=>String(f.ProgramaId)===String(r.ProgramaId));
@@ -76,13 +78,13 @@
     return r.Proveedor ? `${r.Proveedor} (proveedor); ${signers}` : signers;
   }
   function renderRecords(){ const body=$('bm-records');body.replaceChildren(); filtered().forEach(r=>{const tr=body.insertRow();cell(tr,datePart(r.FechaBitacora));cell(tr,r.Actividad);cell(tr,names(r));}); if(!body.rows.length){const tr=body.insertRow();const c=cell(tr,'No hay registros en este periodo.');c.colSpan=3;} }
-  function render(){renderPrograms();renderRecords();}
+  function render(){renderPrograms();if($('bm-records')) renderRecords();}
   function period(){const kind=$('bm-period').value;if(kind==='custom')return;const now=new Date(),start=new Date(now.getFullYear(),now.getMonth(),1),end=new Date(now.getFullYear(),now.getMonth()+1,0);if(kind==='week'){start.setDate(now.getDate()-((now.getDay()+6)%7));end.setTime(start.getTime());end.setDate(start.getDate()+6);}else if(kind==='quarter'||kind==='half'||kind==='year'){const n=kind==='quarter'?3:kind==='half'?6:12;start.setMonth(Math.floor(now.getMonth()/n)*n,1);end.setFullYear(start.getFullYear(),start.getMonth()+n,0);} $('bm-from').value=localDate(start);$('bm-to').value=localDate(end);renderRecords();}
   function printRecords(){if(!station.value){message('Selecciona una estación.');return;}if(state.loadedStation!==station.value){message('Espera a que termine la consulta de esta estación.');return;}if($('bm-from').value>$('bm-to').value){message('La fecha inicial debe ser anterior a la fecha final.');return;}const area=$('bm-print');area.replaceChildren();const records=filtered(),pages=Math.max(1,Math.ceil(records.length/15));for(let page=0;page<pages;page++){const section=document.createElement('section');section.className='bm-page';const h=document.createElement('h2');h.textContent='Bitácora de mantenimiento';section.appendChild(h);const info=document.createElement('p');info.textContent=`Estación: ${station.selectedOptions[0].textContent} · Periodo: ${$('bm-from').value} al ${$('bm-to').value} · Hoja ${page+1} de ${pages}`;section.appendChild(info);const table=document.createElement('table'),head=table.createTHead().insertRow();['Fecha','Actividad','Responsable(s)','Firma'].forEach(text=>{const th=document.createElement('th');th.scope='col';th.textContent=text;head.appendChild(th)});const body=table.createTBody();for(let i=0;i<15;i++){const r=records[page*15+i],tr=body.insertRow();cell(tr,r?datePart(r.FechaBitacora):'');cell(tr,r?r.Actividad:'');cell(tr,r?names(r):'');const signatureCell=cell(tr,''); const count=r ? Math.max(1,state.firmas.filter(f=>String(f.ProgramaId)===String(r.ProgramaId)).length) : 1; for(let j=0;j<count;j++){const line=document.createElement('span');line.className='bm-sign-line';signatureCell.appendChild(line);}}section.appendChild(table);area.appendChild(section);}window.print();}
   async function submit(event,path){event.preventDefault();if(!station.value){message('Selecciona una estación.');station.focus();return;}if(path==='programar'){validateDate();if(!event.target.reportValidity())return;}const submittedStation=station.value,button=event.target.querySelector('button[type=submit],button:not([type])');button.disabled=true;try{await request(path,{...Object.fromEntries(new FormData(event.target)),...(path==='programar' ? {firmas_requeridas:document.getElementById('p-signatures').value} : {})});event.target.reset();if(path==='programar'){$('p-month').value=today.slice(0,7);calendar();await loadResponsible();}if(station.value===submittedStation){await load();message('Registro guardado.');}}catch(e){message(e.message)}finally{button.disabled=false}}
   let responsibleSequence=0;
   async function loadResponsible() {
-    if(root.dataset.canProgram!=='1') return;
+    if(root.dataset.canProgram!=='1' || !$('p-type')) return;
     const seq=++responsibleSequence, type=$('p-type').value, stationId=station.value, isProvider=type==='proveedor';
     $('p-provider-wrap').hidden=!isProvider; $('p-provider').required=isProvider;
     if(!isProvider) $('p-provider').value='';
@@ -98,11 +100,11 @@
       result.usuarios.forEach(u=>$('p-user').add(new Option(u.Nombre,u.Id)));
     } catch(e) {if(seq===responsibleSequence){$('p-user').replaceChildren(new Option('No fue posible cargar responsables',''));message(e.message);}}
   }
-  $('p-type').addEventListener('change',loadResponsible);
-  station.addEventListener('change',()=>{$('bm-sign-panel').hidden=true;load();loadResponsible();});$('bm-program').addEventListener('submit',e=>submit(e,'programar'));$('bm-manual').addEventListener('submit',e=>submit(e,'manual'));
-  $('p-month').addEventListener('change',calendar);$('p-date').addEventListener('change',()=>{validateDate();if($('p-date').value){$('p-month').value=$('p-date').value.slice(0,7);calendar();}});
-  $('bm-period').addEventListener('change',period);$('bm-from').addEventListener('change',renderRecords);$('bm-to').addEventListener('change',renderRecords);$('bm-print-button').addEventListener('click',printRecords);
-  $('p-month').value=today.slice(0,7);calendar();period();render();
+  $('p-type')?.addEventListener('change',loadResponsible);
+  station.addEventListener('change',()=>{if($('bm-sign-panel')) $('bm-sign-panel').hidden=true;load();loadResponsible();});$('bm-program')?.addEventListener('submit',e=>submit(e,'programar'));$('bm-manual')?.addEventListener('submit',e=>submit(e,'manual'));
+  $('p-month')?.addEventListener('change',calendar);$('p-date')?.addEventListener('change',()=>{validateDate();if($('p-date').value){$('p-month').value=$('p-date').value.slice(0,7);calendar();}});
+  $('bm-period')?.addEventListener('change',period);$('bm-from')?.addEventListener('change',renderRecords);$('bm-to')?.addEventListener('change',renderRecords);$('bm-print-button')?.addEventListener('click',printRecords);
+  if($('p-month')) { $('p-month').value=today.slice(0,7);calendar(); } if($('bm-period')) period();render();
 })();
 
 

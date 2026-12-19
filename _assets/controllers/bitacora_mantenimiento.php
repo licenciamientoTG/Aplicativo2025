@@ -7,26 +7,28 @@ class bitacora_mantenimiento
     private function uid(): int { return (int)($_SESSION['tg_user']['Id'] ?? 0); }
     private function fallo(string $mensaje,int $status=400): void { http_response_code($status); json_output(['success'=>false,'message'=>$mensaje]); }
     private function permiso(string $accion): bool { return $this->uid()>0 && $this->model->permiso($this->uid(),$accion); }
+    private function puedeProgramar(): bool { return $this->permiso('administrar') || ($this->uid()>0 && $this->model->esSuperAdmin($this->uid())); }
     private function entrada(): array {
         $json=file_get_contents('php://input');
         $data=json_decode($json,true);
         return is_array($data) ? $data : $_POST;
     }
-    private function acceso(array $d,string $accion,bool $escritura,bool $permitirEncargado=false): ?int {
+    private function acceso(array $d,string $accion,bool $escritura,bool $permitirEncargado=false,bool $permitirProgramador=false): ?int {
         
         $estacion=filter_var($d['estacion'] ?? null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
         $encargado=$estacion && $this->model->encargado($this->uid(),$estacion);
         $lecturaGlobal=!$escritura && $accion==='ver' && $this->uid()>0 && $this->model->esSuperAdmin($this->uid());
         $perfilPermitido=$encargado && $permitirEncargado;
+        $programadorGlobal=$permitirProgramador && $this->puedeProgramar();
         $ejecutorGlobal=$permitirEncargado && $this->permiso('ejecutar');
-        if (!$this->permiso($accion) && !$this->permiso('administrar') && !$perfilPermitido && !$ejecutorGlobal && !$lecturaGlobal) { $this->fallo('Sin permiso para esta acción.',403); return null; }
+        if (!$this->permiso($accion) && !$this->permiso('administrar') && !$perfilPermitido && !$ejecutorGlobal && !$lecturaGlobal && !$programadorGlobal) { $this->fallo('Sin permiso para esta acción.',403); return null; }
         if ($escritura) {
             if ($_SERVER['REQUEST_METHOD']!=='POST') { $this->fallo('Método no permitido.',405); return null; }
             $token=$_SERVER['HTTP_X_CSRF_TOKEN'] ?? ($d['csrf_token'] ?? '');
             if (!is_string($token) || empty($_SESSION['tableros_csrf']) || !hash_equals($_SESSION['tableros_csrf'],$token)) { $this->fallo('Token de seguridad inválido.',403); return null; }
         } elseif ($_SERVER['REQUEST_METHOD']!=='GET') { $this->fallo('Método no permitido.',405); return null; }
         $estacion=filter_var($d['estacion'] ?? null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
-        if (!$estacion || !$this->model->estacionExiste($estacion) || (!$this->permiso('administrar') && !$ejecutorGlobal && !$encargado && !$lecturaGlobal)) { $this->fallo('No tiene acceso a esta estación.',403); return null; }
+        if (!$estacion || !$this->model->estacionExiste($estacion) || (!$this->permiso('administrar') && !$ejecutorGlobal && !$encargado && !$lecturaGlobal && !$programadorGlobal)) { $this->fallo('No tiene acceso a esta estación.',403); return null; }
         return $estacion;
     }
     private function fecha($valor): ?string {
@@ -43,26 +45,32 @@ class bitacora_mantenimiento
     public function index(): void {
         $superAdmin=$this->uid()>0 && $this->model->esSuperAdmin($this->uid());
         if (!$superAdmin && !$this->permiso('ver') && !$this->permiso('administrar') && !$this->permiso('ejecutar') && !$this->model->estaciones($this->uid())) { http_response_code(403); echo 'Sin permiso para consultar la bitácora.'; return; }
-        $puede_programar=$this->permiso('administrar');
+        $puede_programar=$this->puedeProgramar();
         $puede_ejecutar=$this->permiso('ejecutar');
-        $solo_consulta=$superAdmin && !$puede_programar && !$puede_ejecutar;
+        $solo_consulta=$superAdmin && !$this->permiso('administrar') && !$puede_ejecutar;
         $estaciones=$this->model->estaciones($this->uid(),$superAdmin || $puede_programar || $puede_ejecutar);
         echo $this->twig->render('views/bitacora_mantenimiento/index.html',compact('estaciones','puede_programar','solo_consulta'));
+    }
+    public function programacion(): void {
+        $puede_programar=$this->puedeProgramar();
+        if (!$puede_programar) { http_response_code(403); echo 'Sin permiso para programar actividades.'; return; }
+        $estaciones=$this->model->estaciones($this->uid(),true);
+        echo $this->twig->render('views/bitacora_mantenimiento/programacion.html',compact('estaciones','puede_programar'));
     }
     public function listar(): void {
         $estacion=$this->acceso($_GET,'ver',false,true); if (!$estacion) return;
         json_output(['success'=>true]+$this->model->listar($estacion));
     }
     public function responsables(): void {
-        if (!$this->permiso('administrar')) { $this->fallo('Solo Mantenimiento puede consultar responsables.',403); return; }
-        $estacion=$this->acceso($_GET,'ver',false); if (!$estacion) return;
+        if (!$this->puedeProgramar()) { $this->fallo('Sin permiso para consultar responsables.',403); return; }
+        $estacion=$this->acceso($_GET,'ver',false,false,true); if (!$estacion) return;
         $tipo=$_GET['tipo'] ?? '';
         if (!in_array($tipo,['mantenimiento','encargado'],true)) { $this->fallo('Tipo de responsable inválido.'); return; }
         json_output(['success'=>true,'usuarios'=>$this->model->responsables($estacion,$tipo)]);
     }
     public function programar(): void {
-        if (!$this->permiso('administrar')) { $this->fallo('Solo Mantenimiento puede programar.',403); return; }
-        $d=$this->entrada(); $estacion=$this->acceso($d,'capturar',true); if (!$estacion) return;
+        if (!$this->puedeProgramar()) { $this->fallo('Sin permiso para programar.',403); return; }
+        $d=$this->entrada(); $estacion=$this->acceso($d,'capturar',true,false,true); if (!$estacion) return;
         $actividad=$this->texto($d['actividad'] ?? null,500,true); $fecha=$this->fecha($d['fecha_programada'] ?? null);
         $firmas=filter_var($d['firmas_requeridas'] ?? null,FILTER_VALIDATE_INT);
         $proveedor=$this->texto($d['proveedor'] ?? '',200);
