@@ -513,7 +513,6 @@ class BankAccountRequests
         }
         $permitida = match ($accion) {
             'rechazar'  => BankAccountRequestsModel::es_rechazable($req),
-            'cualquiera' => BankAccountRequestsModel::es_aprobable($req) || BankAccountRequestsModel::es_rechazable($req),
             default     => BankAccountRequestsModel::es_aprobable($req),
         };
         if (!$permitida) {
@@ -525,7 +524,7 @@ class BankAccountRequests
     /** Parcial (sin layout) del modal Aprobar / Rechazar que se abre desde la lista. */
     public function decision_modal($id): void
     {
-        $solicitud  = $this->solicitud_para_decidir((int) $id, 'cualquiera');
+        $solicitud  = $this->solicitud_para_decidir((int) $id);  // el modal de la lista es solo de pendientes y rechazadas; rechazar una aprobada se hace en el detalle
         $solicitud['pagadores'] = $this->pagadores_de($solicitud, $this->pagadores_seguro([(int) $solicitud['id']]));
         $duplicados = $this->model->duplicates(BankAccountRequestsModel::catalog_key($solicitud), (int) $solicitud['id']);
         $puede_aprobar  = BankAccountRequestsModel::es_aprobable($solicitud);

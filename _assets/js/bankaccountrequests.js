@@ -118,12 +118,7 @@
             var $btn = $(this);
             var comentario = ($('#ba_modal_comentario').val() || '').trim();
             if ($btn.data('rechazo') && comentario === '') { alertify.error('Escriba el motivo del rechazo en el comentario'); return; }
-            var enviar = function () { decidir($btn.data('url'), { comentario: comentario }, $('.btn-ba-decidir')); };
-            if ($btn.data('confirmar')) {
-                alertify.confirm('Rechazar alta de cuenta', escHtml($btn.data('confirmar')), enviar, function () {});
-            } else {
-                enviar();
-            }
+            decidir($btn.data('url'), { comentario: comentario }, $('.btn-ba-decidir'));
         });
     }
 
