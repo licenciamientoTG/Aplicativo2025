@@ -32,7 +32,7 @@
 </style>
 {% endblock %}
 {% block content %}
-<div id="ba_detalle" data-approve-url="{{ url('bankaccounts.approve', {id: solicitud.id}) }}" data-reject-url="{{ url('bankaccounts.reject', {id: solicitud.id}) }}" data-upload-url="{{ url('bankaccounts.upload', {id: solicitud.id}) }}" data-index-url="{{ url('bankaccounts.index') }}">
+<div id="ba_detalle" data-approve-url="{{ url('bankaccounts.approve', {id: solicitud.id}) }}" data-reject-url="{{ url('bankaccounts.reject', {id: solicitud.id}) }}" data-upload-url="{{ url('bankaccounts.upload', {id: solicitud.id}) }}" data-index-url="{{ url('bankaccounts.index') }}" data-estatus="{{ solicitud.status }}">
     <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 border-bottom pb-3 mb-3">
         <div class="d-flex align-items-center gap-2 flex-wrap">
             <h1 class="h4 fw-bold mb-0">Alta de cuenta bancaria #{{ solicitud.id }}</h1>
@@ -55,7 +55,7 @@
             <li>Otra solicitud pendiente: #{{ r.id }} · {{ r.proveedor }}{{ r.banco ? ' · ' ~ r.banco }}.</li>
         {% endfor %}
         </ul>
-        {% if puede_decidir and duplicados.catalogo %}<div class="small mt-1">Si la aprueba no se crea una fila nueva: se liga a la cuenta existente y se reactiva si estaba inactiva.</div>{% endif %}
+        {% if puede_aprobar and duplicados.catalogo %}<div class="small mt-1">Si la aprueba no se crea una fila nueva: se liga a la cuenta existente y se reactiva si estaba inactiva.</div>{% endif %}
     </div>
     {% endif %}
 
@@ -64,7 +64,9 @@
     {% endif %}
 
     {% if solicitud.status == 3 %}
-    <div class="alert alert-danger"><strong>Rechazada por {{ solicitud.decisor }}:</strong> {{ solicitud.comentario }}</div>
+    <div class="alert alert-danger"><strong>Rechazada por {{ solicitud.decisor }}:</strong> {{ solicitud.comentario }}
+        {% if solicitud.catalogo_cuenta_id %}<div class="small mt-1">La cuenta del catálogo (#{{ solicitud.catalogo_cuenta_id }}) está desactivada. Al corregir la solicitud vuelve a Tesorería; al aprobarla de nuevo se actualiza y se reactiva.</div>{% endif %}
+        {% if puede_editar %}<div class="small mt-1">Corríjala con el botón Editar: al guardar vuelve a quedar pendiente de Tesorería.</div>{% endif %}</div>
     {% elseif solicitud.status == 2 %}
     <div class="alert alert-success mb-3">
         <strong>Aprobada por {{ solicitud.decisor }}</strong>{{ solicitud.decided_at ? ' el ' ~ solicitud.decided_at|date('d/m/Y H:i') }}.
@@ -124,12 +126,12 @@
     <div class="card border-0 shadow-sm"><div class="card-body">
         <h6 class="mb-3">Decisión de Tesorería</h6>
         <div class="row g-3">
-            <div class="col-12 ba-dato"><label for="ba_comentario">Comentario (obligatorio al rechazar)</label>
+            <div class="col-12 ba-dato"><label for="ba_comentario">Comentario (obligatorio al rechazar){% if solicitud.status == 2 %}. La cuenta se desactivará del catálogo{% endif %}</label>
                 <input type="text" id="ba_comentario" maxlength="400" class="form-control form-control-sm"></div>
         </div>
         <div class="d-flex justify-content-end gap-2 mt-3">
-            <button type="button" id="ba_rechazar" class="btn btn-sm btn-outline-danger"><i class="fas fa-times"></i> Rechazar</button>
-            <button type="button" id="ba_aprobar" class="btn btn-sm btn-success"><i class="fas fa-check"></i> Aprobar y agregar al catálogo</button>
+            {% if puede_rechazar %}<button type="button" id="ba_rechazar" class="btn btn-sm btn-outline-danger"><i class="fas fa-times"></i> Rechazar</button>{% endif %}
+            {% if puede_aprobar %}<button type="button" id="ba_aprobar" class="btn btn-sm btn-success"><i class="fas fa-check"></i> {{ solicitud.status == 3 ? 'Volver a aprobar' : 'Aprobar y agregar al catálogo' }}</button>{% endif %}
         </div>
     </div></div>
     {% endif %}

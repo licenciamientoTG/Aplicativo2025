@@ -3,10 +3,11 @@
 /**
  * Alta de cuenta bancaria de proveedores (cuelga de Pagos extraordinarios).
  *
- * El 106 (el mismo de Pagos extraordinarios) abre la sección, permite solicitar y ver
- * las solicitudes propias; Tesorería (109) aprueba o
+ * Sin permiso de entrada: todo usuario con sesión solicita y ve las solicitudes. Tesorería (109) aprueba o
  * rechaza y, al aprobar, la cuenta pasa a TG.dbo.CatalogosCuentasBancarias.
- * Un número de cuenta repetido solo avisa, nunca bloquea.
+ * Tesorería también puede rechazar una ya aprobada (la cuenta se desactiva del catálogo) y, cuando la
+ * corrigen (su dueño o Tesorería; vuelve a pendiente), volver a aprobarla: se actualiza la misma fila del catálogo.
+ * Un número de cuenta repetido bloquea el guardado (ver BankAccountRequestsModel::cuenta_registrada).
  *
  * Rutas: /pagos-extraordinarios/alta-cuenta/...  (routes/bankaccountrequests.php)
  * Schema: docs/sql/alta_cuenta_bancaria_schema.sql
@@ -169,13 +170,14 @@ class BankAccountRequests
         }
         $solicitud['pagadores'] = $this->pagadores_de($solicitud, $this->pagadores_seguro([(int) $solicitud['id']]));
         $duplicados   = $this->model->duplicates(BankAccountRequestsModel::catalog_key($solicitud), (int) $solicitud['id']);
-        $pendiente    = (int) $solicitud['status'] === BankAccountRequestsModel::ST_PENDIENTE;
-        $puede_decidir = $pendiente && $this->es_tesoreria();
+        $puede_aprobar  = BankAccountRequestsModel::es_aprobable($solicitud) && $this->es_tesoreria();
+        $puede_rechazar = BankAccountRequestsModel::es_rechazable($solicitud) && $this->es_tesoreria();
+        $puede_decidir  = $puede_aprobar || $puede_rechazar;
         $puede_subir   = (int) $solicitud['status'] === BankAccountRequestsModel::ST_BORRADOR && $this->es_propia($solicitud);
-        // Quien la capturó y Tesorería (109) pueden corregirla mientras no esté decidida (borrador o pendiente).
+        // Quien la capturó y Tesorería (109) pueden corregirla en borrador, pendiente o rechazada (una aprobada hay que rechazarla primero).
         $puede_editar  = BankAccountRequestsModel::es_editable($solicitud) && ($this->es_propia($solicitud) || $this->es_tesoreria());
         $estatus      = self::ESTATUS;
-        echo $this->twig->render($this->route . 'detail.html', compact('solicitud', 'duplicados', 'puede_decidir', 'puede_subir', 'puede_editar', 'estatus'));
+        echo $this->twig->render($this->route . 'detail.html', compact('solicitud', 'duplicados', 'puede_decidir', 'puede_aprobar', 'puede_rechazar', 'puede_subir', 'puede_editar', 'estatus'));
     }
 
     /** JSON de aviso mientras se captura: la misma regla que bloquea al guardar. */
@@ -310,7 +312,7 @@ class BankAccountRequests
         json_output(['success' => true, 'id' => $id, 'message' => 'Solicitud enviada a Tesorería.']);
     }
 
-    /** Carga la solicitud para editarla: su dueño o Tesorería (109), y solo mientras sea borrador o esté pendiente. */
+    /** Carga la solicitud para editarla: su dueño o Tesorería (109), y solo si es borrador, está pendiente o fue rechazada. */
     private function solicitud_para_editar(int $id, bool $json)
     {
         $req = $this->model->get($id);
@@ -318,7 +320,7 @@ class BankAccountRequests
             $this->fail(403, 'No tiene acceso a esta solicitud.', $json);
         }
         if (!BankAccountRequestsModel::es_editable($req)) {
-            $this->fail(409, 'La solicitud ya fue decidida por Tesorería y no se puede editar.', $json);
+            $this->fail(409, 'La solicitud ya está aprobada y no se puede editar: pida a Tesorería que la rechace para poder corregirla.', $json);
         }
         return $req;
     }
@@ -340,7 +342,7 @@ class BankAccountRequests
         ));
     }
 
-    /** Guarda la edición. Una carátula nueva reemplaza a la anterior; un borrador con carátula pasa a Tesorería. */
+    /** Guarda la edición. Una carátula nueva reemplaza a la anterior; un borrador con carátula pasa a Tesorería; una rechazada corregida vuelve a pendiente. */
     public function update($id): void
     {
         $req = $this->solicitud_para_editar((int) $id, true);
@@ -365,13 +367,19 @@ class BankAccountRequests
             $this->fail(409, 'La solicitud ya cambió de estado o no se pudo guardar; recargue la página.', true);
         }
 
+        // Una rechazada corregida vuelve a pendiente (lo hace update_data): se avisa a Tesorería.
+        $reenviada = (int) $req['status'] === BankAccountRequestsModel::ST_RECHAZADA;
         $aviso = '';
+        if ($reenviada) {
+            $this->notificar_nueva_solicitud($id, true);
+            $aviso = ' La solicitud corregida volvió a Tesorería.';
+        }
         if ($hayArchivo) {
             $rutaAnterior = (string) ($req['file_path'] ?? '');
             $err = $this->guardar_caratula($id, $_FILES['caratula']);
             if ($err !== null) {
                 json_output(['success' => true, 'id' => $id, 'warning' => true,
-                    'message' => 'Cambios guardados, pero la carátula nueva no se pudo subir (se conserva la anterior): ' . $err]);
+                    'message' => 'Cambios guardados' . $aviso . ', pero la carátula nueva no se pudo subir (se conserva la anterior): ' . $err]);
             }
             $this->borrar_caratula_anterior($id, $rutaAnterior);
             if ((int) $req['status'] === BankAccountRequestsModel::ST_BORRADOR && $this->model->submit($id)) {
@@ -401,7 +409,7 @@ class BankAccountRequests
     }
 
     /** Asunto y cuerpo HTML del aviso de solicitud nueva. Todo texto de usuario va escapado. */
-    private function armar_aviso_nueva(array $s): array
+    private function armar_aviso_nueva(array $s, bool $reenvio = false): array
     {
         $id = (int) $s['id'];
         $e = fn($v) => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
@@ -409,7 +417,10 @@ class BankAccountRequests
         $cuentaMask = strlen($cuenta) > 4 ? str_repeat('*', strlen($cuenta) - 4) . substr($cuenta, -4) : $cuenta;
         $link = rtrim(URL, '/\\') . Router::reverse('bankaccounts.detail', ['id' => $id]);
 
-        $body = '<p>Se registró una nueva solicitud de alta de cuenta bancaria <strong>#' . $id . '</strong>.</p>'
+        $intro = $reenvio
+            ? '<p>La solicitud de alta de cuenta bancaria <strong>#' . $id . '</strong> fue rechazada, se corrigió y vuelve a quedar pendiente de Tesorería.</p>'
+            : '<p>Se registró una nueva solicitud de alta de cuenta bancaria <strong>#' . $id . '</strong>.</p>';
+        $body = $intro
             . '<ul>'
             . '<li>Proveedor: ' . $e($s['proveedor'] ?? '') . '</li>'
             . '<li>Banco: ' . $e($s['banco'] ?? '') . '</li>'
@@ -420,21 +431,21 @@ class BankAccountRequests
             . '</ul>'
             . '<p><a href="' . $e($link) . '">Abrir la solicitud</a></p>';
 
-        return ['Nueva solicitud de alta de cuenta bancaria #' . $id, $body];
+        return [($reenvio ? 'Solicitud corregida de alta de cuenta bancaria #' : 'Nueva solicitud de alta de cuenta bancaria #') . $id, $body];
     }
 
     /**
      * Avisa por correo a DESTINATARIO_NUEVAS que entró una solicitud (ya pendiente, con carátula).
      * Nunca rompe el flujo: si el correo falla solo se registra en el log.
      */
-    private function notificar_nueva_solicitud(int $id): void
+    private function notificar_nueva_solicitud(int $id, bool $reenvio = false): void
     {
         try {
             $s = $this->model->get($id);
             if (!$s) {
                 return;
             }
-            [$asunto, $body] = $this->armar_aviso_nueva($s);
+            [$asunto, $body] = $this->armar_aviso_nueva($s, $reenvio);
 
             $err = null;
             if (!send_mail_with_fallback($asunto, $body,
@@ -490,8 +501,8 @@ class BankAccountRequests
     /* Tesorería                                                             */
     /* ===================================================================== */
 
-    /** Carga la solicitud y exige 109 + estatus pendiente. */
-    private function solicitud_para_decidir(int $id)
+    /** Carga la solicitud y exige 109 + que el estatus permita la acción ('aprobar': pendiente o rechazada; 'rechazar': pendiente o aprobada). */
+    private function solicitud_para_decidir(int $id, string $accion = 'aprobar')
     {
         if (!$this->es_tesoreria()) {
             $this->fail(403, 'No tiene permiso para aprobar o rechazar altas de cuenta.', true);
@@ -500,7 +511,12 @@ class BankAccountRequests
         if (!$req) {
             $this->fail(404, 'La solicitud no existe.', true);
         }
-        if ((int) $req['status'] !== BankAccountRequestsModel::ST_PENDIENTE) {
+        $permitida = match ($accion) {
+            'rechazar'  => BankAccountRequestsModel::es_rechazable($req),
+            'cualquiera' => BankAccountRequestsModel::es_aprobable($req) || BankAccountRequestsModel::es_rechazable($req),
+            default     => BankAccountRequestsModel::es_aprobable($req),
+        };
+        if (!$permitida) {
             $this->fail(409, 'La solicitud ya cambió de estado, recargue la página.', true);
         }
         return $req;
@@ -509,10 +525,12 @@ class BankAccountRequests
     /** Parcial (sin layout) del modal Aprobar / Rechazar que se abre desde la lista. */
     public function decision_modal($id): void
     {
-        $solicitud  = $this->solicitud_para_decidir((int) $id);
+        $solicitud  = $this->solicitud_para_decidir((int) $id, 'cualquiera');
         $solicitud['pagadores'] = $this->pagadores_de($solicitud, $this->pagadores_seguro([(int) $solicitud['id']]));
         $duplicados = $this->model->duplicates(BankAccountRequestsModel::catalog_key($solicitud), (int) $solicitud['id']);
-        echo $this->twig->render($this->route . 'modals/decision.html', compact('solicitud', 'duplicados'));
+        $puede_aprobar  = BankAccountRequestsModel::es_aprobable($solicitud);
+        $puede_rechazar = BankAccountRequestsModel::es_rechazable($solicitud);
+        echo $this->twig->render($this->route . 'modals/decision.html', compact('solicitud', 'duplicados', 'puede_aprobar', 'puede_rechazar'));
     }
 
     public function approve($id): void
@@ -530,7 +548,7 @@ class BankAccountRequests
 
     public function reject($id): void
     {
-        $req = $this->solicitud_para_decidir((int) $id);
+        $req = $this->solicitud_para_decidir((int) $id, 'rechazar');
 
         $comentario = $this->texto($_POST['comentario'] ?? '', self::LIM_COMENTARIO);
         if ($comentario === '') {

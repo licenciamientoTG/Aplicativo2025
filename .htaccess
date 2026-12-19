@@ -12,4 +12,6 @@ php_value max_execution_time 600
 <IfModule mod_rewrite.c>
     RewriteEngine On
     RewriteRule ^uploads/tableros(?:/|$) - [F,L,NC]
+    # Caratulas de Alta de cuenta bancaria: solo por /pagos-extraordinarios/alta-cuenta/<id>/caratula/.
+    RewriteRule ^_assets/uploads/alta_cuenta_bancaria(?:/|$) - [F,L,NC]
 </IfModule>

@@ -11,7 +11,7 @@
         {% for c in duplicados.catalogo %}<li>En el catálogo: {{ c.Descripcion }}{{ c.Banco ? ' · ' ~ c.Banco }} ({{ c.Activo ? 'activa' : 'inactiva' }}).</li>{% endfor %}
         {% for r in duplicados.solicitudes %}<li>Otra solicitud pendiente: #{{ r.id }} · {{ r.proveedor }}.</li>{% endfor %}
         </ul>
-        {% if duplicados.catalogo %}<div class="mt-1">Si la aprueba se liga a la cuenta existente (se reactiva si estaba inactiva).</div>{% endif %}
+        {% if puede_aprobar and duplicados.catalogo %}<div class="mt-1">Si la aprueba se liga a la cuenta existente (se reactiva si estaba inactiva).</div>{% endif %}
     </div>
     {% endif %}
     <div class="row g-2 mb-3">
@@ -28,11 +28,13 @@
             {% if solicitud.file_path %}<a href="{{ url('bankaccounts.caratula', {id: solicitud.id}) }}" target="_blank" rel="noopener"><i class="fas fa-external-link-alt"></i> Abrir {{ solicitud.original_filename }}</a>
             {% else %}<span class="text-muted">Sin carátula</span>{% endif %}</div>
     </div>
-    <label for="ba_modal_comentario" class="form-label small text-muted">Comentario (obligatorio para rechazar)</label>
+    {% if solicitud.status == 2 %}<div class="alert alert-info py-2 small">Esta solicitud ya está aprobada. Si la rechaza, la cuenta se desactiva del catálogo y deja de poder usarse en pagos hasta que se corrija y se apruebe de nuevo.</div>{% endif %}
+    {% if solicitud.status == 3 %}<div class="alert alert-danger py-2 small"><strong>Rechazada:</strong> {{ solicitud.comentario }}<br>Si ya se corrigió, puede volver a aprobarla.</div>{% endif %}
+    <label for="ba_modal_comentario" class="form-label small text-muted">Comentario{% if puede_rechazar %} (obligatorio para rechazar){% endif %}</label>
     <textarea id="ba_modal_comentario" class="form-control" rows="3" maxlength="400"></textarea>
 </div>
 <div class="modal-footer">
     <a href="{{ url('bankaccounts.detail', {id: solicitud.id}) }}" class="btn btn-outline-secondary me-auto">Ver detalle</a>
-    <button type="button" class="btn btn-danger btn-ba-decidir" data-url="{{ url('bankaccounts.reject', {id: solicitud.id}) }}" data-rechazo="1"><i class="fas fa-times"></i> Rechazar</button>
-    <button type="button" class="btn btn-success btn-ba-decidir" data-url="{{ url('bankaccounts.approve', {id: solicitud.id}) }}"><i class="fas fa-check"></i> Aprobar</button>
+    {% if puede_rechazar %}<button type="button" class="btn btn-danger btn-ba-decidir" data-url="{{ url('bankaccounts.reject', {id: solicitud.id}) }}" data-rechazo="1"{% if solicitud.status == 2 %} data-confirmar="La cuenta se desactivará del catálogo de cuentas bancarias. ¿Rechazar la solicitud ya aprobada?"{% endif %}><i class="fas fa-times"></i> Rechazar</button>{% endif %}
+    {% if puede_aprobar %}<button type="button" class="btn btn-success btn-ba-decidir" data-url="{{ url('bankaccounts.approve', {id: solicitud.id}) }}"><i class="fas fa-check"></i> {{ solicitud.status == 3 ? 'Volver a aprobar' : 'Aprobar' }}</button>{% endif %}
 </div>

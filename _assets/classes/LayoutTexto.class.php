@@ -33,6 +33,15 @@ class LayoutTexto
     ];
 
     /**
+     * Nombres abreviados que Tesorería escribe a mano y no se parecen lo
+     * bastante al catálogo para encontrarse por texto contenido. Llave y valor
+     * se comparan normalizados; solo se aplica al texto pegado, no al catálogo.
+     */
+    private const ALIAS = [
+        'GPO OP GAS TSA DEL CENTRO' => 'GRUPO OPERADOR GASOLINERO TSA DEL CENTRO',
+    ];
+
+    /**
      * Separa el texto en líneas de pago, totales por empresa y líneas que no
      * se pudieron interpretar.
      *
@@ -208,6 +217,9 @@ class LayoutTexto
     public static function resolver(string $texto, array $catalogo): array
     {
         $norm = self::normalizar($texto);
+        if (isset(self::ALIAS[$norm])) {
+            $norm = self::normalizar(self::ALIAS[$norm]);
+        }
         $junto = str_replace(' ', '', $norm);
         if (strlen($junto) < 3) {
             return ['cod' => null, 'nombre' => null, 'motivo' => 'nombre demasiado corto'];

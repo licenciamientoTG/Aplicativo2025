@@ -118,7 +118,12 @@
             var $btn = $(this);
             var comentario = ($('#ba_modal_comentario').val() || '').trim();
             if ($btn.data('rechazo') && comentario === '') { alertify.error('Escriba el motivo del rechazo en el comentario'); return; }
-            decidir($btn.data('url'), { comentario: comentario }, $('.btn-ba-decidir'));
+            var enviar = function () { decidir($btn.data('url'), { comentario: comentario }, $('.btn-ba-decidir')); };
+            if ($btn.data('confirmar')) {
+                alertify.confirm('Rechazar alta de cuenta', escHtml($btn.data('confirmar')), enviar, function () {});
+            } else {
+                enviar();
+            }
         });
     }
 
@@ -323,7 +328,8 @@
     }
     $('#ba_aprobar').on('click', function () {
         var $botones = $('#ba_aprobar, #ba_rechazar');
-        alertify.confirm('Aprobar alta de cuenta', 'La cuenta se agregará al catálogo de cuentas bancarias. ¿Continuar?', function () {
+        var reaprobar = Number($det.data('estatus')) === 3;
+        alertify.confirm('Aprobar alta de cuenta', reaprobar ? 'La cuenta del catálogo se actualizará con los datos corregidos y se reactivará. ¿Continuar?' : 'La cuenta se agregará al catálogo de cuentas bancarias. ¿Continuar?', function () {
             decidir($det.data('approve-url'), { comentario: $('#ba_comentario').val() }, $botones);
         }, function () {});
     });
@@ -331,7 +337,8 @@
         var comentario = ($('#ba_comentario').val() || '').trim();
         if (comentario === '') { alertify.error('Escriba el motivo del rechazo en el comentario'); return; }
         var $botones = $('#ba_aprobar, #ba_rechazar');
-        alertify.confirm('Rechazar alta de cuenta', '¿Rechazar esta solicitud?', function () {
+        var yaAprobada = Number($det.data('estatus')) === 2;
+        alertify.confirm('Rechazar alta de cuenta', yaAprobada ? 'La cuenta se desactivará del catálogo de cuentas bancarias. ¿Rechazar la solicitud ya aprobada?' : '¿Rechazar esta solicitud?', function () {
             decidir($det.data('reject-url'), { comentario: comentario }, $botones);
         }, function () {});
     });

@@ -74,6 +74,9 @@ check('empresa: ESTACION CUSTODIA', LayoutTexto::resolver('ESTACION CUSTODIA', $
 check('empresa: FORMULAGAS', LayoutTexto::resolver('FORMULAGAS', $empresas)['cod'] === 22);
 $pet = LayoutTexto::resolver('PETROTAL', $empresas);
 check('empresa: PETROTAL no existe', $pet['cod'] === null && $pet['motivo'] === 'no existe en el catálogo');
+$empresas[21] = 'GRUPO OPERADOR GASOLINERO TSA DEL CENTRO SA DE CV';
+check('empresa: alias GPO OP GAS TSA DEL CENTRO', LayoutTexto::resolver('GPO OP GAS TSA DEL CENTRO', $empresas)['cod'] === 21);
+check('empresa: TSA sigue resolviendo a la misma', LayoutTexto::resolver('TSA', $empresas)['cod'] === 21);
 $amb = LayoutTexto::resolver('ESTACION', $empresas);
 check('empresa: ambigua no se adivina', $amb['cod'] === null && str_starts_with((string)$amb['motivo'], 'coincide con varios'));
 

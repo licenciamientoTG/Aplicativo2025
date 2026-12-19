@@ -126,6 +126,12 @@ class BankAccountRequestsModel extends Model
     {
         $clabe  = trim($clabe);
         $cuenta = trim($cuenta);
+        // Al corregir una solicitud que ya estuvo aprobada, su propia fila del catálogo (inactiva) no cuenta como duplicado.
+        $propiaCat = 0;
+        if ($exceptRequestId > 0) {
+            $p = $this->sql->select('SELECT catalogo_cuenta_id FROM [TG].[dbo].[bank_account_requests] WHERE id = ?;', [$exceptRequestId]);
+            $propiaCat = (int) ($p[0]['catalogo_cuenta_id'] ?? 0);
+        }
         $revisar = [];
         if ($clabe !== '') {
             $revisar[] = ['La CLABE ' . $clabe, $clabe, null];
@@ -137,9 +143,10 @@ class BankAccountRequestsModel extends Model
             $filtroBanco = $soloBanco !== null ? ' AND Banco = ?' : '';
             $params = [$numero, $numero];
             if ($soloBanco !== null) { $params[] = $soloBanco; }
+            $params[] = $propiaCat;
             $cat = $this->sql->select(
                 'SELECT TOP 1 Id, Descripcion, Banco, Activo FROM [TG].[dbo].[CatalogosCuentasBancarias]
-                  WHERE (CuentaLocal = ? OR Clave = ?)' . $filtroBanco . '
+                  WHERE (CuentaLocal = ? OR Clave = ?)' . $filtroBanco . ' AND Id <> ?
                   ORDER BY Activo DESC, Id DESC;',
                 $params
             );
@@ -196,16 +203,31 @@ class BankAccountRequestsModel extends Model
         return $id;
     }
 
-    /** ¿Todavía la puede editar su dueño? Solo mientras no esté decidida: borrador o pendiente de Tesorería. */
+    /**
+     * ¿Se puede corregir? Borrador, pendiente o rechazada (al corregir una rechazada vuelve a pendiente de Tesorería).
+     * Una aprobada ya está en el catálogo: Tesorería debe rechazarla primero.
+     */
     public static function es_editable(array $req): bool
     {
-        return in_array((int) $req['status'], [self::ST_BORRADOR, self::ST_PENDIENTE], true);
+        return in_array((int) $req['status'], [self::ST_BORRADOR, self::ST_PENDIENTE, self::ST_RECHAZADA], true);
+    }
+
+    /** Tesorería puede aprobar una pendiente o volver a aprobar una rechazada (p. ej. ya corregida). */
+    public static function es_aprobable(array $req): bool
+    {
+        return in_array((int) $req['status'], [self::ST_PENDIENTE, self::ST_RECHAZADA], true);
+    }
+
+    /** Tesorería puede rechazar una pendiente o una ya aprobada (la cuenta se desactiva del catálogo). */
+    public static function es_rechazable(array $req): bool
+    {
+        return in_array((int) $req['status'], [self::ST_PENDIENTE, self::ST_APROBADA], true);
     }
 
     /**
      * Actualiza los datos capturados de una solicitud que aún no se decide (borrador o pendiente); quién puede
      * hacerlo (dueño o Tesorería) lo valida el controlador. El UPDATE es condicional (estatus) para que no pise una solicitud que Tesorería acaba de aprobar
-     * o rechazar. Reemplaza las razones sociales. Devuelve false si la solicitud ya no se podía editar.
+     * o rechazar. Una rechazada vuelve a pendiente al corregirse. Reemplaza las razones sociales. Devuelve false si la solicitud ya no se podía editar.
      */
     public function update_data(int $id, array $d): bool
     {
@@ -213,17 +235,19 @@ class BankAccountRequestsModel extends Model
         try {
             $filas = $this->sql->updateSafe(
                 'UPDATE [TG].[dbo].[bank_account_requests]
-                    SET empresa_cod = ?, banco = ?, clave_banco = ?, moneda = ?, tipo_cuenta = ?, num_cuenta = ?, clabe = ?,
+                    SET status = CASE WHEN status = ? THEN ? ELSE status END,
+                        empresa_cod = ?, banco = ?, clave_banco = ?, moneda = ?, tipo_cuenta = ?, num_cuenta = ?, clabe = ?,
                         routing_number = ?, proveedor = ?, plaza_banxico = ?, sucursal = ?, tipo_cuenta_cod = ?,
                         benef_app_paterno = ?, benef_app_materno = ?, benef_log = ?, benef_direccion = ?, benef_ciudad = ?,
                         departamento = ?
-                  WHERE id = ? AND is_deleted = 0 AND status IN (?, ?);',
+                  WHERE id = ? AND is_deleted = 0 AND status IN (?, ?, ?);',
                 [
+                    self::ST_RECHAZADA, self::ST_PENDIENTE,
                     $d['empresa_cod'], $d['banco'], $d['clave_banco'], $d['moneda'], $d['tipo_cuenta'], $d['num_cuenta'],
                     $d['clabe'] ?: null, $d['routing_number'] ?: null, $d['proveedor'], $d['plaza_banxico'], $d['sucursal'],
                     $d['tipo_cuenta_cod'], $d['benef_app_paterno'] ?: null, $d['benef_app_materno'] ?: null, $d['benef_log'],
                     $d['benef_direccion'] ?: null, $d['benef_ciudad'], $d['departamento'],
-                    $id, self::ST_BORRADOR, self::ST_PENDIENTE,
+                    $id, self::ST_BORRADOR, self::ST_PENDIENTE, self::ST_RECHAZADA,
                 ]
             );
             if (!$filas) {
@@ -348,16 +372,59 @@ class BankAccountRequestsModel extends Model
     }
 
     /**
-     * Rechaza una solicitud pendiente. false si ya no estaba pendiente.
+     * Rechaza una solicitud pendiente o una ya aprobada. Si estaba aprobada, la cuenta del catálogo se desactiva
+     * (deja de salir en el buscador de cuentas de pagos extraordinarios) salvo que otra solicitud aprobada la comparta.
+     * La solicitud conserva catalogo_cuenta_id: al corregirla y volver a aprobarla se actualiza esa misma fila.
+     * false si ya no estaba pendiente ni aprobada.
      */
     public function reject(int $id, int $userId, string $comentario): bool
     {
-        return (bool) $this->sql->updateSafe(
-            'UPDATE [TG].[dbo].[bank_account_requests]
-             SET status = ?, decided_by = ?, decided_at = GETDATE(), comentario = ?
-             WHERE id = ? AND status = ?;',
-            [self::ST_RECHAZADA, $userId, $comentario, $id, self::ST_PENDIENTE]
+        $this->sql->beginTransaction();
+        try {
+            // UPDLOCK: nadie cambia el estatus entre leerlo y decidir si hay que tocar el catálogo.
+            $fila = $this->sql->select(
+                'SELECT status, catalogo_cuenta_id FROM [TG].[dbo].[bank_account_requests] WITH (UPDLOCK, ROWLOCK) WHERE id = ? AND is_deleted = 0;',
+                [$id]
+            );
+            $previo = (int) ($fila[0]['status'] ?? 0);
+            if (!in_array($previo, [self::ST_PENDIENTE, self::ST_APROBADA], true)) {
+                $this->sql->rollBack();
+                return false;
+            }
+            $filas = $this->sql->updateSafe(
+                'UPDATE [TG].[dbo].[bank_account_requests]
+                 SET status = ?, decided_by = ?, decided_at = GETDATE(), comentario = ?
+                 WHERE id = ? AND status = ?;',
+                [self::ST_RECHAZADA, $userId, $comentario, $id, $previo]
+            );
+            if (!$filas) {
+                $this->sql->rollBack();
+                return false;
+            }
+            $catId = (int) ($fila[0]['catalogo_cuenta_id'] ?? 0);
+            if ($previo === self::ST_APROBADA && $catId > 0 && $this->otras_aprobadas_con_cuenta($catId, $id) === 0) {
+                $this->sql->update(
+                    'UPDATE [TG].[dbo].[CatalogosCuentasBancarias] SET Activo = 0, FechaModificacion = GETDATE(), UsuarioModificacion = ? WHERE Id = ?;',
+                    [$userId, $catId]
+                );
+            }
+            $this->sql->commit();
+            return true;
+        } catch (Throwable $e) {
+            $this->sql->rollBack();
+            error_log('BankAccountRequestsModel::reject(#' . $id . '): ' . $e->getMessage());
+            return false;
+        }
+    }
+
+    /** Otras solicitudes aprobadas ligadas a la misma fila del catálogo (cuenta compartida). */
+    private function otras_aprobadas_con_cuenta(int $catalogoId, int $exceptRequestId): int
+    {
+        $r = $this->sql->select(
+            'SELECT COUNT(*) AS n FROM [TG].[dbo].[bank_account_requests] WHERE catalogo_cuenta_id = ? AND id <> ? AND status = ? AND is_deleted = 0;',
+            [$catalogoId, $exceptRequestId, self::ST_APROBADA]
         );
+        return (int) ($r[0]['n'] ?? 0);
     }
 
     /**
@@ -388,8 +455,8 @@ class BankAccountRequestsModel extends Model
                 'UPDATE [TG].[dbo].[bank_account_requests]
                  SET status = ?, decided_by = ?, decided_at = GETDATE(), fecha_alta = CAST(GETDATE() AS DATE),
                      comentario = ?
-                 WHERE id = ? AND status = ?;',
-                [self::ST_APROBADA, $userId, $comentario, (int) $req['id'], self::ST_PENDIENTE]
+                 WHERE id = ? AND status IN (?, ?);',
+                [self::ST_APROBADA, $userId, $comentario, (int) $req['id'], self::ST_PENDIENTE, self::ST_RECHAZADA]
             );
             if (!$claimed) {
                 $this->sql->rollBack();
@@ -403,15 +470,41 @@ class BankAccountRequestsModel extends Model
 
             // Ya existe si la CLABE está en CuentaLocal (cuentas viejas) o en Clave, o si la
             // misma cuenta ya está registrada en el mismo banco.
+            // Solicitud que ya estuvo aprobada, se rechazó y se corrigió: se actualiza su misma fila del catálogo
+            // (si no la comparte con otra aprobada) para que los datos corregidos reemplacen a los anteriores.
+            $catPrevio = (int) ($req['catalogo_cuenta_id'] ?? 0);
+            $propia    = false;
+            if ($catPrevio > 0) {
+                $paso   = 'buscar la cuenta #' . $catPrevio . ' del catálogo ligada a esta solicitud';
+                $fila   = $this->sql->select('SELECT Id FROM [TG].[dbo].[CatalogosCuentasBancarias] WHERE Id = ?;', [$catPrevio]);
+                $propia = $fila && $this->otras_aprobadas_con_cuenta($catPrevio, $id) === 0;
+            }
             $paso = 'buscar si la cuenta ya existe en el catálogo';
-            $existente = $this->sql->select(
+            $existente = $propia ? [] : $this->sql->select(
                 'SELECT TOP 1 Id, Activo FROM [TG].[dbo].[CatalogosCuentasBancarias]
                  WHERE (? <> \'\' AND (CuentaLocal = ? OR Clave = ?)) OR (CuentaLocal = ? AND Banco = ?)
                  ORDER BY Activo DESC, Id ASC;',
                 [$clabe, $clabe, $clabe, $cuenta, $req['banco']]
             );
             $ligada = false;
-            if ($existente) {
+            $corregida = false;
+            if ($propia) {
+                $catId     = $catPrevio;
+                $corregida = true;
+                $paso      = 'actualizar la cuenta #' . $catId . ' del catálogo con los datos corregidos';
+                $this->sql->update(
+                    'UPDATE [TG].[dbo].[CatalogosCuentasBancarias]
+                     SET Activo = 1, CuentaLocal = ?, Clave = ?, Descripcion = ?, Banco = ?, Divisa = ?, TitularCuenta = ?,
+                         Direccion = ?, EntidadCuentaLocalABASwift = ?,
+                         FechaModificacion = GETDATE(), UsuarioModificacion = ?
+                     WHERE Id = ?;',
+                    [
+                        $cuenta, $clabe ?: null, $req['proveedor'], $req['banco'],
+                        self::DIVISAS[$req['moneda']] ?? self::DIVISAS['PESOS'], $req['proveedor'], $direccion ?: null,
+                        trim((string) ($req['routing_number'] ?? '')) ?: null, $userId, $catId,
+                    ]
+                );
+            } elseif ($existente) {
                 $catId  = (int) $existente[0]['Id'];
                 $ligada = true;
                 // Se reactiva y solo se completan los datos vacíos; lo capturado no se pisa.
@@ -463,7 +556,8 @@ class BankAccountRequestsModel extends Model
             $paso = 'confirmar los cambios';
             $this->sql->commit();
             return ['success' => true, 'catalogo_id' => $catId, 'ligada' => $ligada,
-                'message' => $ligada ? 'Solicitud aprobada: la cuenta ya existía en el catálogo y quedó ligada y activa.' : 'Solicitud aprobada: la cuenta se agregó al catálogo.'];
+                'message' => $corregida ? 'Solicitud aprobada: la cuenta del catálogo se actualizó con los datos corregidos y quedó activa.'
+                    : ($ligada ? 'Solicitud aprobada: la cuenta ya existía en el catálogo y quedó ligada y activa.' : 'Solicitud aprobada: la cuenta se agregó al catálogo.')];
         } catch (Throwable $e) {
             $this->sql->rollBack();
             error_log('BankAccountRequestsModel::approve(#' . $id . ') al ' . $paso . ': ' . $e->getMessage());
