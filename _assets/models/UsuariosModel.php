@@ -38,6 +38,7 @@ class UsuariosModel extends Model{
                         t1.Id, t1.Usuario, t1.Nombre, t1.Estatus, t1.IdPerfil, t1.Correo, t1.FechaRegistro,
                         t1.IdDepartamento,
                         t2.Nombre Perfil,
+                        t3.IdEstacion,
                         t4.Nombre Estacion,
                         t6.Nombre Departamento
                     FROM
@@ -88,41 +89,74 @@ class UsuariosModel extends Model{
      * @param $status
      * @param $id
      * @param $department_id ID de Departamentos, o null/vacío para dejarlo sin asignar
+     * @param $actor_id Quién hace el cambio (queda en el historial de encargados)
      * @return bool
      * @throws Exception
      */
-    function editUser($name, $profile_id, $email, $IdEstacion, $status, $id, $department_id = null, $username = null) : bool {
+    function editUser($name, $profile_id, $email, $IdEstacion, $status, $id, $department_id = null, $username = null, $actor_id = 0) : bool {
         $department_id = ($department_id === '' || $department_id === null) ? null : (int)$department_id;
-        // Estación, estatus y perfil de un encargado solo se cambian en Control de
-        // encargados, que mantiene su historial. Aquí solo se guardan los datos generales.
-        if ($this->esEncargadoControlado($id)) {
-            return (bool)$this->sql->update('UPDATE [TG].[dbo].[Usuario] SET
-                    [Nombre] = ?,[Correo] = ?,[IdDepartamento] = ?,[Usuario] = ISNULL(?, [Usuario])
-                WHERE
-                    [Id] = ?;', [$name, $email, $department_id, $username, $id]);
-        }
         $query = 'UPDATE [TG].[dbo].[Usuario] SET
                     [Nombre] = ?,[Estatus] = ?,[IdPerfil] = ?,[Correo] = ?,[IdDepartamento] = ?,[Usuario] = ISNULL(?, [Usuario])
                 WHERE
                     [Id] = ?;';
-        if ($this->sql->update($query, [$name, $status, $profile_id, $email, $department_id, $username, $id])) { // Si logramos actualizar los datos del usuario
-            if ($this->sql->select("SELECT * FROM [TG].[dbo].[UsuarioEstacion] WHERE IdUsuario = ?", [$id])) {
-                if ($IdEstacion == 0) {
-                    // Editamos ese registro
-                    $this->sql->delete("DELETE FROM [TG].[dbo].[UsuarioEstacion] WHERE IdUsuario = ?", [$id]);
-                } else {
-                    // Editamos ese registro
-                    $this->sql->update("UPDATE [TG].[dbo].[UsuarioEstacion] SET [IdEstacion] = ? WHERE IdUsuario = ?", [$IdEstacion, $id]);
-                }
-            } else {
-                if ($IdEstacion != 0) {
-                    // Creamos un nuevo registro
-                    $this->sql->insert("INSERT INTO [TG].[dbo].[UsuarioEstacion] ([IdUsuario],[IdEstacion],[FechaRegistro]) VALUES (?,?,GETDATE());", [$id, $IdEstacion]);
-                }
+        $this->sql->beginTransaction();
+        try {
+            if (!$this->sql->update($query, [$name, $status, $profile_id, $email, $department_id, $username, $id])) {
+                $this->sql->rollBack();
+                return false;
             }
+            $this->asignarEstacion($id, (int)$IdEstacion);
+            if ($this->esEncargadoControlado($id)) {
+                $this->sincronizarEncargado($id, $profile_id, (int)$status, (int)$actor_id);
+            }
+            $this->sql->commit();
             return true;
-        } else {
-            return false;
+        } catch (Throwable $e) {
+            $this->sql->rollBack();
+            throw $e;
+        }
+    }
+
+    private function estacionesDe($id) : array {
+        $rows = $this->sql->select('SELECT IdEstacion FROM [TG].[dbo].[UsuarioEstacion] WHERE IdUsuario = ? ORDER BY FechaRegistro DESC, IdEstacion DESC', [$id]) ?: [];
+        return array_map('intval', array_column($rows, 'IdEstacion'));
+    }
+
+    /** Solo escribe si la estación elegida no es ya una de las del usuario. */
+    private function asignarEstacion($id, int $estacion) : void {
+        $actuales = $this->estacionesDe($id);
+        if (in_array($estacion, $actuales, true) || (!$estacion && !$actuales)) {
+            return;
+        }
+        if ($actuales) {
+            $this->sql->delete('DELETE FROM [TG].[dbo].[UsuarioEstacion] WHERE IdUsuario = ?', [$id]);
+        }
+        if ($estacion) {
+            $this->sql->insert('INSERT INTO [TG].[dbo].[UsuarioEstacion] ([IdUsuario],[IdEstacion],[FechaRegistro]) VALUES (?,?,GETDATE());', [$id, $estacion]);
+        }
+    }
+
+    /**
+     * Deja el historial de Control de encargados acorde a lo guardado. Sin un
+     * intervalo abierto en su estación, un encargado activo no puede usar el sistema.
+     * Si ya no tiene perfil de encargado o estación, sale del control (el historial se conserva).
+     */
+    private function sincronizarEncargado($id, $profile_id, int $status, int $actor) : void {
+        $perfil = $this->sql->select('SELECT Nombre FROM [TG].[dbo].[Perfil] WHERE Id = ?', [$profile_id]);
+        $estacion = $this->estacionesDe($id)[0] ?? 0;
+        $sigue = ($perfil[0]['Nombre'] ?? '') === 'Encargado Estacion' && $estacion;
+        $abierto = $this->sql->select('SELECT estacion_id FROM [TG].[dbo].[tg_encargados_historial] WHERE usuario_id = ? AND fin IS NULL', [$id]);
+        $debeAbrir = $sigue && $status === 1;
+        $correcto = $debeAbrir && $abierto && (int)$abierto[0]['estacion_id'] === $estacion;
+
+        if ($abierto && !$correcto) {
+            $this->sql->update('UPDATE [TG].[dbo].[tg_encargados_historial] SET fin = SYSDATETIME(), actor_fin_id = ? WHERE usuario_id = ? AND fin IS NULL', [$actor, $id]);
+        }
+        if ($debeAbrir && !$correcto) {
+            $this->sql->insert('INSERT INTO [TG].[dbo].[tg_encargados_historial] (usuario_id,estacion_id,inicio,actor_inicio_id) VALUES (?,?,SYSDATETIME(),?)', [$id, $estacion, $actor]);
+        }
+        if (!$sigue) {
+            $this->sql->delete('DELETE FROM [TG].[dbo].[tg_encargados_control] WHERE usuario_id = ?', [$id]);
         }
     }
 

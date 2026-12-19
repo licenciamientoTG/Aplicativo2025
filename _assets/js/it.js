@@ -1441,6 +1441,7 @@ $(document).on("submit", "#editUserForm", function (event) {
         },
         error: function (error) {
             console.error(error); // Manejar errores de la solicitud AJAX aquí
+            toastr.error(error.status === 403 ? 'Sin autorización o sesión vencida. Recarga la página.' : 'No fue posible guardar el usuario', '¡Error!', { timeOut: 5000 });
         }
     });
 });

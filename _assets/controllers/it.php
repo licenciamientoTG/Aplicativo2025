@@ -819,12 +819,11 @@ class It{
         $profiles = $this->profileModel->all();
         $departments = $this->departamentosModel->all();
         $stations = $this->estacionesModel->get_stations();
-        $managed = $this->usersModel->esEncargadoControlado($id);
         $modal = [
             "title"    => "Editar usuario",
             "size"     => "modal-sm",
             "position" => "modal-dialog-centered",
-            "content"  => $this->twig->render($this->route . 'modals/editUserModal.html', compact('profiles', 'departments', 'user', 'stations', 'managed'))
+            "content"  => $this->twig->render($this->route . 'modals/editUserModal.html', compact('profiles', 'departments', 'user', 'stations'))
         ];
         json_output($modal);
     }
@@ -876,10 +875,17 @@ class It{
     public function editUserForm() {
         $this->requireUserAdmin([4],true);
         $username = trim($_POST['username'] ?? '');
-        if ($username !== '' && $this->usersModel->usernameTaken($username, $_POST['id'])) {
+        $current = $this->usersModel->get_user($_POST['id']);
+        // Solo se valida duplicado si cambia el nombre de usuario: hay cuentas viejas repetidas.
+        if ($username !== '' && strcasecmp($username, trim($current['Usuario'] ?? '')) !== 0 && $this->usersModel->usernameTaken($username, $_POST['id'])) {
             return json_output(2); // Usuario duplicado
         }
-        $rs = $this->usersModel->editUser(trim($_POST['name']), $_POST['profile_id'] ?? null, trim(strtolower($_POST['email'])), $_POST['IdEstacion'] ?? null, $_POST['status'] ?? null, $_POST['id'], $_POST['department_id'] ?? null, $username !== '' ? $username : null);
+        try {
+            $rs = $this->usersModel->editUser(trim($_POST['name']), $_POST['profile_id'], trim(strtolower($_POST['email'])), $_POST['IdEstacion'] ?? 0, $_POST['status'], $_POST['id'], $_POST['department_id'] ?? null, $username !== '' ? $username : null, (int)$_SESSION['tg_user']['Id']);
+        } catch (Throwable $e) {
+            error_log('editUserForm: ' . $e->getMessage());
+            $rs = false;
+        }
         return json_output(($rs ? 1 : 0));
     }
 
