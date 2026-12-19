@@ -2,11 +2,36 @@
 {% block title %}Control de encargados{% endblock %}
 {% block menutitle %}Control de encargados{% endblock %}
 {% block content %}
-<div class="container-fluid py-3">
-  <h1 class="h3">Control de encargados</h1>
+<style>
+.managers { --ink:#172e48; --muted:#536b80; --line:#dbe5ed; max-width:1440px; color:var(--ink); }
+.managers-hero { padding:2rem; margin-bottom:1.5rem; border-radius:18px; background:linear-gradient(120deg,#102d50,#075c83); color:#fff; }
+.managers-hero p { max-width:60ch; margin:0; color:#d6ecf5; }
+.managers-hero h2 { color:#fff; font-size:clamp(1.75rem,3vw,2.5rem); font-weight:700; margin-bottom:.5rem; }
+.managers-eyebrow { display:block; margin-bottom:.45rem; font-size:.75rem; font-weight:700; letter-spacing:.12em; text-transform:uppercase; color:#bde7f3; }
+.managers .card { border:1px solid var(--line); border-radius:14px; box-shadow:0 5px 20px rgba(21,48,74,.06); overflow:hidden; }
+.managers .card-body { padding:1.5rem; }
+.managers details summary { cursor:pointer; padding:1.1rem 1.5rem; background:#f4f8fb; font-weight:700; color:var(--ink); }
+.managers details[open] summary { border-bottom:1px solid var(--line); }
+.managers .form-label { color:var(--ink); font-size:.875rem; font-weight:700; margin-bottom:.4rem; }
+.managers .form-control, .managers .form-select { min-height:46px; border-color:#97aabd; border-radius:8px; font-size:1rem; }
+.managers .btn { min-height:44px; border-radius:8px; font-weight:600; padding:.55rem 1rem; }
+.managers :is(a,button,input,select,summary):focus-visible { outline:3px solid #08748e; outline-offset:3px; }
+.managers .manager-card h2 { font-size:1.2rem; font-weight:700; margin-bottom:.35rem; }
+.managers .manager-card p { color:var(--muted); overflow-wrap:anywhere; }
+.managers .manager-card form { border-top:1px solid #e7eef1; padding-top:1rem; }
+.managers .manager-card a { font-weight:700; color:#075f85; }
+.managers .section-heading { margin:1.75rem 0 .75rem; font-weight:700; font-size:1.15rem; }
+.managers .history-card { background:#f7fafc; }
+.managers .history-card p { color:var(--muted); }
+.managers nav { display:flex; flex-wrap:wrap; gap:.5rem; }
+@media(max-width:575px) { .managers-hero { padding:1.4rem; } .managers .card-body { padding:1.15rem; } .managers .row .btn { width:100%; } }
+</style>
+<div class="container-fluid py-3 managers">
+  <header class="managers-hero"><span class="managers-eyebrow">Operaciones · Personal</span><h2>Control de encargados</h2><p>Administra las asignaciones de estación y consulta su historial en un solo lugar.</p></header>
+
   {% if message %}<div class="alert alert-info" role="status">{{ message }}</div>{% endif %}
   <details class="card mb-3"><summary class="card-header">Registrar encargado</summary><div class="card-body">
-    <form method="post" action="/stationmanagers/save" class="row g-3">
+    <p class="text-muted">Completa los datos para crear y asignar un encargado. Todos los campos son obligatorios salvo el correo.</p><form method="post" action="/stationmanagers/save" class="row g-3" aria-label="Registrar encargado">
       <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="create">
       <div class="col-md-6"><label class="form-label" for="name">Nombre</label><input class="form-control" id="name" name="name" required></div>
       <div class="col-md-6"><label class="form-label" for="username">Usuario</label><input class="form-control" id="username" name="username" autocomplete="off" required></div>
@@ -18,9 +43,10 @@
     </form>
   </div></details>
   <details class="card mb-3"><summary class="card-header">Incorporar encargado existente</summary><div class="card-body"><p>El historial comienza en el momento de la incorporación.</p><form method="post" action="/stationmanagers/save" class="row g-2"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="incorporate"><div class="col-md-6"><label class="form-label" for="existing">Encargado activo</label><select class="form-select" name="id" id="existing" required><option value="">Seleccione un encargado</option>{% for candidate in candidates %}<option value="{{ candidate.Id }}">{{ candidate.Nombre }} · {{ candidate.Usuario }}</option>{% endfor %}</select></div><div class="col-md-auto align-self-end"><button class="btn btn-outline-primary" type="submit">Incorporar</button></div></form></div></details>
+  <h2 class="section-heading">Encargados registrados</h2>
   <nav aria-label="Estado de encargados" class="mb-3"><a class="btn {{ inactive ? 'btn-outline-primary' : 'btn-primary' }}" href="/stationmanagers/index" {% if not inactive %}aria-current="page"{% endif %}>Activos</a> <a class="btn {{ inactive ? 'btn-primary' : 'btn-outline-primary' }}" href="/stationmanagers/index?status=inactive" {% if inactive %}aria-current="page"{% endif %}>Inactivos</a></nav>
   {% for user in users %}
-  <section class="card mb-3"><div class="card-body">
+  <section class="card mb-3 manager-card"><div class="card-body">
     <h2 class="h5">{{ user.Nombre }}</h2><p>{{ user.Usuario }} · {{ user.Correo }}<br>Estación: {{ user.Estacion }}</p>
     <a href="/stationmanagers/index?{% if inactive %}status=inactive&amp;{% endif %}history={{ user.Id }}">Ver historial</a>
     <form method="post" action="/stationmanagers/save" class="row g-2 mt-2">
@@ -31,8 +57,8 @@
     {% if not inactive %}<form method="post" action="/stationmanagers/save" class="mt-3"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ user.Id }}"><input type="hidden" name="action" value="deactivate"><button class="btn btn-outline-danger" type="submit">Desactivar encargado</button></form>{% endif %}
   </div></section>
   {% else %}<p>No hay encargados {{ inactive ? 'inactivos' : 'activos' }} registrados en este módulo.</p>{% endfor %}
-  {% if historyId %}<section class="card mb-3"><div class="card-body"><h2 class="h5">Historial de asignaciones</h2>{% for entry in history %}<p>{{ entry.estacion }}: {{ entry.inicio }} — {{ entry.fin|default('Actual') }}<br>Inicio: {{ entry.actor_inicio|default('No disponible') }}{% if entry.fin %} · Cierre: {{ entry.actor_fin|default('No disponible') }}{% endif %}</p>{% else %}<p>No hay intervalos registrados.</p>{% endfor %}</div></section>{% endif %}
-  <section class="card"><div class="card-body"><h2 class="h5">Encargados por estación y fecha</h2><p>Se muestran los intervalos que coincidieron con cualquier momento del día seleccionado. El historial comienza al incorporar cada usuario.</p>
+  {% if historyId %}<section class="card mb-3 history-card"><div class="card-body"><h2 class="h5">Historial de asignaciones</h2>{% for entry in history %}<p>{{ entry.estacion }}: {{ entry.inicio }} — {{ entry.fin|default('Actual') }}<br>Inicio: {{ entry.actor_inicio|default('No disponible') }}{% if entry.fin %} · Cierre: {{ entry.actor_fin|default('No disponible') }}{% endif %}</p>{% else %}<p>No hay intervalos registrados.</p>{% endfor %}</div></section>{% endif %}
+  <section class="card history-card"><div class="card-body"><h2 class="h5">Encargados por estación y fecha</h2><p>Se muestran los intervalos que coincidieron con cualquier momento del día seleccionado. El historial comienza al incorporar cada usuario.</p>
     <form method="get" action="/stationmanagers/index" class="row g-2"><div class="col-md-5"><label for="history-station" class="form-label">Estación</label><select id="history-station" name="history_station" class="form-select" required><option value="">Seleccione una estación</option>{% for station in historyStations %}<option value="{{ station.Codigo }}" {% if station.Codigo == filterStation %}selected{% endif %}>{{ station.Nombre }}</option>{% endfor %}</select></div><div class="col-md-3"><label for="history-date" class="form-label">Fecha</label><input type="date" id="history-date" name="history_date" value="{{ filterDate }}" class="form-control" required></div><div class="col-md-auto align-self-end"><button class="btn btn-outline-primary" type="submit">Consultar</button></div></form>
     {% if validFilter %}<div class="mt-3">{% for entry in filteredHistory %}<p><strong>{{ entry.Nombre }}</strong> · {{ entry.Usuario }}<br>{{ entry.inicio }} — {{ entry.fin|default('Actual') }}<br>Inicio: {{ entry.actor_inicio|default('No disponible') }}{% if entry.fin %} · Cierre: {{ entry.actor_fin|default('No disponible') }}{% endif %}</p>{% else %}<p>No hay intervalos registrados para ese día.</p>{% endfor %}</div>{% endif %}
   </div></section>
