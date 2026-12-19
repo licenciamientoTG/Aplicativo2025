@@ -46,6 +46,7 @@
       const action=cell(tr,'');
       if(p.RegistroId) { action.textContent='Registrado'; return; }
       if(!p.ActivadoEn) { action.textContent='Pendiente del mes programado'; return; }
+      if(root.dataset.readOnly==='1') { action.textContent='Pendiente de firma'; return; }
       const b=document.createElement('button'); b.type='button'; b.className='btn btn-sm btn-outline-primary'; b.textContent='Firmar';
       b.addEventListener('click',()=>{
         const previous=state.firmas.find(f=>String(f.ProgramaId)===String(p.Id));

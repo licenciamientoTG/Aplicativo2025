@@ -16,16 +16,17 @@ class bitacora_mantenimiento
         
         $estacion=filter_var($d['estacion'] ?? null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
         $encargado=$estacion && $this->model->encargado($this->uid(),$estacion);
+        $lecturaGlobal=!$escritura && $accion==='ver' && $this->uid()>0 && $this->model->esSuperAdmin($this->uid());
         $perfilPermitido=$encargado && $permitirEncargado;
         $ejecutorGlobal=$permitirEncargado && $this->permiso('ejecutar');
-        if (!$this->permiso($accion) && !$this->permiso('administrar') && !$perfilPermitido && !$ejecutorGlobal) { $this->fallo('Sin permiso para esta acción.',403); return null; }
+        if (!$this->permiso($accion) && !$this->permiso('administrar') && !$perfilPermitido && !$ejecutorGlobal && !$lecturaGlobal) { $this->fallo('Sin permiso para esta acción.',403); return null; }
         if ($escritura) {
             if ($_SERVER['REQUEST_METHOD']!=='POST') { $this->fallo('Método no permitido.',405); return null; }
             $token=$_SERVER['HTTP_X_CSRF_TOKEN'] ?? ($d['csrf_token'] ?? '');
             if (!is_string($token) || empty($_SESSION['tableros_csrf']) || !hash_equals($_SESSION['tableros_csrf'],$token)) { $this->fallo('Token de seguridad inválido.',403); return null; }
         } elseif ($_SERVER['REQUEST_METHOD']!=='GET') { $this->fallo('Método no permitido.',405); return null; }
         $estacion=filter_var($d['estacion'] ?? null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
-        if (!$estacion || !$this->model->estacionExiste($estacion) || (!$this->permiso('administrar') && !$ejecutorGlobal && !$encargado)) { $this->fallo('No tiene acceso a esta estación.',403); return null; }
+        if (!$estacion || !$this->model->estacionExiste($estacion) || (!$this->permiso('administrar') && !$ejecutorGlobal && !$encargado && !$lecturaGlobal)) { $this->fallo('No tiene acceso a esta estación.',403); return null; }
         return $estacion;
     }
     private function fecha($valor): ?string {
@@ -40,10 +41,13 @@ class bitacora_mantenimiento
         return $valor;
     }
     public function index(): void {
-        if (!$this->permiso('ver') && !$this->permiso('administrar') && !$this->permiso('ejecutar') && !$this->model->estaciones($this->uid())) { http_response_code(403); echo 'Sin permiso para consultar la bitácora.'; return; }
+        $superAdmin=$this->uid()>0 && $this->model->esSuperAdmin($this->uid());
+        if (!$superAdmin && !$this->permiso('ver') && !$this->permiso('administrar') && !$this->permiso('ejecutar') && !$this->model->estaciones($this->uid())) { http_response_code(403); echo 'Sin permiso para consultar la bitácora.'; return; }
         $puede_programar=$this->permiso('administrar');
-        $estaciones=$this->model->estaciones($this->uid(),$puede_programar || $this->permiso('ejecutar'));
-        echo $this->twig->render('views/bitacora_mantenimiento/index.html',compact('estaciones','puede_programar')); 
+        $puede_ejecutar=$this->permiso('ejecutar');
+        $solo_consulta=$superAdmin && !$puede_programar && !$puede_ejecutar;
+        $estaciones=$this->model->estaciones($this->uid(),$superAdmin || $puede_programar || $puede_ejecutar);
+        echo $this->twig->render('views/bitacora_mantenimiento/index.html',compact('estaciones','puede_programar','solo_consulta'));
     }
     public function listar(): void {
         $estacion=$this->acceso($_GET,'ver',false,true); if (!$estacion) return;
