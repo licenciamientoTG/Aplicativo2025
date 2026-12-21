@@ -90,12 +90,13 @@
     if(!isProvider) $('p-provider').value='';
     $('p-user-wrap').hidden=isProvider; $('p-user').required=!isProvider; $('p-user').disabled=isProvider;
     if(isProvider) $('p-signatures').value='1'; $('p-signatures').disabled=isProvider;
-    $('p-user').replaceChildren(new Option(stationId ? 'Cargando responsables...' : 'Selecciona una estación',''));
-    if(isProvider || !stationId) return;
+    const needsStation=type==='encargado';
+    $('p-user').replaceChildren(new Option(needsStation && !stationId ? 'Selecciona una estación' : 'Cargando responsables...',''));
+    if(isProvider || (needsStation && !stationId)) return;
     try {
-      const response=await fetch(`/bitacora_mantenimiento/responsables?estacion=${encodeURIComponent(stationId)}&tipo=${encodeURIComponent(type)}`,{headers:{Accept:'application/json'}});
+      const response=await fetch(`/bitacora_mantenimiento/responsables?tipo=${encodeURIComponent(type)}${needsStation ? '&estacion='+encodeURIComponent(stationId) : ''}`,{headers:{Accept:'application/json'}});
       const result=await response.json();if(!response.ok || !result.success)throw new Error(result.message || 'No fue posible cargar responsables.');
-      if(seq!==responsibleSequence || station.value!==stationId || $('p-type').value!==type)return;
+      if(seq!==responsibleSequence || (needsStation && station.value!==stationId) || $('p-type').value!==type)return;
       $('p-user').replaceChildren(new Option('Selecciona un responsable',''));
       result.usuarios.forEach(u=>$('p-user').add(new Option(u.Nombre,u.Id)));
     } catch(e) {if(seq===responsibleSequence){$('p-user').replaceChildren(new Option('No fue posible cargar responsables',''));message(e.message);}}
@@ -104,8 +105,5 @@
   station.addEventListener('change',()=>{if($('bm-sign-panel')) $('bm-sign-panel').hidden=true;load();loadResponsible();});$('bm-program')?.addEventListener('submit',e=>submit(e,'programar'));$('bm-manual')?.addEventListener('submit',e=>submit(e,'manual'));
   $('p-month')?.addEventListener('change',calendar);$('p-date')?.addEventListener('change',()=>{validateDate();if($('p-date').value){$('p-month').value=$('p-date').value.slice(0,7);calendar();}});
   $('bm-period')?.addEventListener('change',period);$('bm-from')?.addEventListener('change',renderRecords);$('bm-to')?.addEventListener('change',renderRecords);$('bm-print-button')?.addEventListener('click',printRecords);
-  if($('p-month')) { $('p-month').value=today.slice(0,7);calendar(); } if($('bm-period')) period();render();
+  if($('p-month')) { $('p-month').value=today.slice(0,7);calendar();loadResponsible(); } if($('bm-period')) period();render();
 })();
-
-
-

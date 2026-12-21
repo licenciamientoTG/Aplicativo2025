@@ -63,9 +63,13 @@ class bitacora_mantenimiento
     }
     public function responsables(): void {
         if (!$this->puedeProgramar()) { $this->fallo('Sin permiso para consultar responsables.',403); return; }
-        $estacion=$this->acceso($_GET,'ver',false,false,true); if (!$estacion) return;
         $tipo=$_GET['tipo'] ?? '';
         if (!in_array($tipo,['mantenimiento','encargado'],true)) { $this->fallo('Tipo de responsable inválido.'); return; }
+        if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') { $this->fallo('Método no permitido.',405); return; }
+        $estacion=0;
+        if ($tipo==='encargado') {
+            $estacion=$this->acceso($_GET,'ver',false,false,true); if (!$estacion) return;
+        }
         json_output(['success'=>true,'usuarios'=>$this->model->responsables($estacion,$tipo)]);
     }
     public function programar(): void {
@@ -75,7 +79,9 @@ class bitacora_mantenimiento
         $firmas=filter_var($d['firmas_requeridas'] ?? null,FILTER_VALIDATE_INT);
         $proveedor=$this->texto($d['proveedor'] ?? '',200);
         $tipo=$d['responsable_tipo'] ?? ($proveedor !== null ? 'proveedor' : 'mantenimiento');
-        if (!in_array($tipo,['mantenimiento','encargado','proveedor'],true) || ($tipo==='proveedor') !== ($proveedor !== null) || !$actividad || !$fecha || !in_array($firmas,[1,2],true) || ($proveedor !== null && $firmas !== 1) || mb_strlen(trim((string)($d['responsable_mantenimiento'] ?? '')))>200 || mb_strlen(trim((string)($d['responsable_encargado'] ?? '')))>200 || (int)(new DateTimeImmutable($fecha))->format('N')>5 || (isset($d['proveedor']) && mb_strlen(trim((string)$d['proveedor']))>200)) { $this->fallo('Datos inválidos: indique actividad, fecha programada de lunes a viernes y una o dos firmas.'); return; }
+        if (!in_array($tipo,['mantenimiento','encargado','proveedor'],true) || ($tipo==='proveedor') !== ($proveedor !== null) || !$actividad || !$fecha || !in_array($firmas,[1,2],true) || ($proveedor !== null && $firmas !== 1) || (int)(new DateTimeImmutable($fecha))->format('N')>5 || (isset($d['proveedor']) && mb_strlen(trim((string)$d['proveedor']))>200)) { $this->fallo('Datos inválidos: indique actividad, fecha programada de lunes a viernes y una o dos firmas.'); return; }
+        $d['responsable_mantenimiento']=null;
+        $d['responsable_encargado']=null;
         $responsableId=null;
         if ($tipo!=='proveedor') {
             $responsableId=filter_var($d['responsable_usuario_id'] ?? null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
