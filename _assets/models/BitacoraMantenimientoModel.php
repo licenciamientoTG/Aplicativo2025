@@ -22,8 +22,8 @@ class BitacoraMantenimientoModel extends Model {
         return (bool)$this->sql->select("SELECT TOP 1 ue.IdUsuario FROM TG.dbo.UsuarioEstacion ue JOIN TG.dbo.Usuario u ON u.Id=ue.IdUsuario JOIN TG.dbo.Perfil p ON p.Id=u.IdPerfil WHERE ue.IdUsuario=? AND ue.IdEstacion=? AND u.Estatus=1 AND p.Nombre='Encargado Estacion'",[$usuario,$estacion]);
     }
     public function estaciones(int $usuario,bool $global=false): array {
-        if ($global) return $this->sql->select('SELECT Codigo,Nombre FROM TG.dbo.Estaciones WHERE Codigo NOT IN (0,4,20) ORDER BY Nombre') ?: [];
-        return $this->sql->select("SELECT e.Codigo,e.Nombre FROM TG.dbo.Estaciones e JOIN TG.dbo.UsuarioEstacion ue ON ue.IdEstacion=e.Codigo JOIN TG.dbo.Usuario u ON u.Id=ue.IdUsuario JOIN TG.dbo.Perfil p ON p.Id=u.IdPerfil WHERE ue.IdUsuario=? AND u.Estatus=1 AND p.Nombre='Encargado Estacion' ORDER BY e.Nombre",[$usuario]) ?: [];
+        if ($global) return $this->sql->select('SELECT Codigo,Nombre,Denominacion,Estacion,PermisoCRE,Domicilio,Ciudad FROM TG.dbo.Estaciones WHERE Codigo NOT IN (0,4,20) ORDER BY Nombre') ?: [];
+        return $this->sql->select("SELECT e.Codigo,e.Nombre,e.Denominacion,e.Estacion,e.PermisoCRE,e.Domicilio,e.Ciudad FROM TG.dbo.Estaciones e JOIN TG.dbo.UsuarioEstacion ue ON ue.IdEstacion=e.Codigo JOIN TG.dbo.Usuario u ON u.Id=ue.IdUsuario JOIN TG.dbo.Perfil p ON p.Id=u.IdPerfil WHERE ue.IdUsuario=? AND u.Estatus=1 AND p.Nombre='Encargado Estacion' ORDER BY e.Nombre",[$usuario]) ?: [];
     }
     public function responsables(int $estacion,string $tipo): array {
         if ($tipo==='mantenimiento') return $this->sql->select("SELECT u.Id,u.Nombre FROM TG.dbo.Usuario u JOIN TG.dbo.Perfil p ON p.Id=u.IdPerfil WHERE u.Estatus=1 AND p.Nombre IN ('Jefe mantenimiento','mantenimiento') ORDER BY u.Nombre",[]) ?: [];
