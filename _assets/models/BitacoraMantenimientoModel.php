@@ -33,6 +33,29 @@ class BitacoraMantenimientoModel extends Model {
     public function listar(int $estacion): array {
         return ['programaciones'=>$this->sql->select('SELECT p.*, (SELECT COUNT(*) FROM TG.dbo.BitacoraMantenimientoFirma f WHERE f.ProgramaId=p.Id) FirmasActuales, r.Id RegistroId FROM TG.dbo.BitacoraMantenimientoPrograma p LEFT JOIN TG.dbo.BitacoraMantenimientoRegistro r ON r.ProgramaId=p.Id WHERE p.Estacion=? ORDER BY p.FechaProgramada DESC,p.Id DESC',[$estacion]) ?: [], 'registros'=>$this->sql->select('SELECT r.*,r.NombreCapturado CapturadoPorNombre FROM TG.dbo.BitacoraMantenimientoRegistro r WHERE r.Estacion=? ORDER BY r.FechaBitacora DESC,r.Id DESC',[$estacion]) ?: [], 'firmas'=>$this->sql->select('SELECT f.*,f.NombreUsuario UsuarioNombre FROM TG.dbo.BitacoraMantenimientoFirma f JOIN TG.dbo.BitacoraMantenimientoPrograma p ON p.Id=f.ProgramaId WHERE p.Estacion=? ORDER BY f.Id',[$estacion]) ?: []];
     }
+    public function emitirFolios(int $estacion,string $desde,string $hasta,array $ids,array $anexos,int $uid): array {
+        $db=$this->sql->getConnection(); $db->beginTransaction();
+        try {
+            $st=$db->prepare("SELECT TOP 1 u.Id FROM TG.dbo.Usuario u WITH (HOLDLOCK) JOIN TG.dbo.Perfil p WITH (HOLDLOCK) ON p.Id=u.IdPerfil WHERE u.Id=? AND u.Estatus=1 AND ((p.Nombre='Super Administrador' AND p.SuperUser=1) OR p.Nombre IN ('Jefe mantenimiento','mantenimiento') OR (p.Nombre='Encargado Estacion' AND EXISTS (SELECT 1 FROM TG.dbo.UsuarioEstacion ue WITH (HOLDLOCK) WHERE ue.IdUsuario=u.Id AND ue.IdEstacion=?)))");
+            $st->execute([$uid,$estacion]); $autorizado=$st->fetchColumn(); $st->closeCursor();
+            if (!$autorizado) throw new DomainException('El acceso a la estación cambió; actualice la consulta.');
+            $st=$db->prepare('SELECT Id FROM TG.dbo.BitacoraMantenimientoRegistro WITH (HOLDLOCK,INDEX(IX_BitacoraRegistro_Folios)) WHERE Estacion=? AND FechaBitacora>=? AND FechaBitacora<=? ORDER BY FechaBitacora DESC,Id DESC');
+            $st->execute([$estacion,$desde,$hasta]); $actual=array_map('intval',$st->fetchAll(PDO::FETCH_COLUMN)); $st->closeCursor();
+            if ($actual!==$ids) throw new DomainException('Los registros cambiaron; actualice la consulta antes de imprimir.');
+            $principales=max(1,(int)ceil(count($actual)/15)); $n=$principales+count($anexos);
+            $st=$db->prepare('SELECT UltimoFolio FROM TG.dbo.BitacoraMantenimientoFolioSecuencia WITH (UPDLOCK,HOLDLOCK) WHERE Estacion=?'); $st->execute([$estacion]); $ultimo=$st->fetchColumn(); $st->closeCursor();
+            if ($ultimo===false) { $ultimo=0; $st=$db->prepare('INSERT INTO TG.dbo.BitacoraMantenimientoFolioSecuencia (Estacion,UltimoFolio) VALUES (?,?)'); $st->execute([$estacion,$n]); }
+            else { $st=$db->prepare('UPDATE TG.dbo.BitacoraMantenimientoFolioSecuencia SET UltimoFolio=UltimoFolio+? WHERE Estacion=?'); $st->execute([$n,$estacion]); }
+            $st=$db->prepare('INSERT INTO TG.dbo.BitacoraMantenimientoEmision (Estacion,FechaDesde,FechaHasta,UsuarioId,PrimerFolio,UltimoFolio,CantidadRegistros) OUTPUT INSERTED.Id VALUES (?,?,?,?,?,?,?)');
+            $st->execute([$estacion,$desde,$hasta,$uid,(int)$ultimo+1,(int)$ultimo+$n,count($actual)]); $emision=$st->fetchColumn(); $st->closeCursor();
+            $st=$db->prepare('INSERT INTO TG.dbo.BitacoraMantenimientoFolioPagina (EmisionId,Folio,Tipo,RegistroId) VALUES (?,?,?,?)');
+            for ($i=0;$i<$n;$i++) $st->execute([$emision,(int)$ultimo+$i+1,$i<$principales?'principal':'anexo',$i<$principales?null:$anexos[$i-$principales]]);
+            $st=$db->prepare('INSERT INTO TG.dbo.BitacoraMantenimientoFolioDetalle (EmisionId,Folio,RegistroId,Orden) VALUES (?,?,?,?)');
+            foreach ($actual as $i=>$id) $st->execute([$emision,(int)$ultimo+1+intdiv($i,15),$id,($i%15)+1]);
+            foreach ($anexos as $i=>$id) $st->execute([$emision,(int)$ultimo+1+$principales+$i,$id,1]);
+            $db->commit(); return range((int)$ultimo+1,(int)$ultimo+$n);
+        } catch (Throwable $e) { if ($db->inTransaction()) $db->rollBack(); throw $e; }
+    }
     public function programar(array $d,int $uid): mixed {
         return $this->sql->insert('INSERT INTO TG.dbo.BitacoraMantenimientoPrograma (Estacion,Actividad,FechaProgramada,FechaOriginal,FirmasRequeridas,Proveedor,ResponsableTipo,ResponsableUsuarioId,ResponsableMantenimiento,ResponsableEncargado,CreadoPor,ActivadoEn) VALUES (?,?,?,?,?,?,?,?,?,?,?,CASE WHEN ? < DATEADD(month,1,DATEFROMPARTS(YEAR(GETDATE()),MONTH(GETDATE()),1)) THEN SYSDATETIME() ELSE NULL END)',[$d['estacion'],$d['actividad'],$d['fecha_programada'],$d['fecha_programada'],$d['firmas_requeridas'],$d['proveedor'],$d['responsable_tipo'],$d['responsable_usuario_id'],$d['responsable_mantenimiento'],$d['responsable_encargado'],$uid,$d['fecha_programada']]);
     }

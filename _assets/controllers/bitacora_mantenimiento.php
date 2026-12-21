@@ -61,6 +61,25 @@ class bitacora_mantenimiento
         $estacion=$this->acceso($_GET,'ver',false,true); if (!$estacion) return;
         json_output(['success'=>true]+$this->model->listar($estacion));
     }
+    public function folios(): void {
+        $d=$this->entrada();
+        if (($_SERVER['REQUEST_METHOD'] ?? '')!=='POST') { $this->fallo('Método no permitido.',405); return; }
+        $token=$_SERVER['HTTP_X_CSRF_TOKEN'] ?? ($d['csrf_token'] ?? '');
+        if (!is_string($token) || empty($_SESSION['tableros_csrf']) || !hash_equals($_SESSION['tableros_csrf'],$token)) { $this->fallo('Token de seguridad inválido.',403); return; }
+        $estacion=filter_var($d['estacion'] ?? null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        if (!$this->uid() || !$estacion || !$this->model->estacionExiste($estacion) || !($this->permiso('administrar') || $this->permiso('ejecutar') || $this->model->esSuperAdmin($this->uid()) || $this->model->encargado($this->uid(),$estacion))) { $this->fallo('No tiene acceso a esta estación.',403); return; }
+        $desde=$this->fecha($d['desde'] ?? null); $hasta=$this->fecha($d['hasta'] ?? null); $ids=$d['ids'] ?? null;
+        if (!$desde || !$hasta || $desde>$hasta || !is_array($ids) || count($ids)>10000) { $this->fallo('Periodo o registros inválidos.'); return; }
+        foreach ($ids as &$id) { $id=filter_var($id,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]); if (!$id) { $this->fallo('Identificadores inválidos.'); return; } } unset($id);
+        if (count(array_unique($ids))!==count($ids)) { $this->fallo('Identificadores duplicados.'); return; }
+        $anexos=$d['ids_anexos'] ?? [];
+        if (!is_array($anexos) || count($anexos)>count($ids)) { $this->fallo('Anexos inválidos.'); return; }
+        foreach ($anexos as &$id) { $id=filter_var($id,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]); if (!$id || !in_array($id,$ids,true)) { $this->fallo('Anexos inválidos.'); return; } } unset($id);
+        if (count(array_unique($anexos))!==count($anexos)) { $this->fallo('Anexos duplicados.'); return; }
+        try { $folios=$this->model->emitirFolios($estacion,$desde,$hasta,$ids,$anexos,$this->uid()); json_output(['success'=>true,'folios'=>$folios,'cantidad'=>count($folios)]); }
+        catch (DomainException $e) { $this->fallo($e->getMessage(),409); }
+        catch (Throwable $e) { error_log('Folios de bitácora: '.$e->getMessage()); $this->fallo('No fue posible emitir los folios.',500); }
+    }
     public function responsables(): void {
         if (!$this->puedeProgramar()) { $this->fallo('Sin permiso para consultar responsables.',403); return; }
         $tipo=$_GET['tipo'] ?? '';
