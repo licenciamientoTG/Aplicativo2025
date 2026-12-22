@@ -13,13 +13,13 @@ class ZoneManagersModel extends Model {
         return $this->sql->select('SELECT Id,Nombre,Usuario FROM [TG].[dbo].[Usuario] WHERE Estatus=1 ORDER BY Nombre,Id') ?: [];
     }
     public function zones(): array {
-        return $this->sql->select('SELECT DISTINCT Zona FROM [TG].[dbo].[Estaciones] WHERE Zona BETWEEN 1 AND 99 ORDER BY Zona') ?: [];
+        return $this->sql->select('SELECT DISTINCT Zona FROM [TG].[dbo].[Estaciones] WHERE Zona BETWEEN 1 AND 4 ORDER BY Zona') ?: [];
     }
     public function assignments(): array {
         return $this->sql->select('SELECT z.usuario_id,z.zona,z.asignado_en,u.Nombre,u.Usuario,a.Nombre AS actor FROM [TG].[dbo].[tg_jefes_zona] z JOIN [TG].[dbo].[Usuario] u ON u.Id=z.usuario_id LEFT JOIN [TG].[dbo].[Usuario] a ON a.Id=z.asignado_por ORDER BY z.zona,u.Nombre') ?: [];
     }
     public function assign(int $user, int $zone, int $actor): void {
-        if ($user<1 || $zone<1 || $zone>99) throw new InvalidArgumentException('Seleccione un usuario y una zona entre 1 y 99.');
+        if ($user<1 || $zone<1 || $zone>4) throw new InvalidArgumentException('Seleccione un usuario y una zona entre 1 y 4.');
         $db=$this->sql->getConnection(); $db->beginTransaction();
         try {
             $this->lockSuperAdmin($db,$actor);

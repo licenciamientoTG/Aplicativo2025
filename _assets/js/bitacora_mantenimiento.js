@@ -41,7 +41,7 @@
   function validateDate() { const input=$('p-date'), value=input.value; const weekend=value && [0,6].includes(day(value).getDay()); input.setCustomValidity(weekend?'Selecciona un día de lunes a viernes.':''); }
   function renderPrograms() {
     const body=$('bm-programs');body.replaceChildren();
-    const programs=$('bm-sign') ? state.programaciones.filter(p=>p.ActivadoEn && !p.RegistroId) : state.programaciones;
+    const programs=($('bm-sign') ? state.programaciones.filter(p=>p.ActivadoEn && !p.RegistroId) : [...state.programaciones]).sort((a,b)=>datePart(a.FechaProgramada).localeCompare(datePart(b.FechaProgramada)));
     programs.forEach(p=>{
       const tr=body.insertRow();cell(tr,datePart(p.FechaProgramada));cell(tr,p.Actividad);cell(tr,`${p.FirmasActuales || 0} / ${p.FirmasRequeridas}`);
       const action=cell(tr,'');
@@ -78,7 +78,8 @@
     return r.Proveedor ? `${r.Proveedor} (proveedor); ${signers}` : signers;
   }
   function renderRecords(){ const body=$('bm-records');body.replaceChildren(); filtered().forEach(r=>{const tr=body.insertRow();cell(tr,datePart(r.FechaBitacora));cell(tr,r.Actividad);cell(tr,names(r));}); if(!body.rows.length){const tr=body.insertRow();const c=cell(tr,(!$('bm-from').value || !$('bm-to').value || $('bm-from').value>$('bm-to').value) ? 'Selecciona un periodo válido.' : 'No hay registros en este periodo.');c.colSpan=3;} }
-  function render(){renderPrograms();if($('bm-records')) renderRecords();}
+  function renderAnnual(){const body=$('bm-annual');if(!body)return;body.replaceChildren();const year=$('bm-year').value;const programs=state.programaciones.filter(p=>datePart(p.FechaProgramada).slice(0,4)===year).sort((a,b)=>datePart(a.FechaProgramada).localeCompare(datePart(b.FechaProgramada)));programs.forEach(p=>{const tr=body.insertRow();cell(tr,datePart(p.FechaProgramada));cell(tr,p.Actividad);cell(tr,`${p.FirmasActuales || 0} / ${p.FirmasRequeridas}`);cell(tr,p.RegistroId ? 'Registrado' : p.ActivadoEn ? 'Disponible para firma' : 'Programado');});if(!programs.length){const c=cell(body.insertRow(),'No hay programaciones para este año.');c.colSpan=4;}}
+  function render(){renderAnnual();renderPrograms();if($('bm-records')) renderRecords();}
   function rangeFeedback(){const from=$('bm-from').value,to=$('bm-to').value,invalid=!!(from&&to&&from>to);$('bm-to').setCustomValidity(invalid?'La fecha final debe ser posterior a la inicial.':'');$('bm-range').textContent=invalid?'La fecha inicial debe ser anterior o igual a la fecha final.':(from&&to ? 'Periodo: '+day(from).toLocaleDateString('es-MX')+' al '+day(to).toLocaleDateString('es-MX') : 'Selecciona ambas fechas.');renderRecords();}
   function period(){const kind=$('bm-period').value,custom=kind==='custom';$('bm-reference-wrap').hidden=custom;$('bm-from-wrap').hidden=!custom;$('bm-to-wrap').hidden=!custom;if(!custom){const value=$('bm-reference').value;if(!value){$('bm-from').value='';$('bm-to').value='';rangeFeedback();return;}const ref=day(value),year=ref.getFullYear(),month=ref.getMonth();let start,end;if(kind==='week'){start=new Date(year,month,ref.getDate(),12);start.setDate(start.getDate()-((start.getDay()+6)%7));end=new Date(start.getFullYear(),start.getMonth(),start.getDate()+6,12);}else{const n=kind==='quarter'?3:kind==='half'?6:kind==='year'?12:1,first=Math.floor(month/n)*n;start=new Date(year,first,1,12);end=new Date(year,first+n,0,12);}$('bm-from').value=localDate(start);$('bm-to').value=localDate(end);}rangeFeedback();}
   // Horarios ilustrativos exclusivamente para el lote temporal de demostración.
@@ -88,7 +89,7 @@
     return ({'05':['08:00','09:30'],'15':['10:00','11:30'],'25':['14:00','15:00']})[dayOfMonth] || ['', ''];
   }
   let printing = false;
-  async function printRecords(){if(printing)return;if(!station.value){message('Selecciona una estación.');return;}if(state.loadedStation!==station.value){message('Espera a que termine la consulta de esta estación.');return;}if(!$('bm-from').value || !$('bm-to').value){message('Selecciona ambas fechas del periodo.');return;}if($('bm-from').value>$('bm-to').value){message('La fecha inicial debe ser anterior a la fecha final.');return;}const records=filtered(),pages=Math.max(1,Math.ceil(records.length/15)),details=[];
+  async function printRecords(){if(root.dataset.preview==='1'){message('La impresión no está disponible en la vista previa.');return;}if(printing)return;if(!station.value){message('Selecciona una estación.');return;}if(state.loadedStation!==station.value){message('Espera a que termine la consulta de esta estación.');return;}if(!$('bm-from').value || !$('bm-to').value){message('Selecciona ambas fechas del periodo.');return;}if($('bm-from').value>$('bm-to').value){message('La fecha inicial debe ser anterior a la fecha final.');return;}const records=filtered(),pages=Math.max(1,Math.ceil(records.length/15)),details=[];
     records.forEach((r,index)=>{const description=String(r.Actividad||''),responsible=names(r);if(description.length>100||responsible.length>28||/[\r\n]/.test(description+responsible))details.push({ref:index+1,index,id:r.Id,description,responsible});});
     const selectedStation=station.value,from=$('bm-from').value,to=$('bm-to').value,button=$('bm-print-button');
     printing=true;button.disabled=true;message('Generando folios de impresión…');
@@ -128,5 +129,5 @@
   station.addEventListener('change',()=>{if($('bm-sign-panel')) $('bm-sign-panel').hidden=true;load();loadResponsible();});$('bm-program')?.addEventListener('submit',e=>submit(e,'programar'));$('bm-manual')?.addEventListener('submit',e=>submit(e,'manual'));
   $('p-month')?.addEventListener('change',calendar);$('p-date')?.addEventListener('change',()=>{validateDate();if($('p-date').value){$('p-month').value=$('p-date').value.slice(0,7);calendar();}});
   $('bm-period')?.addEventListener('change',period);$('bm-reference')?.addEventListener('change',period);$('bm-from')?.addEventListener('change',rangeFeedback);$('bm-to')?.addEventListener('change',rangeFeedback);$('bm-print-button')?.addEventListener('click',printRecords);
-  if($('p-month')) { $('p-month').value=today.slice(0,7);calendar();loadResponsible(); } if($('bm-period')) { $('bm-reference').value=today; period(); }render();
+  $('bm-year')?.addEventListener('change',renderAnnual); if($('bm-year')) $('bm-year').value=today.slice(0,4); $('bm-preview')?.addEventListener('click',()=>{if(!station.value){message('Selecciona una estación.');return;} window.location.href='?vista_estacion='+encodeURIComponent(station.value);}); if(root.dataset.encargado==='1' && station.options.length===2) { station.selectedIndex=1; load(); } if($('p-month')) { $('p-month').value=today.slice(0,7);calendar();loadResponsible(); } if($('bm-period')) { $('bm-reference').value=today; period(); }render();
 })();

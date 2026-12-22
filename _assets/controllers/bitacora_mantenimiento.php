@@ -49,7 +49,21 @@ class bitacora_mantenimiento
         $puede_ejecutar=$this->permiso('ejecutar');
         $solo_consulta=$superAdmin && !$this->permiso('administrar') && !$puede_ejecutar;
         $estaciones=$this->model->estaciones($this->uid(),$superAdmin || $puede_programar || $puede_ejecutar);
-        echo $this->twig->render('views/bitacora_mantenimiento/index.html',compact('estaciones','puede_programar','solo_consulta'));
+        // La consulta no global solo devuelve estaciones de encargados activos.
+        $es_encargado=!$superAdmin && !$puede_programar && !$puede_ejecutar && count($estaciones)>0;
+        $super_admin=$superAdmin;
+        $vista_previa_estacion=false;
+        if ($superAdmin && isset($_GET['vista_estacion'])) {
+            $codigo=filter_var($_GET['vista_estacion'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            $coincidencias=array_values(array_filter($estaciones,static fn($estacion) => $codigo && (int)$estacion['Codigo']===$codigo));
+            if (count($coincidencias)!==1) { http_response_code(400); echo 'Estación inválida.'; return; }
+            $estaciones=$coincidencias;
+            $es_encargado=true;
+            $puede_programar=false;
+            $solo_consulta=true;
+            $vista_previa_estacion=true;
+        }
+        echo $this->twig->render('views/bitacora_mantenimiento/index.html',compact('estaciones','puede_programar','solo_consulta','es_encargado','super_admin','vista_previa_estacion'));
     }
     public function programacion(): void {
         $puede_programar=$this->puedeProgramar();
