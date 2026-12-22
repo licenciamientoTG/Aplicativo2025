@@ -1,0 +1,102 @@
+#bm {
+  --ink:#172f4c; --muted:#50647e; --line:#dde5ef; --blue:#175bc2;
+  font-size:14px; color:var(--ink); container-type:inline-size;
+}
+#bm [hidden], .bm-print {display:none!important}
+#bm :is(.bm-panel,dialog) {
+  background:white; border:1px solid var(--line); border-radius:14px; color:var(--ink);
+  overflow-wrap:anywhere; box-shadow:0 3px 12px #14375808;
+}
+#bm :is(button,a) {
+  display:inline-flex; align-items:center; justify-content:center; padding:9px 13px;
+  background:white; border:1px solid #cad6e6; border-radius:8px; min-height:40px;
+  font:inherit; cursor:pointer; color:var(--blue); font-weight:600; text-decoration:none;
+}
+#bm :is(button,a):hover:where(:not(.primary,.bm-day-selected,:disabled)) {background:#eef5ff}
+#bm :is(button,a,input,select,textarea):focus-visible {outline:3px solid #4282da; outline-offset:2px}
+#bm :is(.primary,.bm-day-selected) {background:var(--blue); color:white; border-color:transparent}
+#bm .primary:hover {filter:brightness(.9)}
+#bm button:disabled {cursor:not-allowed; opacity:.6}
+#bm label {display:block; font-weight:600; margin:0 0 5px}
+#bm :is(input,select,textarea) {
+  background:white; border:1px solid #afbed0; border-radius:8px; color:var(--ink);
+  width:100%; min-width:0; min-height:43px; padding:8px 10px; font:inherit;
+}
+#bm textarea {min-height:96px}
+#bm :is(dialog,.bm-panel) h2,.bm-station p {font-size:18px; font-weight:700; color:var(--ink); margin:0}
+.bm-row {display:flex; flex-wrap:wrap; align-items:center; gap:10px}
+.bm-bar,.bm-tools {padding:18px 20px; justify-content:space-between}
+.bm-bar,.bm-filters {align-items:end}
+.bm-station {flex:1 1 300px; max-width:420px; min-width:0}
+.bm-tools {padding-top:0}
+#bm .bm-tools input {max-width:320px}
+#bm .bm-tools select {width:auto; margin-left:auto}
+.bm-choice {display:flex; padding:4px; gap:4px; border-radius:10px; background:#edf2f8}
+#bm .bm-choice button {background:transparent; border:none; padding:8px 15px; color:var(--muted); gap:6px}
+#bm .bm-choice [aria-pressed=true] {background:white; color:var(--blue); box-shadow:0 1px 4px #18375421}
+.bm-filters {padding:0 20px}
+#bm-range {padding:10px 20px; color:var(--muted); margin:0}
+#bm-status:empty,#bm [role=alert]:empty,#bm-count:empty {display:none}
+#bm-status {margin:0 20px 16px; padding:10px; color:#184e89; background:#edf5ff; border-radius:8px}
+#bm .bm-panel table {width:100%; color:var(--ink); border-collapse:collapse}
+#bm .bm-panel :is(th,td) {padding:13px 20px; border-top:1px solid var(--line); text-align:left; vertical-align:middle}
+#bm .bm-panel th {background:#f4f7fb; font-size:13px; color:var(--muted)}
+#bm .bm-panel td:first-child:not([colspan]) {white-space:nowrap; width:135px}
+#bm .bm-panel td[colspan] {padding:32px 16px; text-align:center; color:var(--muted)}
+#bm .bm-panel tbody tr:hover {background:#f8fbff}
+#bm-activities-section td:nth-child(3) {width:100px}
+#bm-activities-section td:last-child:not([colspan]) {width:205px}
+#bm-count,.bm-pill {display:inline-block; font-size:13px; border-radius:20px; padding:3px 9px; background:#e9f2ff; color:#1756a9; font-weight:600}
+.bm-pill.done {background:#e5f7ef; color:#156344}
+.bm-pill.pending {background:#fff3db; color:#825100}
+#bm dialog {padding:20px; width:min(490px,95vw); max-height:92dvh; margin:auto; overflow:auto}
+#bm dialog::backdrop {background:#10264273}
+#bm dialog header {justify-content:space-between; margin-bottom:8px}
+#bm dialog header button {font-size:23px; padding:0; width:40px; border:0}
+#bm dialog p {color:var(--muted); margin:8px 0}
+#bm dialog [role=alert] {color:#a12830}
+#bm dialog label {margin-top:12px}
+#bm dialog footer {justify-content:flex-end; margin-top:20px}
+#bm #bm-program-section {width:min(800px,95vw)}
+#bm-preview-open {margin-top:14px}
+#bm-program .bm-grid {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr)); gap:16px}
+.bm-calendar {display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:4px; margin:10px 0; text-align:center}
+#bm .bm-calendar button {padding:0; min-height:36px}
+#bm .bm-calendar button:disabled {background:#fff0f0; color:#8c2424; border-color:transparent; opacity:1}
+@container (max-width:700px) {
+  #bm .bm-panel :is(thead) {position:absolute; clip-path:inset(100%); width:1px; overflow:hidden}
+  #bm .bm-panel :is(table,tbody) {display:block}
+  #bm .bm-panel tbody tr {display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; padding:14px; border-top:1px solid var(--line)}
+  #bm .bm-panel tbody tr td:nth-child(n) {border:0; padding:0; width:auto; min-width:0}
+  #bm .bm-panel td:nth-child(2) {order:-1; flex-basis:100%; font-weight:600}
+  #bm .bm-panel td[colspan] {flex:1}
+  #bm-activities-section td:nth-child(3)::before {content:"Firmas "}
+  #bm-activities-section td:nth-child(4) {margin-left:auto}
+  #bm .bm-panel :is(nav,.bm-choice,.bm-tools input,.bm-tools select) {width:100%; max-width:none}
+  #bm .bm-panel :is(nav,.bm-choice) > * {flex:auto; padding-inline:8px}
+  #bm .bm-panel :is(.bm-bar,.bm-tools,.bm-filters) {padding-inline:14px}
+  .bm-filters > * {flex:1 1 120px; min-width:0}
+}
+@page{size:14in 8.5in;margin:10mm}
+@media print{
+#bm {container-type:normal; color:black}
+body *:not(:has(#bm-print)):not(#bm-print):not(#bm-print *){display:none!important}
+html,body,.wrapper,.main,main,.container-fluid,#bm{background:#fff!important;box-shadow:none!important;margin:0!important;padding:0!important;width:auto!important;max-width:none!important;min-height:0!important;height:auto!important;max-height:none!important;overflow:visible!important;display:block!important}
+.bm-print{display:block!important;position:static;width:100%}
+.bm-page{break-after:page}
+.bm-page:last-child{break-after:auto}
+.bm-appendix{break-before:page;overflow-wrap:anywhere;white-space:pre-wrap}
+.bm-appendix h3{break-after:avoid}
+.bm-print table{border-collapse:collapse;width:100%;table-layout:fixed}
+.bm-print th,.bm-print td{border:1px solid #000;padding:1mm;overflow-wrap:anywhere;font-size:7pt;line-height:1.05}
+.bm-print tbody tr{height:8mm}
+.bm-print tbody td{height:8mm}
+.bm-print-header{display:flex;align-items:center;justify-content:space-between;height:13mm;gap:4mm}
+.bm-print-header img{width:32mm;max-height:12mm;object-fit:contain}
+.bm-print-header h2{font-size:12pt;margin:0;text-align:center}
+.bm-print-header span{font-size:8pt}
+.bm-page p{font-size:8pt;margin:1mm 0}
+.bm-page .bm-print-system{text-align:center;font-size:7pt;font-weight:bold}
+.bm-print-footer{font-size:6pt;text-align:center;margin-top:3mm}
+.bm-appendix{font-size:10pt}
+}

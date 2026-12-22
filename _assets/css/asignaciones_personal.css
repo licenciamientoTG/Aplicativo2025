@@ -1,8 +1,89 @@
-.assign-page{--assign-ink:#173451;--assign-muted:#52677a;--assign-border:#dce6ed;max-width:1440px;margin:0 auto 2rem;color:var(--assign-ink)}
-.assign-intro{padding:1.75rem 2rem;margin-bottom:1.25rem;border-radius:16px;background:linear-gradient(115deg,#102f50,#18557a);color:#fff}
-.assign-eyebrow,.assign-kicker{display:block;font-size:.72rem;font-weight:700;letter-spacing:.1em;text-transform:uppercase}.assign-eyebrow{color:#a6e2f2}.assign-intro h2{color:#fff;font-size:1.65rem;font-weight:700;margin:.5rem 0}.assign-intro p{color:#e0eef5;max-width:70ch;margin:0;line-height:1.6}
-.assign-panel{background:#fff;border:1px solid var(--assign-border);border-radius:14px;box-shadow:0 6px 24px rgba(21,53,77,.05);margin-bottom:1.25rem;padding:1.5rem}.assign-panel-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;flex-wrap:wrap;margin-bottom:1.4rem}.assign-kicker{color:#16728d}.assign-panel-heading h2{font-size:1.2rem;font-weight:700;color:var(--assign-ink);margin:.35rem 0}.assign-panel-heading p{color:var(--assign-muted);max-width:90ch;line-height:1.6;margin:0}.assign-count,.assign-zone{display:inline-flex;align-items:center;border-radius:999px;background:#e8f4f8;color:#155b76;padding:.35rem .7rem;font-size:.78rem;font-weight:700}.assign-count{white-space:nowrap}
-.assign-form{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;align-items:end;gap:1rem}.assign-field{min-width:0}.assign-field label{display:block;font-weight:600;margin-bottom:.5rem}.assign-field select{min-height:46px;font-size:1rem;border:1px solid #a7b8c5;border-radius:8px;background-color:#fff}.assign-submit,.assign-row .btn{min-height:46px;border-radius:8px;font-weight:600}.assign-submit{padding-inline:1.25rem;background:#155c91;border-color:#155c91}.assign-page :is(button,select):focus-visible,.assign-table-wrap:focus-visible{outline:3px solid #1483b8;outline-offset:3px}
-.assign-list{border-top:1px solid var(--assign-border)}.assign-row{display:flex;align-items:center;gap:1.25rem;padding:1.15rem 0;border-bottom:1px solid var(--assign-border)}.assign-row:last-child{border-bottom:0;padding-bottom:0}.assign-row-main{display:flex;align-items:center;gap:.9rem;flex:1;min-width:0}.assign-row-main h3{font-size:1rem;font-weight:700;margin:0 0 .2rem;overflow-wrap:anywhere}.assign-row-main p{color:var(--assign-muted);margin:0 0 .5rem;overflow-wrap:anywhere}.assign-avatar{display:grid;place-items:center;flex:none;width:44px;height:44px;border-radius:12px;background:#e8f4f8;color:#176c88}.assign-row-meta{display:grid;gap:.25rem;color:var(--assign-muted);font-size:.85rem}.assign-table-wrap{width:100%;overflow-x:auto;border:1px solid var(--assign-border);border-radius:10px}.assign-table{margin:0;min-width:560px;color:var(--assign-ink)}.assign-table thead th{background:#f4f8fa;color:#52677a;font-size:.75rem;letter-spacing:.04em;text-transform:uppercase;white-space:nowrap}.assign-table th,.assign-table td{padding:1rem;border-color:var(--assign-border);vertical-align:middle}.assign-table tbody tr:last-child td{border-bottom:0}.assign-empty{padding:1.5rem!important;color:var(--assign-muted);text-align:center}
-@media(max-width:767px){.assign-intro,.assign-panel{padding:1.25rem}.assign-intro h2{font-size:1.4rem}.assign-form{grid-template-columns:1fr}.assign-submit{width:100%}.assign-row{align-items:flex-start;flex-wrap:wrap}.assign-row-main{flex-basis:100%}.assign-row-meta{flex:1}.assign-row form{width:100%}.assign-row form .btn{width:100%}}
-.assign-table-compact{min-width:0}
+.managers {
+  --ink:#172f4c; --muted:#50647e; --line:#dde5ef; --blue:#175bc2;
+  color:var(--ink); display:grid; gap:18px; grid-template-columns:minmax(0,1fr); column-gap:18px;
+  container-type:inline-size; align-items:start; font-size:14px;
+}
+.managers [hidden] { display:none!important }
+.managers :is(button,a,summary) { cursor:pointer; color:var(--blue); font-weight:600; text-decoration:none }
+.managers :is(button,.manager-link) {
+  display:inline-flex; align-items:center; justify-content:center; gap:7px; padding:9px 13px;
+  background:white; border:1px solid #cad6e6; border-radius:8px; min-height:40px;
+}
+.managers :is(button,a):hover:where(:not(.primary,.danger,:disabled)) { background:#eef5ff }
+.managers :is(button,a,input,select,summary):focus-visible { outline:3px solid #4282da; outline-offset:2px }
+.managers .primary { background:var(--blue); color:white; border-color:transparent }
+.managers .danger { background:#b42335; color:white; border-color:transparent }
+.managers :is(.primary,.danger):hover { filter:brightness(.9) }
+.managers :is(.manager-panel,dialog) { background:white; border:1px solid var(--line); border-radius:14px; box-shadow:0 3px 12px #14375808; overflow-wrap:anywhere }
+.managers h2 { font-size:18px; font-weight:700; color:var(--ink); margin:0 }
+.managers small { display:block; color:var(--muted); font-size:13px; margin-top:3px }
+.managers :is(.manager-bar,.manager-tools,.manager-actions,.manager-choice) { display:flex; flex-wrap:wrap; align-items:center; gap:10px }
+.managers .manager-bar { justify-content:space-between; padding:18px 20px }
+.managers .manager-tools { padding:0 20px 16px; justify-content:space-between }
+.managers :is(nav,.manager-choice) { display:flex; background:#edf2f8; padding:4px; border-radius:10px; gap:4px }
+.managers :is(nav a,.manager-choice button) { border:0; background:transparent; padding:8px 15px; border-radius:7px; color:var(--muted); text-align:center; flex:1 }
+.managers nav a { white-space:nowrap }
+.managers button:disabled { cursor:not-allowed; opacity:.6 }
+.managers :is([aria-current],button[aria-pressed=true]) { background:white; color:var(--blue); box-shadow:0 1px 4px #18375421 }
+.managers :is(input,select):not([type=hidden]) { background-color:white; border:1px solid #afbed0; border-radius:8px; color:var(--ink); width:100%; min-width:0; min-height:43px; padding:8px 10px; font-size:14px }
+.managers label { display:block; font-weight:600; margin:0 0 5px }
+.managers .manager-search { position:relative; width:min(100%,360px); margin:0 }
+.managers .manager-search svg { position:absolute; top:13px; left:12px; color:var(--muted) }
+.managers .manager-search input[type=search] { padding-left:38px; font-weight:400 }
+.managers .manager-row { display:grid; grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) auto; align-items:center; gap:16px; padding:14px 20px; border-top:1px solid var(--line) }
+.managers .manager-row:hover { background:#f8fbff }
+.managers .manager-person { display:flex; align-items:center; gap:12px }
+.managers .manager-avatar { flex:none; width:38px; height:38px; display:grid; place-items:center; background:#e9f2ff; color:#1756a9; border-radius:50%; font-weight:700; font-size:16px }
+.managers .manager-station { display:flex; gap:7px; align-items:center }
+.managers svg { width:18px; height:18px; flex:none; vertical-align:middle }
+.managers .manager-actions { justify-content:flex-end; gap:6px }
+.managers .manager-actions .quiet { border-color:transparent; padding:8px; background:transparent }
+.managers .manager-actions .quiet:hover { background:#ebf3ff }
+.managers .manager-actions .remove { color:#b42335 }
+.managers .manager-actions .remove:hover { background:#fff1f2 }
+.managers .manager-empty { padding:28px 18px; text-align:center; color:var(--muted); border-top:1px solid var(--line) }
+.managers summary { padding:20px; color:var(--ink); font-size:16px }
+.managers summary svg { margin:0 6px; color:var(--blue) }
+.managers .manager-fields { padding:0 20px 20px; display:grid; gap:15px; grid-template-columns:minmax(0,1fr) }
+.managers .manager-entry { border-top:1px solid var(--line); padding:14px 0 }
+.managers .manager-entry strong { display:block; margin-bottom:4px }
+.managers dialog { color:var(--ink); padding:0; width:min(520px,94vw); max-height:90dvh; box-shadow:0 20px 60px #12284640 }
+.managers dialog::backdrop { background:#0b203b91 }
+.managers dialog .manager-bar button { font-size:23px; line-height:1; padding:6px; width:40px; border:0; color:var(--muted) }
+.managers dialog form { display:grid; gap:16px; grid-template-columns:minmax(0,1fr) }
+.managers dialog .manager-actions { border-top:1px solid var(--line); padding-top:16px }
+.managers #manager-add { width:min(620px,94vw) }
+.managers .manager-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px }
+.managers .manager-note { background:#f1f6fd; border-radius:8px; padding:14px }
+@container (min-width:1091px) { .managers .manager-query { grid-column:2; width:325px } }
+@container (max-width:1090px) {
+  .managers .manager-query { grid-row:1 }
+  .managers .manager-query form { grid-template-columns:minmax(0,1fr) minmax(160px, .65fr) auto; align-items:end }
+}
+@container (max-width:760px) {
+  .managers .manager-row { grid-template-columns:minmax(0,1fr); gap:10px }
+  .managers .manager-station { margin-left:50px }
+  .managers .manager-row .manager-actions { justify-content:flex-start }
+  .managers .manager-row .remove { margin-left:auto }
+}
+@container (max-width:590px) {
+  .managers .manager-query form { grid-template-columns:minmax(0,1fr) }
+  .managers :is(.manager-tools nav,.manager-search,.manager-add-button) { width:100% }
+  .managers :is(.manager-bar,.manager-tools,.manager-row,.manager-fields,summary) { padding-inline:14px }
+  .managers .manager-row :is(button,.manager-link) { padding-inline:6px; font-size:13px }
+}
+@media(max-width:575px) {
+  .managers .manager-grid { grid-template-columns:minmax(0,1fr) }
+  .managers :is(input,select):not([type=hidden]) { font-size:16px }
+}
+
+.managers .manager-tools .manager-choice button { white-space:nowrap }
+.managers #active[data-list] { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr)) }
+.managers #active[data-list] > :is(.directory-note,.manager-empty) { grid-column:1/-1 }
+.managers .manager-row.maintenance-person { grid-template-columns:minmax(0,1fr) }
+.managers .directory-note { margin:0; padding:0 20px 16px }
+.managers #zone-filter { width:min(100%,215px) }
+@container (max-width:610px) {
+  .managers :is(#zone-filter,.manager-choice,.manager-search) { width:100% }
+  .managers .directory-note { padding-inline:14px }
+}

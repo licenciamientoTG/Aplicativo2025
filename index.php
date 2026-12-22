@@ -44,14 +44,13 @@ if (isset($_SESSION['tg_user']['Id']) && ($_SESSION['tg_user']['profile'] ?? '')
     }
 }
 
-// Los movimientos del personal de mantenimiento también cambian la estación
-// usada por otras pantallas que leen el valor guardado en la sesión.
+// La vigencia de la cuenta de mantenimiento no depende de una estación fija.
 if (isset($_SESSION['tg_user']['Id']) && ($_SESSION['tg_user']['profile'] ?? '') === 'mantenimiento') {
     require_once CLASSES . 'common' . DS . 'MySqlPdoHandler.class.php';
     $sessionDb = MySqlPdoHandler::getInstance();
     $sessionDb->connect('TG');
-    $current = $sessionDb->select('SELECT u.Estatus, ue.IdEstacion FROM [TG].[dbo].[Usuario] u LEFT JOIN [TG].[dbo].[UsuarioEstacion] ue ON ue.IdUsuario=u.Id WHERE u.Id=?', [(int)$_SESSION['tg_user']['Id']]);
-    if (count($current) !== 1 || (int)$current[0]['Estatus'] !== 1 || (int)($current[0]['IdEstacion'] ?? 0) !== (int)($_SESSION['tg_user']['IdEstacion'] ?? 0)) {
+    $current = $sessionDb->select('SELECT u.Estatus FROM [TG].[dbo].[Usuario] u WHERE u.Id=?', [(int)$_SESSION['tg_user']['Id']]);
+    if (count($current) !== 1 || (int)$current[0]['Estatus'] !== 1) {
         unset($_SESSION['tg_user']);
     }
 }

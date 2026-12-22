@@ -49,7 +49,37 @@ class bitacora_mantenimiento
         $puede_ejecutar=$this->permiso('ejecutar');
         $solo_consulta=$superAdmin && !$this->permiso('administrar') && !$puede_ejecutar;
         $estaciones=$this->model->estaciones($this->uid(),$superAdmin || $puede_programar || $puede_ejecutar);
-        echo $this->twig->render('views/bitacora_mantenimiento/index.html',compact('estaciones','puede_programar','solo_consulta'));
+        // La consulta no global solo devuelve estaciones de encargados activos.
+        $es_encargado=!$superAdmin && !$puede_programar && !$puede_ejecutar && count($estaciones)>0;
+        $super_admin=$superAdmin;
+        $vista_previa_estacion=false;
+        if ($superAdmin && isset($_GET['vista_estacion'])) {
+            $codigo=filter_var($_GET['vista_estacion'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            $coincidencias=array_values(array_filter($estaciones,static fn($estacion) => $codigo && (int)$estacion['Codigo']===$codigo));
+            if (count($coincidencias)!==1) { http_response_code(400); echo 'Estación inválida.'; return; }
+            $estaciones=$coincidencias;
+            $es_encargado=true;
+            $puede_programar=false;
+            $solo_consulta=true;
+            $vista_previa_estacion=true;
+        }
+        echo $this->twig->render('views/bitacora_mantenimiento/index.html',compact('estaciones','puede_programar','solo_consulta','es_encargado','super_admin','vista_previa_estacion'));
+    }
+    public function anual(): void {
+        $superAdmin=$this->uid()>0 && $this->model->esSuperAdmin($this->uid());
+        $global=$superAdmin || $this->puedeProgramar() || $this->permiso('ejecutar');
+        $estaciones=$this->model->estaciones($this->uid(),$global);
+        if (!$this->uid() || (!$global && !$estaciones)) { http_response_code(403); echo 'Sin permiso para consultar el programa anual.'; return; }
+        $es_encargado=!$global;
+        $vista_previa_estacion=false;
+        if ($superAdmin && isset($_GET['vista_estacion'])) {
+            $codigo=filter_var($_GET['vista_estacion'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            $estaciones=array_values(array_filter($estaciones,static fn($e)=>$codigo && (int)$e['Codigo']===$codigo));
+            if (count($estaciones)!==1) { http_response_code(400); echo 'Estación inválida.'; return; }
+            $es_encargado=true;
+            $vista_previa_estacion=true;
+        }
+        echo $this->twig->render('views/bitacora_mantenimiento/anual.html',compact('estaciones','es_encargado','vista_previa_estacion'));
     }
     public function programacion(): void {
         $puede_programar=$this->puedeProgramar();
@@ -61,11 +91,34 @@ class bitacora_mantenimiento
         $estacion=$this->acceso($_GET,'ver',false,true); if (!$estacion) return;
         json_output(['success'=>true]+$this->model->listar($estacion));
     }
+    public function folios(): void {
+        $d=$this->entrada();
+        if (($_SERVER['REQUEST_METHOD'] ?? '')!=='POST') { $this->fallo('Método no permitido.',405); return; }
+        $token=$_SERVER['HTTP_X_CSRF_TOKEN'] ?? ($d['csrf_token'] ?? '');
+        if (!is_string($token) || empty($_SESSION['tableros_csrf']) || !hash_equals($_SESSION['tableros_csrf'],$token)) { $this->fallo('Token de seguridad inválido.',403); return; }
+        $estacion=filter_var($d['estacion'] ?? null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        if (!$this->uid() || !$estacion || !$this->model->estacionExiste($estacion) || !($this->permiso('administrar') || $this->permiso('ejecutar') || $this->model->esSuperAdmin($this->uid()) || $this->model->encargado($this->uid(),$estacion))) { $this->fallo('No tiene acceso a esta estación.',403); return; }
+        $desde=$this->fecha($d['desde'] ?? null); $hasta=$this->fecha($d['hasta'] ?? null); $ids=$d['ids'] ?? null;
+        if (!$desde || !$hasta || $desde>$hasta || !is_array($ids) || count($ids)>10000) { $this->fallo('Periodo o registros inválidos.'); return; }
+        foreach ($ids as &$id) { $id=filter_var($id,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]); if (!$id) { $this->fallo('Identificadores inválidos.'); return; } } unset($id);
+        if (count(array_unique($ids))!==count($ids)) { $this->fallo('Identificadores duplicados.'); return; }
+        $anexos=$d['ids_anexos'] ?? [];
+        if (!is_array($anexos) || count($anexos)>count($ids)) { $this->fallo('Anexos inválidos.'); return; }
+        foreach ($anexos as &$id) { $id=filter_var($id,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]); if (!$id || !in_array($id,$ids,true)) { $this->fallo('Anexos inválidos.'); return; } } unset($id);
+        if (count(array_unique($anexos))!==count($anexos)) { $this->fallo('Anexos duplicados.'); return; }
+        try { $folios=$this->model->emitirFolios($estacion,$desde,$hasta,$ids,$anexos,$this->uid()); json_output(['success'=>true,'folios'=>$folios,'cantidad'=>count($folios)]); }
+        catch (DomainException $e) { $this->fallo($e->getMessage(),409); }
+        catch (Throwable $e) { error_log('Folios de bitácora: '.$e->getMessage()); $this->fallo('No fue posible emitir los folios.',500); }
+    }
     public function responsables(): void {
         if (!$this->puedeProgramar()) { $this->fallo('Sin permiso para consultar responsables.',403); return; }
-        $estacion=$this->acceso($_GET,'ver',false,false,true); if (!$estacion) return;
         $tipo=$_GET['tipo'] ?? '';
         if (!in_array($tipo,['mantenimiento','encargado'],true)) { $this->fallo('Tipo de responsable inválido.'); return; }
+        if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') { $this->fallo('Método no permitido.',405); return; }
+        $estacion=0;
+        if ($tipo==='encargado') {
+            $estacion=$this->acceso($_GET,'ver',false,false,true); if (!$estacion) return;
+        }
         json_output(['success'=>true,'usuarios'=>$this->model->responsables($estacion,$tipo)]);
     }
     public function programar(): void {
@@ -75,7 +128,9 @@ class bitacora_mantenimiento
         $firmas=filter_var($d['firmas_requeridas'] ?? null,FILTER_VALIDATE_INT);
         $proveedor=$this->texto($d['proveedor'] ?? '',200);
         $tipo=$d['responsable_tipo'] ?? ($proveedor !== null ? 'proveedor' : 'mantenimiento');
-        if (!in_array($tipo,['mantenimiento','encargado','proveedor'],true) || ($tipo==='proveedor') !== ($proveedor !== null) || !$actividad || !$fecha || !in_array($firmas,[1,2],true) || ($proveedor !== null && $firmas !== 1) || mb_strlen(trim((string)($d['responsable_mantenimiento'] ?? '')))>200 || mb_strlen(trim((string)($d['responsable_encargado'] ?? '')))>200 || (int)(new DateTimeImmutable($fecha))->format('N')>5 || (isset($d['proveedor']) && mb_strlen(trim((string)$d['proveedor']))>200)) { $this->fallo('Datos inválidos: indique actividad, fecha programada de lunes a viernes y una o dos firmas.'); return; }
+        if (!in_array($tipo,['mantenimiento','encargado','proveedor'],true) || ($tipo==='proveedor') !== ($proveedor !== null) || !$actividad || !$fecha || !in_array($firmas,[1,2],true) || ($proveedor !== null && $firmas !== 1) || (int)(new DateTimeImmutable($fecha))->format('N')>5 || (isset($d['proveedor']) && mb_strlen(trim((string)$d['proveedor']))>200)) { $this->fallo('Datos inválidos: indique actividad, fecha programada de lunes a viernes y una o dos firmas.'); return; }
+        $d['responsable_mantenimiento']=null;
+        $d['responsable_encargado']=null;
         $responsableId=null;
         if ($tipo!=='proveedor') {
             $responsableId=filter_var($d['responsable_usuario_id'] ?? null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
