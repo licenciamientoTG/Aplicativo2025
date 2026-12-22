@@ -3,6 +3,7 @@
 {% block title %}Cumplimiento LFPIORPI{% endblock %}
 {% block menutitle %}Cumplimiento LFPIORPI
     <button type="button" class="btn btn-link p-0 ms-1 align-baseline" data-bs-toggle="modal" data-bs-target="#modal_pld_info" title="Qué reglas y qué facturas se analizan" aria-label="Ayuda: reglas y facturas que se analizan"><i class="fas fa-info-circle"></i></button>
+    <button type="button" class="btn btn-sm btn-outline-primary ms-2 align-baseline" data-bs-toggle="modal" data-bs-target="#modal_pld_ref"><i class="fas fa-table"></i> Umbrales por año</button>
 {% endblock %}
 {% block mycss %}
 <style>
@@ -28,11 +29,94 @@
     .est-gestionado_fuera { color:#1d4ed8; background:#eff6ff; border-color:#bfdbfe; }
     .est-rfc_generico { color:#7e22ce; background:#faf5ff; border-color:#e9d5ff; }
     .est-rfc_invalido { color:#9a3412; background:#fff7ed; border-color:#fed7aa; }
+    .pld-scroll { overflow:auto; max-height:68vh; }
+    .pld-scroll thead th { position:sticky; top:0; z-index:2; }
+    .pld-matriz td, .pld-matriz th { padding:.35rem .5rem !important; white-space:nowrap; }
+    .pld-matriz td.num { text-align:right; font-variant-numeric:tabular-nums; }
+    .pld-matriz td.cli { max-width:20rem; overflow:hidden; text-overflow:ellipsis; }
+    .pld-rojo { background:#fee2e2 !important; color:#b91c1c; font-weight:700; }
+    .est-pendiente { color:#b91c1c; background:#fef2f2; border-color:#fecaca; }
+    .est-enviado { color:#b45309; background:#fffbeb; border-color:#fde68a; }
+    .est-presentado { color:#15803d; background:#f0fdf4; border-color:#bbf7d0; }
     .pld-exp-btn { border:0; background:transparent; color:#1C4587; padding:0 .3rem; }
 </style>
 {% endblock %}
 {% block content %}
 <meta name="csrf" content="{{ tableros_csrf }}">
+<ul class="nav nav-tabs mb-3" role="tablist">
+    <li class="nav-item"><button type="button" class="nav-link active" data-bs-toggle="tab" data-bs-target="#tab_expedientes" role="tab">Expedientes</button></li>
+    <li class="nav-item"><button type="button" class="nav-link pld-tab-ref" data-bs-toggle="tab" data-bs-target="#tab_pf" role="tab">Expediente PF</button></li>
+    <li class="nav-item"><button type="button" class="nav-link pld-tab-ref" data-bs-toggle="tab" data-bs-target="#tab_pm" role="tab">Expediente PM</button></li>
+    <li class="nav-item"><button type="button" class="nav-link pld-tab-anual" data-bs-toggle="tab" data-bs-target="#tab_avisos" role="tab">Avisos</button></li>
+    <li class="nav-item"><button type="button" class="nav-link pld-tab-anual" data-bs-toggle="tab" data-bs-target="#tab_eventos" role="tab">Eventos por mes</button></li>
+    <li class="nav-item"><button type="button" class="nav-link pld-tab-anual" data-bs-toggle="tab" data-bs-target="#tab_control" role="tab">Control de avisos</button></li>
+    <li class="nav-item"><button type="button" class="nav-link" data-bs-toggle="tab" data-bs-target="#tab_detalle" role="tab">Detalle CFDI</button></li>
+</ul>
+
+<div id="pld_barra_anual" class="card border-0 shadow-sm mb-3 d-none">
+    <div class="card-body py-2 px-3 d-flex flex-wrap align-items-center gap-2">
+        <label for="pld_anio" class="small text-muted mb-0">Año</label>
+        <select id="pld_anio" class="form-select form-select-sm w-auto">
+            {% for a in range(anio_actual, 2025, -1) %}<option value="{{ a }}">{{ a }}</option>{% endfor %}
+        </select>
+        <button type="button" id="pld_btn_anio" class="btn btn-sm btn-primary"><i class="fas fa-search"></i> Buscar</button>
+        <select id="pld_entidad" class="form-select form-select-sm w-auto"><option value="">Todas las razones sociales</option></select>
+        <input type="search" id="pld_buscar_anual" class="form-control form-control-sm w-auto" placeholder="Buscar RFC o nombre…" style="min-width:18rem;">
+        <div class="form-check ms-2"><input class="form-check-input" type="checkbox" id="pld_solo_aviso"><label class="form-check-label small" for="pld_solo_aviso">Solo con aviso</label></div>
+        <span class="ms-auto small text-muted" id="pld_conteo_anual">Elige el año y presiona Buscar.</span>
+    </div>
+</div>
+
+<div id="pld_barra_ref" class="card border-0 shadow-sm mb-3 d-none">
+    <div class="card-body py-2 px-3 d-flex flex-wrap align-items-center gap-2">
+        <label for="pld_anio_ref" class="small text-muted mb-0">Año</label>
+        <select id="pld_anio_ref" class="form-select form-select-sm w-auto">
+            {% for a in range(anio_actual, 2025, -1) %}<option value="{{ a }}">{{ a }}</option>{% endfor %}
+        </select>
+        <button type="button" id="pld_btn_ref" class="btn btn-sm btn-primary"><i class="fas fa-search"></i> Buscar</button>
+        <span class="ms-auto small text-muted" id="pld_conteo_ref">Elige el año y presiona Buscar.</span>
+        <div class="w-100 small text-muted">Clientes con alguna operación sobre el umbral en el año, más los que ya tienen expediente.</div>
+    </div>
+</div>
+
+<div class="tab-content">
+<div class="tab-pane fade" id="tab_pf" role="tabpanel">
+    <div class="pld-scroll card border-0 shadow-sm"><table class="pld-tabla pld-matriz" id="pld_tabla_pf"></table></div>
+</div>
+<div class="tab-pane fade" id="tab_pm" role="tabpanel">
+    <div class="pld-scroll card border-0 shadow-sm"><table class="pld-tabla pld-matriz" id="pld_tabla_pm"></table></div>
+</div>
+<div class="tab-pane fade" id="tab_avisos" role="tabpanel">
+    <div class="small text-muted mb-2">Depósitos del mes con IVA. <span class="pld-rojo px-1">En rojo</span>: el mes tiene al menos una operación que, sin IVA, llega a 645 UMA.</div>
+    <div class="pld-scroll card border-0 shadow-sm"><table class="pld-tabla pld-matriz" id="pld_tabla_avisos"></table></div>
+</div>
+<div class="tab-pane fade" id="tab_eventos" role="tabpanel">
+    <div class="small text-muted mb-2">Número de anticipos por mes; cada uno se declara por separado. <span class="pld-rojo px-1">En rojo</span>: mes con aviso.</div>
+    <div class="pld-scroll card border-0 shadow-sm"><table class="pld-tabla pld-matriz" id="pld_tabla_eventos"></table></div>
+</div>
+<div class="tab-pane fade" id="tab_control" role="tabpanel">
+    <div id="pld_sin_captura" class="alert alert-warning py-2 small d-none">Solo consulta: falta crear la tabla <code>pld_avisos_control</code> para capturar envío y acuse.</div>
+    <div class="pld-scroll card border-0 shadow-sm"><table class="pld-tabla" id="pld_tabla_control"></table></div>
+</div>
+<div class="tab-pane fade" id="tab_detalle" role="tabpanel">
+    <div class="card border-0 shadow-sm mb-3">
+        <div class="card-body py-2 px-3 d-flex flex-wrap align-items-center gap-2">
+            <label for="pld_mes_det" class="small text-muted mb-0">Mes</label>
+            <input type="month" id="pld_mes_det" class="form-control form-control-sm w-auto" value="{{ mes_default }}">
+            <button type="button" id="pld_btn_det" class="btn btn-sm btn-primary"><i class="fas fa-search"></i> Buscar</button>
+            <input type="search" id="pld_buscar_det" class="form-control form-control-sm w-auto" placeholder="Cliente, RFC, factura o UUID…" style="min-width:18rem;">
+            <div class="form-check ms-2"><input class="form-check-input" type="checkbox" id="pld_det_sobre"><label class="form-check-label small" for="pld_det_sobre">Solo sobre el umbral</label></div>
+            <span class="ms-auto small text-muted" id="pld_conteo_det">Elige el mes y presiona Buscar.</span>
+        </div>
+    </div>
+    <div class="pld-scroll card border-0 shadow-sm"><table class="pld-tabla" id="pld_tabla_det"></table></div>
+    <div class="d-flex justify-content-end align-items-center gap-2 mt-2 d-none" id="pld_pag">
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-paso="-1">Anterior</button>
+        <span class="small text-muted"></span>
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-paso="1">Siguiente</button>
+    </div>
+</div>
+<div class="tab-pane fade show active" id="tab_expedientes" role="tabpanel">
 <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 mb-3">
     <div>
         <small class="text-muted">Clientes de débito (tarjeta prepagada) con algún anticipo igual o mayor a 645 UMA <strong>en una sola operación</strong>. Aquí se integra su expediente de identificación.</small>
@@ -40,6 +124,7 @@
     <div class="d-flex align-items-center gap-2">
         <label for="pld_mes" class="small text-muted mb-0">Mes</label>
         <input type="month" id="pld_mes" class="form-control form-control-sm" value="{{ mes_default }}" style="width:10.5rem;">
+        <button type="button" id="pld_btn_buscar" class="btn btn-sm btn-primary"><i class="fas fa-search"></i> Buscar</button>
         <button type="button" id="pld_ver_todos" class="btn btn-sm btn-outline-secondary" title="Todos los expedientes, sin importar el mes: sirve para vigilar vencimientos"><i class="fas fa-folder-open"></i> Ver todos los expedientes</button>
     </div>
 </div>
@@ -47,7 +132,7 @@
 <div id="pld_vista_mes">
     <div class="card border-0 shadow-sm mb-3">
         <div class="card-body py-2 px-3 d-flex flex-wrap gap-4 small" id="pld_encabezado">
-            <span class="text-muted">Cargando…</span>
+            <span class="text-muted">Elige el mes y presiona <strong>Buscar</strong>.</span>
         </div>
     </div>
 
@@ -83,6 +168,9 @@
     </div>
 </div>
 
+</div>{# tab_expedientes #}
+</div>{# tab-content #}
+
 <div class="modal fade" id="modal_pld_info" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
         <div class="modal-content">
@@ -94,7 +182,8 @@
                 <h6 class="fw-bold">1. La regla</h6>
                 <p>La Ley Federal para la Prevención e Identificación de Operaciones con Recursos de Procedencia Ilícita (LFPIORPI), art. 17 fr. II inciso b, obliga a avisar al SAT cuando se comercializan o abonan recursos a <strong>tarjetas prepagadas</strong> por <strong>645 UMA o más en una sola operación</strong>. Nuestros clientes de débito (prepago) caen en este supuesto.</p>
                 <ul>
-                    <li><strong>UMA vigente del mes:</strong> <span id="pld_info_uma">—</span> &nbsp;·&nbsp; <strong>Umbral (645 UMA):</strong> <span id="pld_info_umbral">—</span></li>
+                    <li><strong>UMA vigente del mes:</strong> <span id="pld_info_uma">{% if uma_vigente %}${{ uma_vigente.uma|number_format(2) }}{% else %}—{% endif %}</span> &nbsp;·&nbsp; <strong>Umbral (645 UMA):</strong> <span id="pld_info_umbral">{% if uma_vigente %}${{ uma_vigente.umbral|number_format(2) }}{% else %}—{% endif %}</span></li>
+                    <li>El monto se mide <strong>sin IVA</strong> ni otras contribuciones (art. 6 del Reglamento). El aviso reporta el total cobrado con IVA.</li>
                     <li>La comparación es <strong>mayor o igual</strong> al umbral y se hace <strong>operación por operación</strong>. No se suman las operaciones del mes ni se acumulan 6 meses: eso aplica a otras tarjetas, no a las prepagadas.</li>
                     <li>El aviso se presenta a más tardar el <strong>día 17 del mes siguiente</strong>. Si un mes no tuvo operaciones en el criterio, se presenta el <strong>informe en cero</strong>.</li>
                 </ul>
@@ -105,10 +194,10 @@
                     <li>Solo clientes de débito activos; las cuentas de prueba (402300001 y 402300002) se excluyen.</li>
                     <li>Renglones con IVA, de importe mayor a $100 y que no sean combustible ni los conceptos que el estado de cuenta tampoco cuenta como anticipo.</li>
                     <li>Se excluyen los documentos marcados con contabilización 141.</li>
-                    <li>El monto de la operación es el <strong>importe más IVA</strong> del documento.</li>
+                    <li>Contra el umbral se compara el <strong>importe sin IVA</strong> (art. 6 del Reglamento: no se consideran contribuciones). El monto que se muestra y se reporta es el total con IVA.</li>
                     <li>Las cuentas del mismo cliente con el <strong>mismo RFC</strong> se agrupan en una sola fila. Un RFC genérico se marca para identificarlo; un RFC vacío o mal formado sale como "RFC inválido" y hay que corregirlo en el catálogo de clientes.</li>
                 </ul>
-                <p class="text-muted mb-0">Los datos se calculan en vivo desde ControlGas al abrir el mes; la foto diaria de saldos no se usa porque suma por día, no por operación.</p>
+                <p class="text-muted mb-0">Los datos se calculan en vivo desde ControlGas al presionar Buscar; la foto diaria de saldos no se usa porque suma por día, no por operación.</p>
 
                 <h6 class="fw-bold mt-3">3. El expediente de cada cliente</h6>
                 <p>Todo cliente que entra al criterio debe tener su expediente de identificación, por RFC (se sube una vez y se reutiliza cada mes):</p>
@@ -117,12 +206,35 @@
                     <li><strong>Persona física:</strong> identificación oficial, CURP o cédula fiscal, comprobante de domicilio y constancia de beneficiario controlador.</li>
                     <li><strong>Derecho público:</strong> identificación y nombramiento del servidor público, comprobante de domicilio y cédula fiscal.</li>
                 </ul>
-                <p><strong>Alertas:</strong> un documento se marca <em>Por actualizar</em> a los <strong>12 meses</strong> de subido; la identificación vencida hace 2 años o más vuelve <em>Incompleto</em> el expediente; el comprobante de domicilio debe tener máximo 3 meses al subirlo. Al reemplazar un documento, el anterior queda en el historial y nunca se borra.</p>
+                <p><strong>Alertas:</strong> un documento se marca <em>Por actualizar</em> a los <strong>12 meses</strong> de subido; la identificación vencida hace 2 años o más vuelve <em>Incompleto</em> el expediente; el comprobante de domicilio debe tener máximo 3 meses al subirlo (el sistema todavía no lo valida: revísalo antes de subirlo). Al reemplazar un documento, el anterior queda en el historial y nunca se borra.</p>
 
                 <h6 class="fw-bold mt-3">4. Alcance de esta fase</h6>
-                <p class="mb-0">Esta pantalla controla los <strong>expedientes</strong>. Todavía no genera ni presenta el aviso en el portal del SAT (SPPLD). Fuentes: LFPIORPI y reglas de carácter general (reforma DOF 07/08/2026).</p>
+                <p class="mb-0">Esta pantalla controla los <strong>expedientes</strong> y muestra por año los expedientes de personas físicas y morales, los avisos, los eventos por mes, el seguimiento de su presentación y el detalle de cada CFDI. Todavía no genera ni presenta el aviso en el portal del SAT (SPPLD). Fuentes: LFPIORPI y reglas de carácter general (reforma DOF 07/08/2026).</p>
             </div>
             <div class="modal-footer"><button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Cerrar</button></div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="modal_pld_ref" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h6 class="modal-title"><i class="fas fa-table text-primary"></i> Umbrales por año</h6>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                <p class="small text-muted">Tarjetas prepagadas (art. 17 fr. II LFPIORPI): 645 UMA por operación, para identificación y aviso. Se compara el importe sin IVA; la columna con IVA es solo su equivalente con la tasa fronteriza del 8 %.</p>
+                            <table class="pld-tabla">
+                    <thead><tr><th>Año</th><th class="text-end">UMA diaria</th><th class="text-end">Umbral (645 UMA)</th><th class="text-end">Equivalente con IVA 8 %</th><th>Vigencia del valor</th></tr></thead>
+                    <tbody>
+                    {% for u in umbrales %}
+                        <tr><td>{{ u.anio }}</td><td class="pld-monto">${{ u.uma|number_format(2) }}</td><td class="pld-monto"><strong>${{ u.umbral|number_format(2) }}</strong></td>
+                            <td class="pld-monto text-muted">${{ u.con_iva|number_format(2) }}</td><td>{{ u.desde|date('d/m/Y') }} – {{ u.hasta|date('d/m/Y') }}</td></tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
         </div>
     </div>
 </div>
@@ -135,4 +247,5 @@
 {% endblock %}
 {% block myjs %}
 <script src="{{ js_v('pld.js') }}"></script>
+<script src="{{ js_v('pld_avisos.js') }}"></script>
 {% endblock %}

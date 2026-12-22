@@ -368,6 +368,21 @@ class station_portal
             $totalRemisiones = $conteo[RecepcionRemisionesModel::TIPO_REMISION] ?? 0;
             $totalCartasPorte = $conteo[RecepcionRemisionesModel::TIPO_CARTA_PORTE] ?? 0;
 
+            // Litros capturados en el documento de compra de ControlGas
+            // (ApiER: Documentos.can del mismo producto) contra lo recibido en
+            // toda la recepción de ese producto. null = ApiER aún sin el campo
+            // o sin documento aplicado; no se marca diferencia.
+            $litrosDoc = isset($r['litros_documento']) ? (float)$r['litros_documento'] : null;
+            $volRecProd = isset($r['vol_recepcion_producto']) ? (float)$r['vol_recepcion_producto'] : null;
+            // Despachos del mismo producto mientras descargaba la pipa (de
+            // tiptrn=2 a tiptrn=3): salieron del tanque pero volrec (nivel
+            // final - inicial) no los cuenta, así que lo realmente recibido es
+            // volrec + despachos. null = ApiER sin el campo o sin ventana.
+            $despachosDescarga = isset($r['despachos_descarga']) ? (float)$r['despachos_descarga'] : null;
+            $recibidoReal = $volRecProd !== null ? $volRecProd + ($despachosDescarga ?? 0) : null;
+            $difLitros = ($litrosDoc !== null && $recibidoReal !== null) ? round($litrosDoc - $recibidoReal, 2) : null;
+            $difPct = ($difLitros !== null && $recibidoReal > 0) ? round($difLitros / $recibidoReal * 100, 2) : null;
+
             return [
                 'nrotrn'           => $nrotrn,
                 'codgas'           => $codgasFila,
@@ -378,6 +393,10 @@ class station_portal
                 'tanque'           => $r['codtan'],
                 'producto'         => $r['den'],
                 'volumen'          => $r['VolumenRecibido'],
+                'despachos_descarga' => $despachosDescarga,
+                'litros_documento' => $litrosDoc,
+                'dif_litros'       => $difLitros,
+                'dif_pct'          => $difPct,
                 'documento'        => $r['documento'],
                 'referencia'       => $r['referencia'],
                 // UUID del CFDI cargado en ControlGas (DocumentosC.satuid, vía

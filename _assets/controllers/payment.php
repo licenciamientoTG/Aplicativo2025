@@ -38,6 +38,23 @@ class Payment
     ];
 
     /**
+     * Proveedores que "Layout desde texto" paga con datos fijos en código porque no
+     * están en el catálogo de ControlGas (SG12.dbo.Proveedores). Se reconocen cuando
+     * el nombre escrito (normalizado) empieza con `prefijo`. `clave_id` y `rfc` vacíos
+     * = sin clave de beneficiario / sin RFC en el layout.
+     */
+    private const PROVEEDORES_EXCEPCION_TEXTO = [
+        [
+            'prefijo'  => 'REPSOL DOWNSTREAM',
+            'nombre'   => 'REPSOL DOWNSTREAM MEXICO',
+            'titular'  => 'REPSOL DOWNSTREAM MEXICO SA DE CV',
+            'cuenta'   => '014180655064616461',
+            'clave_id' => '',
+            'rfc'      => '',
+        ],
+    ];
+
+    /**
      * Referencia fija de MGC para la empresa pagadora dada, o null si no aplica
      * (proveedor distinto de MGC, o empresa sin referencia configurada).
      */
@@ -4011,8 +4028,29 @@ class Payment
             // ── Proveedor: cuenta de abono ──
             $prov = null;
             $cuenta = false;
-            $rp = LayoutTexto::resolver($l['proveedor'], $catProveedores);
-            if ($rp['cod'] === null) {
+            $excepcion = null;
+            $provNorm = LayoutTexto::normalizar($l['proveedor']);
+            foreach (self::PROVEEDORES_EXCEPCION_TEXTO as $ex) {
+                if (str_starts_with($provNorm, $ex['prefijo'])) {
+                    $excepcion = $ex;
+                    break;
+                }
+            }
+            $rp = $excepcion ? ['cod' => 0, 'motivo' => null] : LayoutTexto::resolver($l['proveedor'], $catProveedores);
+            if ($excepcion) {
+                // Proveedor fuera del catálogo: datos fijos de la excepción.
+                $prov = ['cod' => 0, 'den' => $excepcion['nombre'], 'rfc' => $excepcion['rfc']];
+                $fila['proveedor_nombre'] = $excepcion['nombre'];
+                $cuenta = ['IdBeneficiario' => $excepcion['clave_id']];
+                $abono = $excepcion['cuenta'];
+                $fila['cuenta_abono'] = $abono;
+                $fila['banco_abono'] = 'SANTANDER';
+                $fila['titular_abono'] = $excepcion['titular'];
+                if (strlen($abono) !== 18) {
+                    $motivos[] = "La cuenta fija de {$excepcion['nombre']} no es CLABE de 18 dígitos";
+                }
+                $advertencias[] = "{$l['numero']}: {$excepcion['nombre']} se paga con datos fijos en código (no está en el catálogo de proveedores).";
+            } elseif ($rp['cod'] === null) {
                 $motivos[] = "Proveedor {$l['proveedor']}: {$rp['motivo']}";
             } else {
                 $prov = $proveedores[(int)$rp['cod']];

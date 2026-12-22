@@ -49,15 +49,44 @@
         return $.ajax(o);
     }
 
+    // ---------------------------------------------------------------- Loaders
+    function cargador(texto) {
+        return '<div class="text-center text-muted py-4" role="status"><div class="spinner-border text-primary mb-2" aria-hidden="true"></div>' +
+            '<div class="small">' + escHtml(texto) + '</div></div>';
+    }
+    function filaCargando(cols, texto) { return '<tr><td colspan="' + cols + '">' + cargador(texto) + '</td></tr>'; }
+    // Botón ocupado: se deshabilita y muestra un spinner en lugar de su icono
+    function ocupado($b, si) {
+        $b.prop('disabled', si).find('.pld-spin').remove();
+        $b.children('i').toggleClass('d-none', si);
+        if (si) { $b.prepend('<span class="pld-spin spinner-border spinner-border-sm me-1" aria-hidden="true"></span>'); }
+    }
+
     // ------------------------------------------------------------ Vista del mes
+    function limpiarMes() {
+        estado.mes = '';
+        estado.filas = [];
+        $('#pld_encabezado').html('<span class="text-muted">Elige el mes y presiona <strong>Buscar</strong>.</span>');
+        $('#pld_cards, #pld_filas').empty();
+        ocupado($('#pld_btn_buscar'), false);
+        $('#pld_conteo').text('');
+        $('#pld_vacio').addClass('d-none');
+    }
+
     function cargarMes() {
         var mes = $('#pld_mes').val();
         if (!/^\d{4}-\d{2}$/.test(mes)) { return; }
         estado.mes = mes;
-        $('#pld_encabezado').html('<span class="text-muted">Cargando…</span>');
-        $('#pld_filas').empty();
+        $('#pld_encabezado').html('<span class="text-muted">Consultando ControlGas…</span>');
+        $('#pld_cards').empty();
+        $('#pld_conteo').text('');
+        $('#pld_vacio').addClass('d-none');
+        $('#pld_filas').html(filaCargando(8, 'Consultando las operaciones del mes…'));
+        var $b = $('#pld_btn_buscar');
+        ocupado($b, true);
         $.getJSON(routeUrl('pld.mes', { mes: mes }))
             .done(function (r) {
+                if (estado.mes !== mes) { return; } // cambió el mes mientras respondía
                 estado.filas = r.filas || [];
                 estado.nombres = r.nombres || {};
                 pintarEncabezado(r);
@@ -69,7 +98,8 @@
                 $('#pld_encabezado').html('<span class="text-danger">' + escHtml(errorDe(xhr, 'No se pudo cargar el mes')) + '</span>');
                 $('#pld_cards').empty();
                 pintarFilas();
-            });
+            })
+            .always(function () { if (estado.mes === mes) { ocupado($b, false); } });
     }
 
     function pintarEncabezado(r) {
@@ -154,20 +184,24 @@
         return tip + '-' + nro;
     }
 
+    window.PldUtil = { facturaSerie: facturaSerie, escHtml: escHtml, dinero: dinero, fechaMx: fechaMx, errorDe: errorDe, ajaxPost: ajaxPost, ETIQUETAS: ETIQUETAS,
+        cargador: cargador, filaCargando: filaCargando, ocupado: ocupado,
+        abrirModal: function (rfc) { abrirModal(rfc, null); } };
+
     function filaOperaciones(f) {
         var h = '<tr class="pld-ops"><td></td><td colspan="7"><table class="table table-sm mb-0"><thead><tr>' +
-            '<th>Fecha</th><th>Estación</th><th>Factura</th><th>Cuenta</th><th>UUID</th><th class="text-end">Monto</th></tr></thead><tbody>';
+            '<th>Fecha</th><th>Estación</th><th>Factura</th><th>Cuenta</th><th>UUID</th><th class="text-end">Subtotal</th><th class="text-end">Total con IVA</th></tr></thead><tbody>';
         f.operaciones.forEach(function (o) {
             h += '<tr><td>' + escHtml(fechaMx(o.fecha)) + '</td><td>' + escHtml(o.estacion || o.codgas) + '</td>' +
                 '<td title="Documento ' + escHtml(o.tip + '-' + o.nro) + '">' + escHtml(facturaSerie(o.tip, o.nro)) + '</td><td>' + escHtml(o.codcli) + '</td>' +
-                '<td class="pld-uuid">' + escHtml(o.uuid || '') + '</td><td class="pld-monto">' + escHtml(dinero(o.monto)) + '</td></tr>';
+                '<td class="pld-uuid">' + escHtml(o.uuid || '') + '</td><td class="pld-monto">' + escHtml(dinero(o.subtotal)) + '</td><td class="pld-monto">' + escHtml(dinero(o.monto)) + '</td></tr>';
         });
         return h + '</tbody></table></td></tr>';
     }
 
     // ------------------------------------------------------- Vigilancia (todos)
     function cargarTodos() {
-        var $tb = $('#pld_filas_todos').html('<tr><td colspan="6" class="text-muted">Cargando…</td></tr>');
+        var $tb = $('#pld_filas_todos').html(filaCargando(6, 'Cargando expedientes…'));
         $.getJSON(routeUrl('pld.todos'))
             .done(function (r) {
                 var nombres = r.nombres || {};
@@ -192,22 +226,25 @@
     var rfcAbierto = '';
     function abrirModal(rfc, despues) {
         rfcAbierto = rfc;
+        $('#modal_pld_content').html('<div class="modal-body"><button type="button" class="btn-close float-end" data-bs-dismiss="modal" aria-label="Cerrar"></button>' + cargador('Abriendo expediente…') + '</div>');
+        $('#modal_pld').modal('show');
         $.ajax({ url: routeUrl('pld.expediente'), data: { rfc: rfc }, type: 'GET', dataType: 'html' })
             .done(function (html) {
                 $('#modal_pld_content').html(html);
-                $('#modal_pld').modal('show');
                 if (despues) { despues(); }
             })
-            .fail(function (xhr) { alertify.error(escHtml((xhr.responseText || 'No se pudo abrir el expediente').substring(0, 200))); });
+            .fail(function (xhr) { $('#modal_pld').modal('hide'); alertify.error(escHtml((xhr.responseText || 'No se pudo abrir el expediente').substring(0, 200))); });
     }
     function refrescarTrasCambio() {
-        if (!$('#pld_vista_mes').hasClass('d-none')) { cargarMes(); } else { cargarTodos(); }
+        $(document).trigger('pld:cambio');
+        if ($('#pld_vista_mes').hasClass('d-none')) { cargarTodos(); } else if (estado.mes) { cargarMes(); }
     }
 
     // ---------------------------------------------------------------- Eventos
     $(function () {
-        cargarMes();
-        $('#pld_mes').on('change', cargarMes);
+        // No se consulta nada hasta presionar Buscar; al cambiar de mes se limpia lo anterior
+        $('#pld_btn_buscar').on('click', cargarMes);
+        $('#pld_mes').on('change', limpiarMes);
 
         $('#pld_cards').on('click', '.pld-card', function () {
             estado.filtro = $(this).data('filtro');
@@ -244,7 +281,8 @@
         });
         $(document).on('submit', '#pld_form_datos', function (e) {
             e.preventDefault();
-            var $b = $(this).find('button[type=submit]').prop('disabled', true);
+            var $b = $(this).find('button[type=submit]');
+            ocupado($b, true);
             ajaxPost(routeUrl('pld.expediente_guardar'), $(this).serialize(), false)
                 .done(function () {
                     alertify.success('Expediente guardado');
@@ -252,7 +290,7 @@
                     refrescarTrasCambio();
                 })
                 .fail(function (xhr) { alertify.error(escHtml(errorDe(xhr, 'No se pudo guardar'))); })
-                .always(function () { $b.prop('disabled', false); });
+                .always(function () { ocupado($b, false); });
         });
 
         // --- Modal: subir / reemplazar
@@ -284,14 +322,15 @@
             var fd = new FormData(this);
             fd.append('expediente_id', $('#pld_modal_body').data('expediente-id'));
             fd.append('tipo_codigo', $(this).data('codigo'));
-            var $b = $(this).find('button[type=submit]').prop('disabled', true);
+            var $b = $(this).find('button[type=submit]');
+            ocupado($b, true);
             ajaxPost(routeUrl('pld.documento_subir'), fd, true)
                 .done(function () {
                     alertify.success('Documento guardado');
                     abrirModal(rfcAbierto, null);
                     refrescarTrasCambio();
                 })
-                .fail(function (xhr) { alertify.error(escHtml(errorDe(xhr, 'No se pudo subir el documento'))); $b.prop('disabled', false); });
+                .fail(function (xhr) { alertify.error(escHtml(errorDe(xhr, 'No se pudo subir el documento'))); ocupado($b, false); });
         });
 
         // --- Modal: baja
@@ -312,7 +351,7 @@
             var $fila = $('tr[data-extra="' + codigo + '"]');
             if (!$fila.hasClass('d-none') && $fila.data('modo') === 'historial') { $fila.addClass('d-none'); return; }
             $('.pld-fila-extra').addClass('d-none');
-            $fila.data('modo', 'historial').removeClass('d-none').children('td').html('<span class="text-muted small">Cargando…</span>');
+            $fila.data('modo', 'historial').removeClass('d-none').children('td').html(cargador('Cargando historial…'));
             $.getJSON(routeUrl('pld.documento_historial', { expediente_id: $('#pld_modal_body').data('expediente-id'), tipo: codigo }))
                 .done(function (r) {
                     var h = '<table class="table table-sm mb-0"><thead><tr><th>Subido</th><th>Archivo</th><th>Emisión</th><th>Vence</th><th>Estado</th><th>Motivo</th><th></th></tr></thead><tbody>';

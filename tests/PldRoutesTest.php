@@ -14,6 +14,10 @@ Router::load(require __DIR__ . '/../routes.php');
 $rows = [
     ['pld.index',              ['GET'],  'pld',                              ['Pld', 'index'],              [],                      [],                                   null],
     ['pld.mes',                ['GET'],  'pld/mes/2026-11',                  ['Pld', 'mes'],                ['2026-11'],             ['mes' => '2026-11'],                 null],
+    ['pld.anual',              ['GET'],  'pld/anual/2026',                   ['Pld', 'anual'],              [2026],                  ['anio' => '2026'],                   null],
+    ['pld.matriz_expedientes', ['GET'],  'pld/matriz-expedientes/2026',      ['Pld', 'matriz_expedientes'], [2026],                  ['anio' => '2026'],                   null],
+    ['pld.detalle',            ['GET'],  'pld/detalle/2026-11',              ['Pld', 'detalle'],            ['2026-11'],             ['mes' => '2026-11'],                 null],
+    ['pld.control_guardar',    ['POST'], 'pld/control-aviso',                ['Pld', 'control_guardar'],    [],                      [],                                   null],
     ['pld.todos',              ['GET'],  'pld/expedientes',                  ['Pld', 'todos'],              [],                      [],                                   null],
     ['pld.expediente_guardar', ['POST'], 'pld/guardar-expediente',           ['Pld', 'expediente_guardar'], [],                      [],                                   null],
     ['pld.expediente',         ['GET'],  'pld/expediente',                   ['Pld', 'expediente'],         [],                      [],                                   null],

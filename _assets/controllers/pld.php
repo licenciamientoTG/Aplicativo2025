@@ -32,8 +32,14 @@ class Pld
     public function index(): void
     {
         $this->exigirPermiso(false);
+        $hoy = new DateTimeImmutable('today');
+        $umbrales = PldCumplimiento::tablaUmbrales($this->model->umas());
+        $vigente = array_values(array_filter($umbrales, fn($u) => $u['desde'] <= $hoy->format('Y-m-d')));
         echo $this->twig->render($this->route . 'index.html', [
+            'umbrales' => $umbrales,
+            'uma_vigente' => end($vigente) ?: null,
             'mes_default' => (new DateTimeImmutable('first day of last month'))->format('Y-m'),
+            'anio_actual' => (int)date('Y'),
             'tableros_csrf' => (string)($_SESSION['tableros_csrf'] ?? ''),
         ]);
     }
@@ -100,6 +106,183 @@ class Pld
                 ] + $est;
             }
             $this->json(['status' => 'success', 'nombres' => $this->nombresDocumentos($catalogo), 'filas' => $filas]);
+        } catch (Throwable $e) {
+            $this->falla($e);
+        }
+    }
+
+    /** JSON del año: matriz cliente × mes (Avisos y Eventos) y renglones de Control de avisos. */
+    public function anual(int $anio): void
+    {
+        $this->exigirPermiso();
+        try {
+            if ($anio < 2025 || $anio > (int)date('Y')) {
+                throw new InvalidArgumentException('Año fuera de rango');
+            }
+            $umbrales = [];
+            for ($m = 1; $m <= 12; $m++) {
+                $umbrales[$m] = PldCumplimiento::umbralPesos($this->model->umaDelMes(sprintf('%d-%02d', $anio, $m)));
+            }
+            $filas = PldCumplimiento::resumenAnual($this->model->operacionesRango("$anio-01-01", "$anio-12-31"), $umbrales);
+
+            $captura = $this->model->hayControlAvisos();
+            $guardado = $captura ? $this->model->controlAvisos($anio) : [];
+            $catalogo = $this->model->catalogoDocumentos();
+            $hoy = new DateTimeImmutable('today');
+            $expedientes = [];
+            $control = [];
+            foreach ($filas as &$f) {
+                foreach ($f['avisos'] as $a) {
+                    $mes = sprintf('%d-%02d', $anio, $a['mes']);
+                    $expedientes[$f['clave']] ??= $f['rfc_valido'] ? $this->estadoDeRfc($f['rfc'], $catalogo, $hoy)['estado'] : 'rfc_invalido';
+                    $c = $guardado[$f['codemp'] . '|' . $f['clave'] . '|' . $mes] ?? null;
+                    $control[] = [
+                        'codemp' => $f['codemp'], 'entidad' => $f['entidad'], 'clave' => $f['clave'], 'rfc' => $f['rfc'],
+                        'cliente' => $f['cliente'], 'mes' => $mes, 'limite' => PldCumplimiento::limiteAviso($mes),
+                        'deposito' => $f['dep'][$a['mes'] - 1], 'n_ops' => $a['n_ops'], 'subtotal' => $a['subtotal'],
+                        'iva' => round($a['total'] - $a['subtotal'], 2), 'total' => $a['total'], 'facturas' => $a['facturas'],
+                        'expediente' => $expedientes[$f['clave']], 'estatus' => PldCumplimiento::estatusAviso($c),
+                        'fecha_envio' => $c['fecha_envio'] ?? '', 'folio_acuse' => $c['folio_acuse'] ?? '',
+                        'folio_portal' => $c['folio_portal'] ?? '', 'observaciones' => $c['observaciones'] ?? '',
+                    ];
+                }
+                $f['meses_aviso'] = array_column($f['avisos'], 'n_ops', 'mes') ?: new stdClass();
+                unset($f['avisos']);
+            }
+            unset($f);
+            usort($control, fn($a, $b) => [$a['mes'], $a['entidad'], $a['cliente']] <=> [$b['mes'], $b['entidad'], $b['cliente']]);
+
+            $this->json(['status' => 'success', 'anio' => $anio, 'captura' => $captura, 'filas' => $filas, 'control' => $control]);
+        } catch (InvalidArgumentException | RuntimeException $e) {
+            $this->json(['status' => 'error', 'message' => $e->getMessage()], 422);
+        } catch (Throwable $e) {
+            $this->falla($e);
+        }
+    }
+
+    /**
+     * JSON de Expediente PF / PM: clientes con alguna operación sobre el umbral en el año,
+     * más los que ya tienen expediente, con el avance documento por documento.
+     */
+    public function matriz_expedientes(int $anio): void
+    {
+        $this->exigirPermiso();
+        try {
+            if ($anio < 2025 || $anio > (int)date('Y')) {
+                throw new InvalidArgumentException('Año fuera de rango');
+            }
+            $umbrales = [];
+            for ($m = 1; $m <= 12; $m++) {
+                $umbrales[$m] = PldCumplimiento::umbralPesos($this->model->umaDelMes(sprintf('%d-%02d', $anio, $m)));
+            }
+            $ops = $this->model->operacionesRango("$anio-01-01", "$anio-12-31", min($umbrales));
+            $clientes = [];
+            foreach (PldCumplimiento::resumenAnual($ops, $umbrales) as $f) {
+                if (!$f['avisos'] || !$f['rfc_valido'] || PldCumplimiento::rfcGenerico($f['rfc'])) {
+                    continue;
+                }
+                $c = $clientes[$f['rfc']] ?? ['cliente' => $f['cliente'], 'entidades' => [], 'supero' => true];
+                $c['entidades'][] = $f['entidad'];
+                $clientes[$f['rfc']] = $c;
+            }
+            $expedientes = array_column($this->model->expedientes(), null, 'rfc');
+            foreach ($expedientes as $rfc => $e) {
+                $clientes[$rfc] ??= ['cliente' => $e['razon_social'], 'entidades' => [], 'supero' => false];
+            }
+
+            $catalogo = $this->model->catalogoDocumentos();
+            $columnas = ['fisica' => [], 'moral' => []];
+            foreach ($catalogo as $d) {
+                if (isset($columnas[$d['aplica_a']])) {
+                    $columnas[$d['aplica_a']][] = ['codigo' => $d['codigo'], 'nombre' => $d['nombre']];
+                }
+            }
+            $hoy = new DateTimeImmutable('today');
+            $filas = ['fisica' => [], 'moral' => []];
+            $otros = 0;
+            foreach ($clientes as $rfc => $c) {
+                $rfc = (string)$rfc;
+                $e = $expedientes[$rfc] ?? null;
+                $tipo = $e['tipo_persona'] ?? PldCumplimiento::tipoPersonaPorRfc($rfc);
+                if (!isset($columnas[$tipo])) {
+                    $otros++;
+                    continue;
+                }
+                $vigentes = $e ? $this->model->documentosVigentes((int)$e['id']) : [];
+                $est = PldCumplimiento::estadoExpediente($e, $catalogo, $vigentes, $hoy);
+                $docs = [];
+                $aplican = 0;
+                $tiene = 0;
+                foreach ($columnas[$tipo] as $col) {
+                    $na = $col['codigo'] === 'poderes' && !empty($e['poderes_en_acta']);
+                    $si = isset($vigentes[$col['codigo']]);
+                    $docs[$col['codigo']] = $na ? 'na' : ($si ? 'si' : 'no');
+                    $aplican += $na ? 0 : 1;
+                    $tiene += (!$na && $si) ? 1 : 0;
+                }
+                $filas[$tipo][] = [
+                    'rfc' => $rfc, 'cliente' => $c['cliente'], 'entidades' => array_values(array_unique($c['entidades'])),
+                    'docs' => $docs, 'avance' => $aplican ? (int)round($tiene * 100 / $aplican) : 0,
+                    'estado' => $est['estado'], 'supero' => $c['supero'],
+                ] + PldCumplimiento::vigenciaExpediente($vigentes, $hoy);
+            }
+            foreach ($filas as &$lista) {
+                usort($lista, fn($a, $b) => strcmp((string)$a['cliente'], (string)$b['cliente']));
+            }
+            unset($lista);
+            $this->json(['status' => 'success', 'columnas' => $columnas, 'filas' => $filas, 'otros' => $otros]);
+        } catch (InvalidArgumentException | RuntimeException $e) {
+            $this->json(['status' => 'error', 'message' => $e->getMessage()], 422);
+        } catch (Throwable $e) {
+            $this->falla($e);
+        }
+    }
+
+    /** JSON con cada anticipo del mes (Detalle CFDI). */
+    public function detalle(string $mes): void
+    {
+        $this->exigirPermiso();
+        try {
+            $r = PldCumplimiento::rangoMes($mes);
+            $umbral = PldCumplimiento::umbralPesos($this->model->umaDelMes($mes));
+            $ops = array_values(array_filter(
+                $this->model->operacionesRango($r['desde'], $r['hasta']),
+                fn($o) => !in_array($o['codcli'], PldCumplimiento::CODCLI_PRUEBA, true)
+            ));
+            usort($ops, fn($a, $b) => [$a['fecha'], $a['entidad'], $a['nro']] <=> [$b['fecha'], $b['entidad'], $b['nro']]);
+            $this->json(['status' => 'success', 'umbral' => $umbral, 'filas' => $ops]);
+        } catch (InvalidArgumentException | RuntimeException $e) {
+            $this->json(['status' => 'error', 'message' => $e->getMessage()], 422);
+        } catch (Throwable $e) {
+            $this->falla($e);
+        }
+    }
+
+    /** Guarda fecha de envío, acuse, folio y observaciones de un aviso (razón social + cliente + mes). */
+    public function control_guardar(): void
+    {
+        $this->exigirPermiso();
+        $this->exigirPost();
+        try {
+            foreach (['codemp', 'clave', 'mes', 'fecha_envio', 'folio_acuse', 'folio_portal', 'observaciones'] as $c) {
+                if (!is_string($_POST[$c] ?? '')) {
+                    throw new InvalidArgumentException('Datos inválidos');
+                }
+            }
+            $codemp = (int)($_POST['codemp'] ?? 0);
+            $clave = PldCumplimiento::normalizarRfc($_POST['clave'] ?? '');
+            $mes = $_POST['mes'] ?? '';
+            PldCumplimiento::rangoMes($mes);
+            if ($codemp <= 0 || !preg_match('/^([A-Z&Ñ0-9]{12,13}|SINRFC-\d+)$/u', $clave)) {
+                throw new InvalidArgumentException('Aviso no identificado');
+            }
+            if (!$this->model->hayControlAvisos()) {
+                throw new RuntimeException('Falta crear la tabla de control de avisos (docs/sql/pld_avisos_control.sql)');
+            }
+            $this->model->guardarControlAviso($codemp, $clave, $mes, $_POST, $this->userId());
+            $this->json(['status' => 'success', 'estatus' => PldCumplimiento::estatusAviso($_POST)]);
+        } catch (InvalidArgumentException | RuntimeException $e) {
+            $this->json(['status' => 'error', 'message' => $e->getMessage()], 422);
         } catch (Throwable $e) {
             $this->falla($e);
         }

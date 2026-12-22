@@ -47,21 +47,44 @@ class PldExpedientesModel extends Model
         return (float)$r[0]['valor'];
     }
 
+    /** @return array<string,float> vigente_desde => valor */
+    public function umas(): array
+    {
+        $r = $this->sql->select("SELECT CONVERT(varchar(10), vigente_desde, 23) AS desde, valor FROM " . self::UMA) ?: [];
+        return array_map('floatval', array_column($r, 'valor', 'desde'));
+    }
+
     // ------------------------------------------------------ Operaciones (SG12)
 
     /**
-     * Anticipos de clientes débito del mes cuyo DOCUMENTO (codgas, tip, nro) suma >= $umbral.
-     * Mismas reglas de anticipo que DebitClientsCierreModel::calcularDia.
+     * Anticipos de clientes débito del mes cuyo DOCUMENTO (codgas, tip, nro) suma >= $umbral
+     * SIN IVA (art. 6 del Reglamento LFPIORPI: no se consideran contribuciones). 'monto' es el total con IVA.
      *
      * @return array<int,array<string,mixed>> filas para PldCumplimiento::agruparOperaciones
      */
     public function operacionesMes(string $mes, float $umbral): array
     {
         $r = PldCumplimiento::rangoMes($mes);
+        return $this->operacionesRango($r['desde'], $r['hasta'], $umbral);
+    }
+
+    /**
+     * Un renglón por documento de anticipo entre dos fechas AAAA-MM-DD. Mismas reglas de anticipo
+     * que DebitClientsCierreModel::calcularDia. Con $minSubtotal solo los que llegan a ese importe sin IVA.
+     */
+    public function operacionesRango(string $desde, string $hasta, ?float $minSubtotal = null): array
+    {
+        $params = [dateToInt($desde), dateToInt($hasta)];
+        $having = '';
+        if ($minSubtotal !== null) {
+            $having = 'HAVING SUM(t2.mtoori) / 100.0 >= ?';
+            $params[] = round($minSubtotal, 2);
+        }
         $query = "
             SELECT UPPER(LTRIM(RTRIM(C.rfc))) AS rfc, C.cod AS codcli, C.den AS cliente,
                    CONVERT(varchar(10), CAST(t1.fch AS DATETIME) - 1, 23) AS fecha,
-                   t1.codgas, G.abr AS estacion, t1.tip, t1.nro, t1.satuid AS uuid,
+                   t1.codgas, G.abr AS estacion, G.codemp, E.den AS entidad, t1.tip, t1.nro, t1.satuid AS uuid,
+                   CAST(SUM(t2.mtoori) / 100.0 AS decimal(18,2)) AS subtotal,
                    CAST(SUM(t2.mtoori + t2.mtoiva) / 100.0 AS decimal(18,2)) AS monto
               FROM [SG12].dbo.DocumentosC t1 WITH (NOLOCK)
               JOIN [SG12].dbo.Documentos t2 WITH (NOLOCK)
@@ -69,28 +92,87 @@ class PldExpedientesModel extends Model
               JOIN [SG12].dbo.Clientes C WITH (NOLOCK)
                 ON C.cod = t2.codopr AND C.tipval = 4 AND C.codest <> -1
               LEFT JOIN [SG12].dbo.Gasolineras G WITH (NOLOCK) ON G.cod = t1.codgas
+              LEFT JOIN [SG12].dbo.Empresas E WITH (NOLOCK) ON E.cod = G.codemp
              WHERE t1.fch BETWEEN ? AND ?
                AND t2.mtoiva > 0
                AND t2.codprd NOT IN (1,2,3,-64,179,180,181,192,193)
                AND t2.mto > 100
                AND ISNULL(t1.flgcon, 0) <> 141
-             GROUP BY C.rfc, C.cod, C.den, t1.fch, t1.codgas, G.abr, t1.tip, t1.nro, t1.satuid
-            HAVING SUM(t2.mtoori + t2.mtoiva) / 100.0 >= ?
+             GROUP BY C.rfc, C.cod, C.den, t1.fch, t1.codgas, G.abr, G.codemp, E.den, t1.tip, t1.nro, t1.satuid
+            $having
              ORDER BY monto DESC, t1.fch, t1.codgas, t1.nro
             OPTION (RECOMPILE)";
-        $rows = $this->sql->select($query, [dateToInt($r['desde']), dateToInt($r['hasta']), round($umbral, 2)]) ?: [];
+        $rows = $this->sql->select($query, $params);
+        if ($rows === false) {
+            throw new RuntimeException('No se pudo consultar ControlGas');
+        }
+        $rows = $rows ?: [];
         foreach ($rows as &$f) {
             $f['rfc'] = (string)$f['rfc'];
             $f['codcli'] = (int)$f['codcli'];
             $f['codgas'] = (int)$f['codgas'];
+            $f['codemp'] = (int)$f['codemp'];
             $f['nro'] = (int)$f['nro'];
             $f['tip'] = trim((string)$f['tip']);
             $f['cliente'] = trim((string)$f['cliente']);
+            $f['entidad'] = trim((string)$f['entidad']);
             $f['uuid'] = $f['uuid'] === null ? null : trim((string)$f['uuid']);
+            $f['subtotal'] = (float)$f['subtotal'];
             $f['monto'] = (float)$f['monto'];
         }
         unset($f);
         return $rows;
+    }
+
+    // ------------------------------------------------------- Control de avisos
+
+    public function hayControlAvisos(): bool
+    {
+        $r = $this->sql->select("SELECT CASE WHEN OBJECT_ID('[TG].dbo.pld_avisos_control') IS NULL THEN 0 ELSE 1 END AS x");
+        return !empty($r[0]['x']);
+    }
+
+    /** @return array<string,array<string,mixed>> "codemp|clave|AAAA-MM" => captura */
+    public function controlAvisos(int $anio): array
+    {
+        $rows = $this->sql->select(
+            "SELECT codemp, cliente_clave, mes, CONVERT(varchar(10), fecha_envio, 23) AS fecha_envio, folio_acuse, folio_portal, observaciones
+               FROM [TG].dbo.pld_avisos_control WHERE mes LIKE ?",
+            [$anio . '-%']
+        ) ?: [];
+        $mapa = [];
+        foreach ($rows as $r) {
+            $mapa[(int)$r['codemp'] . '|' . $r['cliente_clave'] . '|' . $r['mes']] = $r;
+        }
+        return $mapa;
+    }
+
+    public function guardarControlAviso(int $codemp, string $clave, string $mes, array $d, int $userId): void
+    {
+        $v = [
+            $this->fechaONull($d['fecha_envio'] ?? null),
+            $this->textoONull(mb_substr((string)($d['folio_acuse'] ?? ''), 0, 60)),
+            $this->textoONull(mb_substr((string)($d['folio_portal'] ?? ''), 0, 60)),
+            $this->textoONull(mb_substr((string)($d['observaciones'] ?? ''), 0, 500)),
+            $userId,
+        ];
+        $llave = [$codemp, $clave, $mes];
+        $n = $this->sql->updateSafe(
+            "UPDATE [TG].dbo.pld_avisos_control SET fecha_envio = ?, folio_acuse = ?, folio_portal = ?, observaciones = ?,
+                    actualizado_por = ?, actualizado_at = GETDATE() WHERE codemp = ? AND cliente_clave = ? AND mes = ?",
+            array_merge($v, $llave)
+        );
+        if ($n === false) {
+            throw new RuntimeException('No se pudo guardar el seguimiento del aviso');
+        }
+        if ($n === 0) {
+            $this->sql->insert(
+                "INSERT INTO [TG].dbo.pld_avisos_control (fecha_envio, folio_acuse, folio_portal, observaciones, actualizado_por, codemp, cliente_clave, mes)
+                 VALUES (?,?,?,?,?,?,?,?)",
+                array_merge($v, $llave)
+            );
+        }
+        $this->bitacora($userId, null, null, 'control_aviso', "$codemp $clave $mes; envío {$v[0]}; acuse {$v[1]}");
     }
 
     // ---------------------------------------------------- Catálogo y expedientes

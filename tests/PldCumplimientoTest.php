@@ -43,8 +43,14 @@ check('rfcGenerico normal no', PldCumplimiento::rfcGenerico('TRA150709IB0') === 
 $umbral = 75664.95;
 $op = fn(string $rfc, int $cod, string $cli, string $fecha, int $nro, float $monto) => [
     'rfc' => $rfc, 'codcli' => $cod, 'cliente' => $cli, 'fecha' => $fecha,
-    'codgas' => 1, 'tip' => 'A', 'nro' => $nro, 'uuid' => "U$nro", 'monto' => $monto,
+    'codgas' => 1, 'tip' => 'A', 'nro' => $nro, 'uuid' => "U$nro", 'subtotal' => $monto, 'monto' => $monto,
 ];
+
+// El umbral se mide SIN IVA: 81,000 con IVA (75,000 sin IVA) no entra; 81,718.15 (75,664.95 sin IVA) sí
+$conIva = fn(float $sub, float $total) => array_merge($op('TRA150709IB0', 1, 'TRA', '2026-11-05', 1, $total), ['subtotal' => $sub]);
+check('con IVA arriba pero subtotal abajo no entra', PldCumplimiento::agruparOperaciones([$conIva(75000.00, 81000.00)], $umbral) === []);
+$g = PldCumplimiento::agruparOperaciones([$conIva(75664.95, 81718.15)], $umbral);
+check('subtotal == umbral entra y reporta el total con IVA', count($g) === 1 && $g[0]['mayor'] === 81718.15);
 
 // Review Focus 1: exactamente el umbral entra, un centavo menos no
 $g = PldCumplimiento::agruparOperaciones([
@@ -96,6 +102,36 @@ check('cada inválida lleva su única cuenta', array_map(fn($f) => $f['cuentas']
 check('la válida conserva rfc_valido=true', array_values(array_filter($g, fn($f) => $f['rfc_valido']))[0]['rfc'] === 'TRA150709IB0');
 check('genérico sigue siendo válido (se marca, no se descarta)', PldCumplimiento::agruparOperaciones([$op('XAXX010101000', 5, 'M', '2026-11-06', 3, 100000.00)], $umbral)[0]['rfc_valido'] === true);
 check('sin operaciones => vacío', PldCumplimiento::agruparOperaciones([], $umbral) === []);
+
+// --- Matriz anual --------------------------------------------------------------
+$umbrales = array_fill(1, 12, 75664.95);
+$umbrales[1] = 72975.30;
+$a = fn(int $emp, string $fecha, float $sub, float $total, string $rfc = 'TRA150709IB0') =>
+    ['codemp' => $emp, 'entidad' => "E$emp", 'subtotal' => $sub] + $op($rfc, 1, 'TRA', $fecha, 1, $total);
+$y = PldCumplimiento::resumenAnual([
+    $a(1, '2026-01-05', 74000.00, 79920.00),
+    $a(1, '2026-03-05', 40000.00, 43200.00),
+    $a(1, '2026-03-06', 40000.00, 43200.00),
+    $a(1, '2026-04-06', 80000.00, 86400.00),
+    $a(2, '2026-04-06', 1000.00, 1080.00),
+], $umbrales);
+check('anual: una fila por razón social y cliente', count($y) === 2 && $y[0]['codemp'] === 1);
+check('anual: depósitos y eventos por mes', $y[0]['dep'][2] === 86400.00 && $y[0]['ev'][2] === 2 && $y[0]['eventos'] === 4);
+check('anual: la suma del mes no genera aviso; el umbral es el de cada mes', array_column($y[0]['avisos'], 'mes') === [1, 4]);
+check('anual: total del aviso con IVA', $y[0]['avisos'][1]['total'] === 86400.00 && $y[0]['avisos'][1]['subtotal'] === 80000.00);
+check('anual: sin operación sobre el umbral no hay aviso', $y[1]['avisos'] === []);
+check('estatus del aviso', PldCumplimiento::estatusAviso(null) === 'pendiente'
+    && PldCumplimiento::estatusAviso(['fecha_envio' => '2026-05-01']) === 'enviado'
+    && PldCumplimiento::estatusAviso(['fecha_envio' => '2026-05-01', 'folio_acuse' => 'X']) === 'presentado');
+
+// --- Umbrales por año y vigencia ----------------------------------------------
+$u = array_column(PldCumplimiento::tablaUmbrales(), null, 'anio');
+check('umbrales 2021-2026 como el Excel', count($u) === 6 && $u[2021]['umbral'] === 57804.90 && $u[2026]['umbral'] === 75664.95 && $u[2026]['con_iva'] === 81718.15);
+check('la UMA de BD tiene prioridad', array_column(PldCumplimiento::tablaUmbrales(['2026-02-01' => 120.0]), 'uma', 'anio')[2026] === 120.0);
+$hoyV = new DateTimeImmutable('2026-12-21');
+$sem = fn(string $subido) => PldCumplimiento::vigenciaExpediente([['subido_at' => "$subido 10:00:00"]], $hoyV)['semaforo'];
+check('semáforo de vigencia', $sem('2026-06-01') === 'vigente' && $sem('2026-01-10') === 'por_vencer' && $sem('2025-12-01') === 'vencida'
+    && PldCumplimiento::vigenciaExpediente([], $hoyV)['semaforo'] === 'sin_registro');
 
 // --- Estado del expediente ---------------------------------------------------
 $hoy = new DateTimeImmutable('2026-12-03');

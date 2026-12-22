@@ -71,6 +71,53 @@ final class PldCumplimiento
         return in_array(self::normalizarRfc($rfc), self::RFC_GENERICOS, true);
     }
 
+    /** UMA diaria publicada por INEGI, por fecha de inicio de vigencia (1 de febrero). pld_uma tiene prioridad. */
+    public const UMA_HISTORICA = [
+        '2021-02-01' => 89.62, '2022-02-01' => 96.22, '2023-02-01' => 103.74,
+        '2024-02-01' => 108.57, '2025-02-01' => 113.14, '2026-02-01' => 117.31,
+    ];
+
+    /** Días antes de la actualización anual en que el expediente se marca "Por vencer". */
+    public const DIAS_ALERTA_VENCIMIENTO = 30;
+
+    /**
+     * @param array<string,float> $deBd vigente_desde => valor
+     * @return array<int,array<string,mixed>> una fila por año de vigencia
+     */
+    public static function tablaUmbrales(array $deBd = []): array
+    {
+        $umas = array_replace(self::UMA_HISTORICA, $deBd);
+        ksort($umas);
+        $filas = [];
+        foreach ($umas as $desde => $uma) {
+            $anio = (int)substr($desde, 0, 4);
+            $base = self::umbralPesos((float)$uma);
+            $filas[] = [
+                'anio' => $anio, 'uma' => (float)$uma, 'umbral' => $base, 'con_iva' => round($base * 1.08, 2),
+                'desde' => $desde, 'hasta' => ($anio + 1) . '-01-31',
+            ];
+        }
+        return $filas;
+    }
+
+    /**
+     * Semáforo de la actualización anual a partir de la última carga de documentos.
+     *
+     * @return array{ultima:?string,proxima:?string,dias:?int,semaforo:string}
+     */
+    public static function vigenciaExpediente(array $docsVigentes, DateTimeImmutable $hoy): array
+    {
+        $fechas = array_filter(array_map(fn($d) => substr((string)($d['subido_at'] ?? ''), 0, 10), $docsVigentes));
+        if (!$fechas) {
+            return ['ultima' => null, 'proxima' => null, 'dias' => null, 'semaforo' => 'sin_registro'];
+        }
+        $ultima = max($fechas);
+        $proxima = (new DateTimeImmutable($ultima))->modify('+' . self::MESES_ACTUALIZACION . ' months');
+        $dias = (int)$hoy->setTime(0, 0)->diff($proxima)->format('%r%a');
+        $semaforo = $dias < 0 ? 'vencida' : ($dias <= self::DIAS_ALERTA_VENCIMIENTO ? 'por_vencer' : 'vigente');
+        return ['ultima' => $ultima, 'proxima' => $proxima->format('Y-m-d'), 'dias' => $dias, 'semaforo' => $semaforo];
+    }
+
     /** 'moral' (12), 'fisica' (13); 'otro' para genéricos, extranjero o longitud rara. */
     public static function tipoPersonaPorRfc(string $rfc): string
     {
@@ -86,9 +133,10 @@ final class PldCumplimiento
     }
 
     /**
-     * Deja solo operaciones >= umbral (sin cuentas de prueba) y las agrupa por RFC normalizado.
+     * Deja solo operaciones cuyo importe SIN IVA es >= umbral (sin cuentas de prueba) y las agrupa
+     * por RFC normalizado. 'monto', 'mayor' y 'suma' son totales con IVA (lo que se reporta en el aviso).
      *
-     * @param array<int,array<string,mixed>> $ops filas rfc, codcli, cliente, fecha, codgas, tip, nro, uuid, monto
+     * @param array<int,array<string,mixed>> $ops filas rfc, codcli, cliente, fecha, codgas, tip, nro, uuid, subtotal, monto
      * @return array<int,array<string,mixed>> ordenado por 'mayor' desc
      */
     public static function agruparOperaciones(array $ops, float $umbral): array
@@ -96,7 +144,7 @@ final class PldCumplimiento
         $porRfc = [];
         foreach ($ops as $op) {
             $monto = round((float)$op['monto'], 2);
-            if ($monto < round($umbral, 2) || in_array((int)$op['codcli'], self::CODCLI_PRUEBA, true)) {
+            if (round((float)$op['subtotal'], 2) < round($umbral, 2) || in_array((int)$op['codcli'], self::CODCLI_PRUEBA, true)) {
                 continue;
             }
             $rfc = self::normalizarRfc((string)$op['rfc']);
@@ -130,6 +178,72 @@ final class PldCumplimiento
         }
         usort($filas, fn($a, $b) => $b['mayor'] <=> $a['mayor']);
         return $filas;
+    }
+
+    /**
+     * Matriz anual (razón social + cliente × 12 meses) a partir de todas las operaciones del año.
+     * Cliente = RFC válido o, sin él, la cuenta. Un mes "genera aviso" si alguna operación llega,
+     * sin IVA, al umbral de ese mes. 'dep' y los totales van con IVA.
+     *
+     * @param array<int,array<string,mixed>> $ops filas de operacionesRango
+     * @param array<int,float> $umbrales mes (1-12) => umbral en pesos
+     * @return array<int,array<string,mixed>> ordenado por razón social y cliente
+     */
+    public static function resumenAnual(array $ops, array $umbrales): array
+    {
+        $filas = [];
+        foreach ($ops as $op) {
+            if (in_array((int)$op['codcli'], self::CODCLI_PRUEBA, true)) {
+                continue;
+            }
+            $rfc = self::normalizarRfc((string)$op['rfc']);
+            $clave = self::rfcValido($rfc) ? $rfc : 'SINRFC-' . (int)$op['codcli'];
+            $k = (int)$op['codemp'] . '|' . $clave;
+            $m = (int)substr((string)$op['fecha'], 5, 2);
+            if (!isset($filas[$k])) {
+                $filas[$k] = [
+                    'codemp' => (int)$op['codemp'], 'entidad' => (string)$op['entidad'], 'clave' => $clave,
+                    'rfc' => $rfc, 'rfc_valido' => self::rfcValido($rfc), 'cliente' => (string)$op['cliente'], 'ultima' => '',
+                    'dep' => array_fill(0, 12, 0.0), 'ev' => array_fill(0, 12, 0), 'avisos' => [],
+                ];
+            }
+            $f = &$filas[$k];
+            if ((string)$op['fecha'] >= $f['ultima']) {
+                $f['ultima'] = (string)$op['fecha'];
+                $f['cliente'] = (string)$op['cliente'];
+            }
+            $f['dep'][$m - 1] = round($f['dep'][$m - 1] + (float)$op['monto'], 2);
+            $f['ev'][$m - 1]++;
+            if (round((float)$op['subtotal'], 2) >= round($umbrales[$m], 2)) {
+                $a = $f['avisos'][$m] ?? ['mes' => $m, 'n_ops' => 0, 'subtotal' => 0.0, 'total' => 0.0, 'facturas' => []];
+                $a['n_ops']++;
+                $a['subtotal'] = round($a['subtotal'] + (float)$op['subtotal'], 2);
+                $a['total'] = round($a['total'] + (float)$op['monto'], 2);
+                $a['facturas'][] = ['tip' => $op['tip'], 'nro' => $op['nro']];
+                $f['avisos'][$m] = $a;
+            }
+            unset($f);
+        }
+        foreach ($filas as &$f) {
+            unset($f['ultima']);
+            ksort($f['avisos']);
+            $f['avisos'] = array_values($f['avisos']);
+            $f['total'] = round(array_sum($f['dep']), 2);
+            $f['eventos'] = array_sum($f['ev']);
+        }
+        unset($f);
+        $filas = array_values($filas);
+        usort($filas, fn($a, $b) => [$a['entidad'], $a['cliente']] <=> [$b['entidad'], $b['cliente']]);
+        return $filas;
+    }
+
+    /** Estatus del aviso según lo capturado en Control de avisos. */
+    public static function estatusAviso(?array $c): string
+    {
+        if (trim((string)($c['folio_acuse'] ?? '')) !== '') {
+            return 'presentado';
+        }
+        return trim((string)($c['fecha_envio'] ?? '')) !== '' ? 'enviado' : 'pendiente';
     }
 
     /**
