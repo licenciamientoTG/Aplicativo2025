@@ -1,31 +1,83 @@
-{% extends "views/layouts/base.html" %}
+{% extends "views/layouts/personnel_directory.html" %}
 {% block title %}Jefes de zona{% endblock %}
 {% block menutitle %}Jefes de zona{% endblock %}
-{% block mycss %}<link href="{{ css_v('asignaciones_personal.css') }}" rel="stylesheet">{% endblock %}
-{% block content %}
-<div class="assign-page">
-  <header class="assign-intro">
-    <span class="assign-eyebrow">Operaciones / Zonas</span>
-    <h2>Gestión de jefes de zona</h2>
-    <p>Las asignaciones autorizan la gestión de encargados en las estaciones de la zona seleccionada.</p>
-  </header>
-  {% if message %}<div class="alert alert-info" role="status">{{ message }}</div>{% endif %}
-  <section class="assign-panel" aria-labelledby="assign-zone-title">
-    <div class="assign-panel-heading"><div><span class="assign-kicker">Nueva asignación</span><h2 id="assign-zone-title">Asignar zona</h2><p>Selecciona un usuario activo y la zona que gestionará.</p></div></div>
-    <form method="post" action="/zonemanagers/save" class="assign-form" aria-labelledby="assign-zone-title">
-      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="assign">
-      <div class="assign-field"><label for="user">Usuario activo</label><select class="form-select" id="user" name="user" required><option value="">Seleccione un usuario</option>{% for user in users %}<option value="{{ user.Id }}">{{ user.Nombre }} · {{ user.Usuario }}</option>{% endfor %}</select></div>
-      <div class="assign-field"><label for="zone">Zona</label><select class="form-select" name="zone" id="zone" required><option value="">Seleccione una zona</option>{% for zone in zones %}<option value="{{ zone.Zona }}">{{ zone.Zona }}</option>{% endfor %}</select></div>
-      <button class="btn btn-primary assign-submit" type="submit">Asignar zona</button>
-    </form>
-  </section>
-  <section class="assign-panel" aria-labelledby="current-assignments-title">
-    <div class="assign-panel-heading"><div><span class="assign-kicker">Directorio</span><h2 id="current-assignments-title">Asignaciones actuales</h2><p>Consulta las personas responsables de cada zona.</p></div><span class="assign-count">{{ assignments|length }} asignaciones</span></div>
-    <div class="assign-list">
-      {% for item in assignments %}
-      <article class="assign-row"><div class="assign-row-main"><div class="assign-avatar" aria-hidden="true"><i class="fa-solid fa-user"></i></div><div><h3>{{ item.Nombre }}</h3><p>{{ item.Usuario }}</p><span class="assign-zone">Zona {{ item.zona }}</span></div></div><div class="assign-row-meta"><span>Asignó: {{ item.actor|default('No disponible') }}</span><span>{{ item.asignado_en }}</span></div><form method="post" action="/zonemanagers/save"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="remove"><input type="hidden" name="user" value="{{ item.usuario_id }}"><input type="hidden" name="zone" value="{{ item.zona }}"><button class="btn btn-outline-danger" type="submit" aria-label="Quitar asignación de {{ item.Nombre }} en zona {{ item.zona }}">Quitar asignación</button></form></article>
-      {% else %}<div class="assign-empty">No hay jefes de zona asignados.</div>{% endfor %}
+{% block count %}{{ assignments|length }} {{ assignments|length == 1 ? 'asignación' : 'asignaciones' }}{% endblock %}
+{% block actions %}
+  <button class="primary manager-add-button" type="button" data-open="assign-zone">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>
+    Asignar zona
+  </button>
+{% endblock %}
+{% block filters %}
+  <select id="zone-filter" aria-label="Filtrar por zona">
+    <option value="">Todas las zonas</option>
+    {% for zone in zones %}<option value="{{ zone.Zona }}">Zona {{ zone.Zona }}</option>{% endfor %}
+  </select>
+{% endblock %}
+{% block entries %}
+  {% import "views/layouts/personnel_directory.html" as ui %}
+  <div data-list data-one="asignación" data-many="asignaciones">
+    {% for item in assignments %}
+      <article class="manager-row" data-user="{{ item.usuario_id }}" data-zone="{{ item.zona }}">
+        {{ ui.person(item) }}
+        <div>
+          <strong>Zona {{ item.zona }}</strong>
+          <small>Asignó {{ item.actor|default('No disponible') }} · {{ item.asignado_en }}</small>
+        </div>
+        <div class="manager-actions">
+          <button type="button" class="quiet remove" data-remove aria-label="Quitar asignación de {{ item.Nombre }} en zona {{ item.zona }}">Quitar asignación</button>
+        </div>
+      </article>
+    {% else %}
+      <div class="manager-empty">No hay jefes de zona asignados.</div>
+    {% endfor %}
+  </div>
+{% endblock %}
+{% block dialogs %}
+  <dialog id="assign-zone" aria-labelledby="assign-title">
+    <div class="manager-bar">
+      <h2 id="assign-title">Asignar zona</h2>
+      <button type="button" data-close aria-label="Cerrar">×</button>
     </div>
-  </section>
-</div>
+    <form method="post" action="/zonemanagers/save" class="manager-fields">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="action" value="assign">
+      <div class="manager-note">El usuario podrá gestionar a los encargados de las estaciones de esta zona.</div>
+      <div>
+        <label for="user">Usuario activo</label>
+        <select id="user" name="user" required>
+          <option value="">Selecciona un usuario</option>
+          {% for user in users %}<option value="{{ user.Id }}">{{ user.Nombre }} · {{ user.Usuario }}</option>{% endfor %}
+        </select>
+      </div>
+      <div>
+        <label for="zone">Zona</label>
+        <select name="zone" id="zone" required>
+          <option value="">Selecciona una zona</option>
+          {% for zone in zones %}<option value="{{ zone.Zona }}">Zona {{ zone.Zona }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="manager-actions">
+        <button type="button" data-close>Cancelar</button>
+        <button type="submit" class="primary">Asignar zona</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="remove-zone" aria-labelledby="remove-title" aria-describedby="remove-note">
+    <div class="manager-bar">
+      <h2 id="remove-title">Quitar asignación</h2>
+      <button type="button" data-close aria-label="Cerrar">×</button>
+    </div>
+    <form method="post" action="/zonemanagers/save" class="manager-fields">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="action" value="remove">
+      <input type="hidden" name="user">
+      <input type="hidden" name="zone">
+      <div id="remove-note">¿Quieres quitar a <strong id="remove-person"></strong> de la zona <strong id="remove-number"></strong>?</div>
+      <div class="manager-actions">
+        <button type="button" data-close autofocus>Cancelar</button>
+        <button type="submit" class="danger">Quitar asignación</button>
+      </div>
+    </form>
+  </dialog>
 {% endblock %}

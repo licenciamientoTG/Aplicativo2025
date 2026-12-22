@@ -14,88 +14,9 @@
   </div>
 {% endmacro %}
 
+{% block mycss %}<link href="{{ css_v('asignaciones_personal.css') }}" rel="stylesheet">{% endblock %}
 {% block content %}
 {% import _self as ui %}
-<style>
-.managers {
-  --ink:#172f4c; --muted:#50647e; --line:#dde5ef; --blue:#175bc2;
-  color:var(--ink); display:grid; gap:18px; grid-template-columns:minmax(0,1fr); column-gap:18px;
-  container-type:inline-size; align-items:start; font-size:14px;
-}
-.managers [hidden] { display:none!important }
-.managers :is(button,a,summary) { cursor:pointer; color:var(--blue); font-weight:600; text-decoration:none }
-.managers :is(button,.manager-link) {
-  display:inline-flex; align-items:center; justify-content:center; gap:7px; padding:9px 13px;
-  background:white; border:1px solid #cad6e6; border-radius:8px; min-height:40px;
-}
-.managers :is(button,a):hover { background:#eef5ff }
-.managers :is(button,a,input,select,summary):focus-visible { outline:3px solid #4282da; outline-offset:2px }
-.managers .primary { background:var(--blue); color:white; border-color:transparent }
-.managers .danger { background:#b42335; color:white; border-color:transparent }
-.managers :is(.primary,.danger):hover { filter:brightness(.9) }
-.managers :is(.manager-panel,dialog) { background:white; border:1px solid var(--line); border-radius:14px; box-shadow:0 3px 12px #14375808; overflow-wrap:anywhere }
-.managers h2 { font-size:18px; font-weight:700; color:var(--ink); margin:0 }
-.managers small { display:block; color:var(--muted); font-size:13px; margin-top:3px }
-.managers :is(.manager-bar,.manager-tools,.manager-actions,.manager-choice) { display:flex; flex-wrap:wrap; align-items:center; gap:10px }
-.managers .manager-bar { justify-content:space-between; padding:18px 20px }
-.managers .manager-tools { padding:0 20px 16px; justify-content:space-between }
-.managers :is(nav,.manager-choice) { display:flex; background:#edf2f8; padding:4px; border-radius:10px; gap:4px }
-.managers :is(nav a,.manager-choice button) { border:0; background:transparent; padding:8px 15px; border-radius:7px; color:var(--muted); text-align:center; flex:1 }
-.managers nav a { white-space:nowrap }
-.managers button:disabled { cursor:not-allowed; opacity:.6 }
-.managers :is([aria-current],button[aria-pressed=true]) { background:white; color:var(--blue); box-shadow:0 1px 4px #18375421 }
-.managers :is(input,select):not([type=hidden]) { background-color:white; border:1px solid #afbed0; border-radius:8px; color:var(--ink); width:100%; min-width:0; min-height:43px; padding:8px 10px; font-size:14px }
-.managers label { display:block; font-weight:600; margin:0 0 5px }
-.managers .manager-search { position:relative; width:min(100%,360px); margin:0 }
-.managers .manager-search svg { position:absolute; top:13px; left:12px; color:var(--muted) }
-.managers .manager-search input[type=search] { padding-left:38px; font-weight:400 }
-.managers .manager-row { display:grid; grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) auto; align-items:center; gap:16px; padding:14px 20px; border-top:1px solid var(--line) }
-.managers .manager-row:hover { background:#f8fbff }
-.managers .manager-person { display:flex; align-items:center; gap:12px }
-.managers .manager-avatar { flex:none; width:38px; height:38px; display:grid; place-items:center; background:#e9f2ff; color:#1756a9; border-radius:50%; font-weight:700; font-size:16px }
-.managers .manager-station { display:flex; gap:7px; align-items:center }
-.managers svg { width:18px; height:18px; flex:none; vertical-align:middle }
-.managers .manager-actions { justify-content:flex-end; gap:6px }
-.managers .manager-actions .quiet { border-color:transparent; padding:8px; background:transparent }
-.managers .manager-actions .quiet:hover { background:#ebf3ff }
-.managers .manager-actions .remove { color:#b42335 }
-.managers .manager-actions .remove:hover { background:#fff1f2 }
-.managers .manager-empty { padding:28px 18px; text-align:center; color:var(--muted); border-top:1px solid var(--line) }
-.managers summary { padding:20px; color:var(--ink); font-size:16px }
-.managers summary svg { margin:0 6px; color:var(--blue) }
-.managers .manager-fields { padding:0 20px 20px; display:grid; gap:15px; grid-template-columns:minmax(0,1fr) }
-.managers .manager-entry { border-top:1px solid var(--line); padding:14px 0 }
-.managers .manager-entry strong { display:block; margin-bottom:4px }
-.managers dialog { color:var(--ink); padding:0; width:min(520px,94vw); max-height:90dvh; box-shadow:0 20px 60px #12284640 }
-.managers dialog::backdrop { background:#0b203b91 }
-.managers dialog .manager-bar button { font-size:23px; line-height:1; padding:6px; width:40px; border:0; color:var(--muted) }
-.managers dialog form { display:grid; gap:16px; grid-template-columns:minmax(0,1fr) }
-.managers dialog .manager-actions { border-top:1px solid var(--line); padding-top:16px }
-.managers #manager-add { width:min(620px,94vw) }
-.managers .manager-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px }
-.managers .manager-note { background:#f1f6fd; border-radius:8px; padding:14px }
-@container (min-width:1091px) { .managers .manager-query { grid-column:2; width:325px } }
-@container (max-width:1090px) {
-  .managers .manager-query { grid-row:1 }
-  .managers .manager-query form { grid-template-columns:minmax(0,1fr) minmax(160px, .65fr) auto; align-items:end }
-}
-@container (max-width:760px) {
-  .managers .manager-row { grid-template-columns:minmax(0,1fr); gap:10px }
-  .managers .manager-station { margin-left:50px }
-  .managers .manager-row .manager-actions { justify-content:flex-start }
-  .managers .manager-row .remove { margin-left:auto }
-}
-@container (max-width:590px) {
-  .managers .manager-query form { grid-template-columns:minmax(0,1fr) }
-  .managers :is(.manager-tools nav,.manager-search,.manager-add-button) { width:100% }
-  .managers :is(.manager-bar,.manager-tools,.manager-row,.manager-fields,summary) { padding-inline:14px }
-  .managers .manager-row :is(button,.manager-link) { padding-inline:6px; font-size:13px }
-}
-@media(max-width:575px) {
-  .managers .manager-grid { grid-template-columns:minmax(0,1fr) }
-  .managers :is(input,select):not([type=hidden]) { font-size:16px }
-}
-</style>
 {% set changeLabel = inactive ? 'Reactivar' : 'Cambiar estación' %}
 {% set currentUrl = '/stationmanagers/index' ~ (inactive ? '?status=inactive' : '') %}
 {% if message %}<div class="alert alert-info p-3" role="status">{{ message }}</div>{% endif %}

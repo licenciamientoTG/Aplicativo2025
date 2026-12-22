@@ -1,0 +1,37 @@
+{% extends "views/layouts/base.html" %}
+{% block mycss %}<link href="{{ css_v('asignaciones_personal.css') }}" rel="stylesheet">{% endblock %}
+{% block myjs %}<script src="{{ js_v('asignaciones_personal.js') }}"></script>{% endblock %}
+
+{% macro person(user) %}
+  <div class="manager-person">
+    <span class="manager-avatar" aria-hidden="true">{{ user.Nombre|trim|first|upper }}</span>
+    <div><strong>{{ user.Nombre }}</strong><small>{{ user.Usuario }}</small></div>
+  </div>
+{% endmacro %}
+
+{% block content %}
+{% if message|default('') %}<div class="alert alert-info p-3" role="status">{{ message }}</div>{% endif %}
+<div class="managers" id="personnel-directory">
+  <section class="manager-panel" aria-labelledby="directory-title">
+    <div class="manager-bar">
+      <div>
+        <h2 id="directory-title">Directorio</h2>
+        <small role="status" id="directory-count">{% block count %}{% endblock %}</small>
+      </div>
+      {% block actions %}{% endblock %}
+    </div>
+    <div class="manager-tools">
+      {% block filters %}{% endblock %}
+      <label class="manager-search">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+        <input type="search" id="directory-search" placeholder="Buscar nombre o usuario" aria-label="Buscar nombre o usuario">
+      </label>
+    </div>
+    {% block entries %}{% endblock %}
+    <div class="manager-empty" id="directory-empty" hidden>
+      No se encontraron coincidencias. <button type="button" id="directory-clear">Limpiar filtros</button>
+    </div>
+  </section>
+  {% block dialogs %}{% endblock %}
+</div>
+{% endblock %}

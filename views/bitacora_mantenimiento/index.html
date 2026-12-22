@@ -1,18 +1,103 @@
 {% extends "views/layouts/base.html" %}
 {% block title %}Bitácora de mantenimiento{% endblock %}
 {% block menutitle %}Bitácora de mantenimiento{% endblock %}
-{% block mycss %}<style>
-.bm-panel{background:#fff;border:1px solid #ddd;border-radius:8px;padding:1.25rem;margin-bottom:1rem}.bm-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:1rem}.bm-panel label{display:block;font-weight:600}.bm-panel button{margin-top:1rem}.bm-table{overflow-x:auto}.bm-print{display:none}.bm-weekend{color:#b00020}.bm-calendar{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;max-width:480px}.bm-calendar button{margin:0;min-height:38px}.bm-calendar button:disabled{background:#ffe1e1;color:#9b1c1c;opacity:1}.bm-day-selected{outline:3px solid #165aa7}@page{size:14in 8.5in;margin:10mm}@media print{body *:not(:has(#bm-print)):not(#bm-print):not(#bm-print *){display:none!important}html,body,.wrapper,.main,main,.container-fluid,#bm{background:#fff!important;box-shadow:none!important;margin:0!important;padding:0!important;width:auto!important;max-width:none!important;min-height:0!important;height:auto!important;max-height:none!important;overflow:visible!important;display:block!important}.bm-print{display:block;position:static;width:100%}.bm-page{break-after:page}.bm-page:last-child{break-after:auto}.bm-appendix{break-before:page;overflow-wrap:anywhere;white-space:pre-wrap}.bm-appendix h3{break-after:avoid}.bm-print table{border-collapse:collapse;width:100%;table-layout:fixed}.bm-print th,.bm-print td{border:1px solid #000;padding:1mm;overflow-wrap:anywhere;font-size:7pt;line-height:1.05}.bm-print tbody tr{height:8mm}.bm-print tbody td{height:8mm}.bm-print-header{display:flex;align-items:center;justify-content:space-between;height:13mm;gap:4mm}.bm-print-header img{width:32mm;max-height:12mm;object-fit:contain}.bm-print-header h2{font-size:12pt;margin:0;text-align:center}.bm-print-header span{font-size:8pt}.bm-page p{font-size:8pt;margin:1mm 0}.bm-page .bm-print-system{text-align:center;font-size:7pt;font-weight:bold}.bm-print-footer{font-size:6pt;text-align:center;margin-top:3mm}.bm-appendix{font-size:10pt}}
-#bm{--ink:#142b47;--line:#d9e4ef;max-width:1400px;margin:auto;color:var(--ink)}
-.bm-intro{padding:1.75rem 2rem;margin-bottom:1.25rem;border-radius:16px;background:linear-gradient(120deg,#102d53,#155789);color:white}.bm-intro span{display:block;font-size:.75rem;letter-spacing:.12em;text-transform:uppercase;font-weight:700;color:#b7e6f5}.bm-intro h2{color:#fff;font-size:clamp(1.7rem,2.5vw,2.4rem);margin:.35rem 0}.bm-intro p{margin:0;color:#e5f4fb;max-width:65ch}
-#bm .bm-panel{border:1px solid var(--line);border-radius:16px;padding:clamp(1rem,2vw,1.75rem);margin-bottom:1.25rem;box-shadow:0 8px 28px rgba(22,54,86,.06)}#bm .bm-panel h2{font-size:1.22rem;font-weight:700;margin:0 0 .65rem;color:var(--ink)}#bm .bm-panel p{color:#486177;line-height:1.5}#bm .bm-panel label{font-size:.875rem;color:#344e66;margin:1rem 0 .4rem}#bm .form-control{min-height:44px;border:1px solid #b9cad9;border-radius:8px;color:var(--ink);background-color:white}#bm textarea.form-control{min-height:100px}#bm .form-control:focus-visible,#bm button:focus-visible,.bm-table:focus-visible{outline:3px solid #1269ae;outline-offset:2px}#bm .btn{min-height:44px;border-radius:8px;font-weight:600;padding:.55rem 1rem}#bm .btn-primary{background:#145e9b;border-color:#145e9b}#bm .btn-primary:hover{background:#104777;border-color:#104777}#bm .bm-calendar{margin:.75rem 0;gap:5px}#bm .bm-calendar button{border-radius:7px;min-height:42px}#bm .bm-calendar button:disabled{background:#fff0f0;color:#8c2424}#bm .bm-day-selected{outline:3px solid #1269ae;outline-offset:1px}#bm-status:empty{display:none}#bm-status:not(:empty){margin:.75rem 0 0;padding:.7rem 1rem;background:#edf6fc;border-radius:8px}#bm .bm-table{margin-top:1rem;border:1px solid var(--line);border-radius:10px;max-width:100%}#bm .table{margin:0;min-width:560px}#bm .table th{background:#f0f5fa;color:#425c75;font-size:.75rem;letter-spacing:.04em;text-transform:uppercase;white-space:nowrap}#bm .table th,#bm .table td{padding:.85rem 1rem;vertical-align:middle;border-color:#e5edf4}#bm .table tbody tr:hover{background:#f7fafd}@media(max-width:600px){.bm-intro{padding:1.4rem}#bm .bm-grid{grid-template-columns:minmax(0,1fr)}#bm .bm-panel{border-radius:12px}#bm .bm-calendar{max-width:none}}.bm-nav{display:flex;flex-wrap:wrap;gap:.5rem;margin:0 0 1.25rem}.bm-nav a{display:inline-flex;align-items:center;min-height:44px;padding:.55rem 1rem;border:1px solid #cbdbe8;border-radius:9px;background:#fff;color:#174c77;font-weight:600;text-decoration:none}.bm-nav a:hover{background:#edf5fb}.bm-nav a:focus-visible{outline:3px solid #1269ae;outline-offset:2px}.bm-panel[id]{scroll-margin-top:1rem}.bm-station .form-control{max-width:520px}@media print{.bm-nav{display:none}}</style>{% endblock %}
+{% block mycss %}<link href="{{ css_v('bitacora_mantenimiento.css') }}" rel="stylesheet">{% endblock %}
 {% block content %}
 {% set vista_encargado = es_encargado|default(false) or vista_previa_estacion|default(false) %}
 <section id="bm" data-preview="{{ vista_previa_estacion|default(false) ? '1' : '0' }}" data-encargado="{{ vista_encargado ? '1' : '0' }}" data-print-logo="{{ IMAGES }}logos/bitacora_mantenimiento_totalgas.png" data-can-program="{{ puede_programar ? '1' : '0' }}" data-read-only="{{ (solo_consulta or vista_previa_estacion|default(false)) ? '1' : '0' }}" data-csrf="{{ tableros_csrf|default('')|e('html_attr') }}">
-{% if vista_previa_estacion|default(false) %}<a href="/bitacora_mantenimiento">Salir de vista previa</a>{% elseif super_admin|default(false) %}<button type="button" id="bm-preview" class="btn btn-outline-primary">Ver como estación</button><div id="bm-preview-panel" class="bm-panel" hidden><label for="bm-preview-station">Selecciona una estación</label><select id="bm-preview-station" class="form-control"><option value="">Selecciona una estación</option>{% for e in estaciones %}<option value="{{ e.Codigo|e('html_attr') }}">{{ e.Nombre }}</option>{% endfor %}</select><button type="button" id="bm-preview-open" class="btn btn-primary">Abrir vista</button></div>{% endif %}<header class="bm-intro"><span>Mantenimiento</span><h2>Bitácora de mantenimiento</h2><p>Firma actividades y consulta el historial de cada estación.</p></header><nav class="bm-nav" aria-label="Secciones de mantenimiento">{% if puede_programar %}<a href="/bitacora_mantenimiento/programacion">Programación</a>{% endif %}{% if vista_encargado %}<a id="bm-annual-link" href="/bitacora_mantenimiento/anual">Programa anual</a>{% endif %}<a href="#bm-activities-section">Actividades</a>{% if not solo_consulta %}<a href="#bm-manual-section">Captura</a>{% endif %}<a href="#bm-records-section">Bitácora</a></nav><div class="bm-panel bm-station"><h2>Estación</h2><label for="bm-station"{% if vista_encargado %} hidden{% endif %}>Selecciona una estación</label><select id="bm-station" class="form-control"{% if vista_encargado %} hidden{% endif %}><option value="">Selecciona una estación</option>{% for e in estaciones %}<option value="{{ e.Codigo|e('html_attr') }}" data-denominacion="{{ e.Denominacion|default('')|e('html_attr') }}" data-permiso="{{ e.PermisoCRE|default('')|e('html_attr') }}" data-estacion="{{ e.Estacion|default('')|e('html_attr') }}" data-domicilio="{{ e.Domicilio|default('')|e('html_attr') }}" data-ciudad="{{ e.Ciudad|default('')|e('html_attr') }}">{{ e.Nombre }}</option>{% endfor %}</select>{% if vista_encargado %}<p>{% if estaciones|length == 1 %}{{ estaciones[0].Nombre }}{% else %}No hay una única estación asignada; contacta al administrador.{% endif %}</p>{% endif %}<p id="bm-status" role="status" aria-live="polite"></p></div>
-<div class="bm-panel" id="bm-activities-section"><h2>Actividades para firma</h2><p>Consulta las actividades programadas y su estado de firma.</p><div class="bm-table" tabindex="0" role="region" aria-label="Actividades para firma"><table class="table"><thead><tr><th scope="col">Fecha</th><th scope="col">Actividad</th><th scope="col">Firmas</th><th scope="col">Acciones</th></tr></thead><tbody id="bm-programs"></tbody></table></div></div>
-<div class="bm-panel" id="bm-sign-panel" hidden><h2>Firmar actividad</h2><p id="bm-sign-activity"></p><p>Selecciona la fecha real; los fines de semana no están disponibles. Si el trabajo se realiza después del mes programado, se imprimirá la fecha programada.</p><form id="bm-sign"><label for="s-month">Mes de realización</label><input id="s-month" type="month" class="form-control" required><div class="bm-calendar" id="s-calendar" aria-label="Días del mes de realización"></div><label for="s-date">Fecha real</label><input id="s-date" type="date" name="fecha_real" class="form-control" required><label for="s-provider">Proveedor (opcional)</label><input id="s-provider" name="proveedor" class="form-control" maxlength="200"><button class="btn btn-primary">Guardar firma</button> <button type="button" id="s-cancel" class="btn btn-outline-secondary">Cancelar</button></form></div>
-<div class="bm-panel" id="bm-manual-section"{% if solo_consulta or vista_previa_estacion|default(false) %} hidden{% endif %}><h2>Captura manual</h2><form id="bm-manual"><div class="bm-grid"><div><label for="m-activity">Actividad y equipos</label><textarea id="m-activity" name="actividad" maxlength="500" class="form-control" required></textarea></div><div><label for="m-date">Fecha de la actividad</label><input id="m-date" name="fecha_real" type="date" class="form-control" required></div><div><label for="m-provider">Proveedor (opcional)</label><input id="m-provider" name="proveedor" maxlength="200" class="form-control"></div></div><button class="btn btn-primary">Guardar registro</button></form></div>
-<div class="bm-panel" id="bm-records-section"><h2>Consultar bitácora</h2><p>Elige un periodo para revisar los registros de la estación.</p><div class="bm-grid"><div><label for="bm-period">Periodo</label><select id="bm-period" class="form-control"><option value="week">Semanal</option><option value="month" selected>Mensual</option><option value="quarter">Trimestral</option><option value="half">Semestral</option><option value="year">Anual</option><option value="custom">Personalizado</option></select></div><div id="bm-reference-wrap"><label for="bm-reference">Fecha dentro del periodo</label><input id="bm-reference" type="date" class="form-control"></div><div id="bm-from-wrap" hidden><label for="bm-from">Desde</label><input id="bm-from" type="date" class="form-control"></div><div id="bm-to-wrap" hidden><label for="bm-to">Hasta</label><input id="bm-to" type="date" class="form-control"></div></div><p id="bm-range" role="status" aria-live="polite"></p><button type="button" id="bm-print-button" class="btn btn-outline-primary"{% if vista_previa_estacion|default(false) %} disabled title="No se generan folios en la vista previa"{% endif %}>Imprimir</button><div class="bm-table" tabindex="0" role="region" aria-label="Registros de bitácora"><table class="table"><thead><tr><th scope="col">Fecha</th><th scope="col">Actividad</th><th scope="col">Responsable</th></tr></thead><tbody id="bm-records"></tbody></table></div></div><div class="bm-print" id="bm-print"></div></section>
+  <div class="bm-panel">
+    <header class="bm-row bm-bar">
+      <div class="bm-station">
+        <label for="bm-station"{% if vista_encargado %} hidden{% endif %}>Estación</label>
+        <select id="bm-station"{% if vista_encargado %} hidden{% endif %}><option value="">Selecciona una estación</option>{% for e in estaciones %}<option value="{{ e.Codigo|e('html_attr') }}" data-denominacion="{{ e.Denominacion|default('')|e('html_attr') }}" data-permiso="{{ e.PermisoCRE|default('')|e('html_attr') }}" data-estacion="{{ e.Estacion|default('')|e('html_attr') }}" data-domicilio="{{ e.Domicilio|default('')|e('html_attr') }}" data-ciudad="{{ e.Ciudad|default('')|e('html_attr') }}">{{ e.Nombre }}</option>{% endfor %}</select>
+        {% if vista_encargado %}<p>{% if estaciones|length == 1 %}{{ estaciones[0].Nombre }}{% else %}No hay una única estación asignada; contacta al administrador.{% endif %}</p>{% endif %}
+      </div>
+      <nav class="bm-row" aria-label="Mantenimiento">
+        {% if vista_previa_estacion|default(false) %}
+          <a href="/bitacora_mantenimiento">Salir de vista previa</a>
+        {% elseif super_admin|default(false) %}
+          <button type="button" id="bm-preview">Ver como estación</button>
+        {% endif %}
+        {% if puede_programar %}<a href="/bitacora_mantenimiento/programacion">Programación</a>{% endif %}
+        {% if vista_encargado %}<a id="bm-annual-link" href="/bitacora_mantenimiento/anual">Programa anual</a>{% endif %}
+        {% if not solo_consulta and not vista_previa_estacion|default(false) %}
+          <button type="button" class="primary" data-open="bm-manual-section" disabled>+ Captura manual</button>
+        {% endif %}
+      </nav>
+    </header>
+    <p id="bm-status" role="status"></p>
+    <div class="bm-row bm-tools">
+      <div class="bm-choice" role="group" aria-label="Vista">
+        <button type="button" aria-controls="bm-activities-section" aria-pressed="true">Por firmar <span id="bm-count"></span></button>
+        <button type="button" aria-controls="bm-records-section" aria-pressed="false">Bitácora</button>
+      </div>
+      <input type="search" id="bm-search" placeholder="Buscar actividad" aria-label="Buscar actividad">
+    </div>
+    <div id="bm-activities-section">
+      <table aria-label="Actividades para firma">
+        <thead><tr><th scope="col">Fecha</th><th scope="col">Actividad</th><th scope="col">Firmas</th><th scope="col">Acción</th></tr></thead>
+        <tbody id="bm-programs"></tbody>
+      </table>
+    </div>
+    <div id="bm-records-section" hidden>
+      <div class="bm-row bm-filters">
+        <div><label for="bm-period">Periodo</label><select id="bm-period"><option value="week">Semanal</option><option value="month" selected>Mensual</option><option value="quarter">Trimestral</option><option value="half">Semestral</option><option value="year">Anual</option><option value="custom">Personalizado</option></select></div>
+        <div id="bm-reference-wrap"><label for="bm-reference">Fecha dentro del periodo</label><input id="bm-reference" type="date"></div>
+        <div id="bm-from-wrap" hidden><label for="bm-from">Desde</label><input id="bm-from" type="date"></div>
+        <div id="bm-to-wrap" hidden><label for="bm-to">Hasta</label><input id="bm-to" type="date"></div>
+        <button type="button" id="bm-print-button"{% if vista_previa_estacion|default(false) %} disabled title="No se generan folios en la vista previa"{% endif %}>Imprimir</button>
+      </div>
+      <p id="bm-range" role="status"></p>
+      <table aria-label="Registros de bitácora">
+        <thead><tr><th scope="col">Fecha</th><th scope="col">Actividad</th><th scope="col">Responsable</th></tr></thead>
+        <tbody id="bm-records"></tbody>
+      </table>
+    </div>
+  </div>
+  {% if super_admin|default(false) and not vista_previa_estacion|default(false) %}
+  <dialog id="bm-preview-panel" aria-labelledby="bm-preview-panel-title">
+    <header class="bm-row"><h2 id="bm-preview-panel-title">Ver como estación</h2><button type="button" data-close aria-label="Cerrar">×</button></header>
+    <label for="bm-preview-station">Selecciona una estación</label><select id="bm-preview-station"><option value="">Selecciona una estación</option>{% for e in estaciones %}<option value="{{ e.Codigo|e('html_attr') }}">{{ e.Nombre }}</option>{% endfor %}</select><button type="button" id="bm-preview-open" class="primary">Abrir vista</button>
+  </dialog>
+  {% endif %}
+  {% if not solo_consulta and not vista_previa_estacion|default(false) %}
+  <dialog id="bm-manual-section" aria-labelledby="bm-manual-section-title">
+    <header class="bm-row"><h2 id="bm-manual-section-title">Captura manual</h2><button type="button" data-close aria-label="Cerrar">×</button></header>
+    <strong class="bm-context"></strong>
+    <form id="bm-manual">
+      <div class="bm-grid">
+        <div>
+          <label for="m-activity">Actividad y equipos</label><textarea id="m-activity" name="actividad" maxlength="500" required></textarea></div>
+        <div>
+          <label for="m-date">Fecha de la actividad</label><input id="m-date" name="fecha_real" type="date" required></div>
+        <div>
+          <label for="m-provider">Proveedor (opcional)</label><input id="m-provider" name="proveedor" maxlength="200"></div>
+      </div>
+      <p role="alert"></p>
+      <footer class="bm-row">
+        <button type="button" data-close>Cancelar</button>
+        <button type="submit" class="primary">Guardar registro</button>
+      </footer>
+    </form>
+  </dialog>
+  <dialog id="bm-sign-panel" aria-labelledby="bm-sign-panel-title">
+    <header class="bm-row"><h2 id="bm-sign-panel-title">Firmar actividad</h2><button type="button" data-close aria-label="Cerrar">×</button></header>
+    <strong class="bm-context"></strong>
+    <p id="bm-sign-activity"></p><p>Elige un día de lunes a viernes. Si la actividad se realizó después del mes previsto, se imprimirá la fecha programada.</p>
+    <form id="bm-sign">
+      <label for="s-month">Mes de realización</label><input id="s-month" type="month" required>
+      <div class="bm-calendar" id="s-calendar" aria-label="Días del mes de realización"></div>
+      <label for="s-date">Fecha real</label><input id="s-date" type="date" name="fecha_real" required>
+      <label for="s-provider">Proveedor (opcional)</label><input id="s-provider" name="proveedor" maxlength="200">
+      <p role="alert"></p>
+      <footer class="bm-row">
+        <button type="button" data-close id="s-cancel">Cancelar</button>
+        <button type="submit" class="primary">Guardar firma</button>
+      </footer>
+    </form>
+  </dialog>
+  {% endif %}
+  <div class="bm-print" id="bm-print"></div>
+</section>
 {% endblock %}
 {% block myjs %}<script src="{{ js_v('bitacora_mantenimiento.js') }}"></script>{% endblock %}
