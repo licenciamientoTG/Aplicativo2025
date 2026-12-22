@@ -65,6 +65,22 @@ class bitacora_mantenimiento
         }
         echo $this->twig->render('views/bitacora_mantenimiento/index.html',compact('estaciones','puede_programar','solo_consulta','es_encargado','super_admin','vista_previa_estacion'));
     }
+    public function anual(): void {
+        $superAdmin=$this->uid()>0 && $this->model->esSuperAdmin($this->uid());
+        $global=$superAdmin || $this->puedeProgramar() || $this->permiso('ejecutar');
+        $estaciones=$this->model->estaciones($this->uid(),$global);
+        if (!$this->uid() || (!$global && !$estaciones)) { http_response_code(403); echo 'Sin permiso para consultar el programa anual.'; return; }
+        $es_encargado=!$global;
+        $vista_previa_estacion=false;
+        if ($superAdmin && isset($_GET['vista_estacion'])) {
+            $codigo=filter_var($_GET['vista_estacion'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            $estaciones=array_values(array_filter($estaciones,static fn($e)=>$codigo && (int)$e['Codigo']===$codigo));
+            if (count($estaciones)!==1) { http_response_code(400); echo 'Estación inválida.'; return; }
+            $es_encargado=true;
+            $vista_previa_estacion=true;
+        }
+        echo $this->twig->render('views/bitacora_mantenimiento/anual.html',compact('estaciones','es_encargado','vista_previa_estacion'));
+    }
     public function programacion(): void {
         $puede_programar=$this->puedeProgramar();
         if (!$puede_programar) { http_response_code(403); echo 'Sin permiso para programar actividades.'; return; }
