@@ -124,7 +124,7 @@
 	function setEmpty(icon, title, text) {
 		const $empty = $("#fp-h-empty");
 		$empty.find("i").attr("class", `fa-solid ${icon} d-block`);
-		$empty.find("h6").text(title);
+		$empty.find("h2").text(title);
 		$empty.find("p").text(text);
 	}
 

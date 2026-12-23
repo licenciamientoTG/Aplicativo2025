@@ -36,8 +36,20 @@ class PreciosModel extends Model{
     public $porcom;
     public $fchsyn;
 
-    function capture_prices($codprd, $fch, $hour, $pre, $iva, $codgas, $ieps) {
-        if (in_array($codgas, [33, 34, 35, 36, 37, 38])) { // Travel, Picachos, Ventanas, San Rafael, Puertecito
+    /**
+     * Guarda un precio en la central (SG12) y luego en la estación.
+     * No lanza excepción: devuelve qué escritura se logró, para que una
+     * estación con falla no detenga a las demás. Si falla la central, no se
+     * intenta la estación.
+     *
+     * @return array{SG12: bool, station: bool}
+     */
+    function capture_prices($codprd, $fch, $hour, $pre, $iva, $codgas, $ieps) : array {
+        if (empty($this->databases[$codgas])) {
+            return ['SG12' => false, 'station' => false];
+        }
+
+        if (in_array($codgas, [33, 34, 35, 36, 37, 38, 39])) { // Travel, Picachos, Ventanas, San Rafael, Puertecito, Jesús María, Gabriela Mistral
             if ($codprd == 179) {
                 $codprd = 192;
             } elseif ($codprd == 180) {
@@ -55,7 +67,11 @@ class PreciosModel extends Model{
         $params_SG12 = [$codprd, $codgas, $fch, $hour, $pre, $iva, $ieps, $ieps, $_SESSION['tg_user']['Id']];
 
         // Execute the first query
-        $result_SG12 = $this->sql->insert($query_SG12, $params_SG12);
+        try {
+            $this->sql->insert($query_SG12, $params_SG12);
+        } catch (Exception $e) {
+            return ['SG12' => false, 'station' => false];
+        }
 
         // Query for specific station database
         $query_station = "
@@ -67,10 +83,13 @@ class PreciosModel extends Model{
         $params_station = [$codprd, $codgas, $fch, $hour, $pre, $iva, $ieps, $ieps, $_SESSION['tg_user']['Id']];
 
         // Execute the second query
-        $result_station = $this->sql->insert($query_station, $params_station);
+        try {
+            $this->sql->insert($query_station, $params_station);
+        } catch (Exception $e) {
+            return ['SG12' => true, 'station' => false];
+        }
 
-        // Return the results of both queries
-        return ['SG12' => $result_SG12, 'station' => $result_station];
+        return ['SG12' => true, 'station' => true];
     }
 
     function delete_price($codprd, $codgas, $fch, $hra) {
@@ -174,10 +193,10 @@ class PreciosModel extends Model{
     /**
      * Estaciones para el histórico. No sondea el puerto 1433 (a diferencia de
      * get_active_station_TG) porque el histórico vive en SG12 y una estación
-     * fuera de línea también debe poder consultarse.
+     * fuera de línea también debe poder consultarse. Sin COLOSIO (199): no tiene ControlGas.
      */
     function get_history_stations() : array {
-        $query = "SELECT Codigo, Nombre FROM [TG].[dbo].[Estaciones] WHERE activa = 1 AND Codigo > 0 ORDER BY Nombre;";
+        $query = "SELECT Codigo, Nombre FROM [TG].[dbo].[Estaciones] WHERE activa = 1 AND Codigo > 0 AND Codigo <> 199 ORDER BY Nombre;";
         return $this->sql->select($query, []) ?: [];
     }
 
