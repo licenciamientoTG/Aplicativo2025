@@ -193,10 +193,10 @@ class PreciosModel extends Model{
     /**
      * Estaciones para el histórico. No sondea el puerto 1433 (a diferencia de
      * get_active_station_TG) porque el histórico vive en SG12 y una estación
-     * fuera de línea también debe poder consultarse.
+     * fuera de línea también debe poder consultarse. Sin COLOSIO (199): no tiene ControlGas.
      */
     function get_history_stations() : array {
-        $query = "SELECT Codigo, Nombre FROM [TG].[dbo].[Estaciones] WHERE activa = 1 AND Codigo > 0 ORDER BY Nombre;";
+        $query = "SELECT Codigo, Nombre FROM [TG].[dbo].[Estaciones] WHERE activa = 1 AND Codigo > 0 AND Codigo <> 199 ORDER BY Nombre;";
         return $this->sql->select($query, []) ?: [];
     }
 

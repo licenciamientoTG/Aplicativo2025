@@ -113,9 +113,9 @@ class GasolinerasModel extends Model{
         return ($this->sql->executeStoredProcedure('[TG].[dbo].[sp_obtener_inventarios_por_turno]', [$from, $until, $codgas, $product])) ?: false ;
     }
 
-    /** Estaciones activas de TG con 'online' = su SQL Server responde en el puerto 1433. */
+    /** Estaciones activas de TG con 'online' = su SQL Server responde en el puerto 1433. Sin COLOSIO (199): no tiene ControlGas. */
     public function get_stations_with_status_TG() : array {
-        $query = 'SELECT Codigo, Nombre, Estacion, iva, Servidor, BaseDatos, PermisoCRE FROM [TG].[dbo].[Estaciones] WHERE activa = 1 AND Codigo > 0;';
+        $query = 'SELECT Codigo, Nombre, Estacion, iva, Servidor, BaseDatos, PermisoCRE FROM [TG].[dbo].[Estaciones] WHERE activa = 1 AND Codigo > 0 AND Codigo <> 199;';
         $stations = $this->sql->select($query) ?: [];
         foreach ($stations as &$station) {
             $station['online'] = $this->is_station_online($station['Servidor']);
@@ -126,7 +126,7 @@ class GasolinerasModel extends Model{
 
     /** Servidor de cada estación activa, sin probar la conexión. */
     public function get_station_servers_TG() : array {
-        return $this->sql->select('SELECT Codigo, Servidor FROM [TG].[dbo].[Estaciones] WHERE activa = 1 AND Codigo > 0;') ?: [];
+        return $this->sql->select('SELECT Codigo, Servidor FROM [TG].[dbo].[Estaciones] WHERE activa = 1 AND Codigo > 0 AND Codigo <> 199;') ?: [];
     }
 
     public function is_station_online($server) : bool {
