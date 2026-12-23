@@ -113,19 +113,31 @@ class GasolinerasModel extends Model{
         return ($this->sql->executeStoredProcedure('[TG].[dbo].[sp_obtener_inventarios_por_turno]', [$from, $until, $codgas, $product])) ?: false ;
     }
 
-    public function get_active_station_TG() : array|false {
+    /** Estaciones activas de TG con 'online' = su SQL Server responde en el puerto 1433. */
+    public function get_stations_with_status_TG() : array {
         $query = 'SELECT Codigo, Nombre, Estacion, iva, Servidor, BaseDatos, PermisoCRE FROM [TG].[dbo].[Estaciones] WHERE activa = 1 AND Codigo > 0;';
-        $rs = $this->sql->select($query);
-        $actives = [];
-        if ($rs) {
-            foreach ($rs as $key => $value) {
-                // Vamos a revisar si el puertp 1433 esta abierto
-                if (@fsockopen($value['Servidor'], 1433, $errno, $errstr, 1)) {
-                    $actives[] = $value;
-                }
-            }
+        $stations = $this->sql->select($query) ?: [];
+        foreach ($stations as &$station) {
+            $station['online'] = $this->is_station_online($station['Servidor']);
         }
-        return ($actives) ?: false ;
+        unset($station);
+        return $stations;
+    }
+
+    /** Servidor de cada estación activa, sin probar la conexión. */
+    public function get_station_servers_TG() : array {
+        return $this->sql->select('SELECT Codigo, Servidor FROM [TG].[dbo].[Estaciones] WHERE activa = 1 AND Codigo > 0;') ?: [];
+    }
+
+    public function is_station_online($server) : bool {
+        $socket = @fsockopen($server, 1433, $errno, $errstr, 1);
+        if (!$socket) return false;
+        fclose($socket);
+        return true;
+    }
+
+    public function get_active_station_TG() : array|false {
+        return array_values(array_filter($this->get_stations_with_status_TG(), fn($station) => $station['online'])) ?: false;
     }
 
     /**

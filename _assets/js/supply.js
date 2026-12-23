@@ -87,144 +87,140 @@ $(document).ready(function () {
 	$("#inventory_mov_table").waitMe("hide");
 	});
 
-	$("#ieps_value").text();
-	$("#product").on(
-	"changed.bs.select",
-	function (e, clickedIndex, isSelected, previousValue) {
-		var selectedValue = $(this).val();
-		$.getJSON("/supply/get_ieps/" + selectedValue, function (json) {
-		// Vamos a actualizar el contenido de la eqtiqueta <small> con el valor del IEPS
+	// IEPS del combustible elegido, también al entrar a la página
+	function show_ieps() {
+		if (!$("#ieps_value").length) return;
+		$.getJSON("/supply/get_ieps/" + $("#product").val(), function (json) {
 		$("#ieps_value").text("IEPS: " + json.abr);
 		});
-	},
-	);
+	}
+	$("#product").on("changed.bs.select", show_ieps);
+	show_ieps();
 	let movimientoActual = {};
 	let facturaProveedorSeleccionada = null;
 	let facturaPetrotalSeleccionada = null;
 
+	const esc = (s) => $("<i>").text(s ?? "").html();
+	const NO_PRICE = '<span class="fp-flat">N/A</span>';
+	const when = (p) => `<div class="fp-when">${p.fecha} ${p.hora}</div>`;
+
+	// Columnas anterior / actual / diferencia de un combustible
+	function price_columns(family, label) {
+		const diff = (r) => r[family].actual && r[family].anterior ? Math.round((r[family].actual.pre - r[family].anterior.pre) * 100) / 100 : null;
+		return [
+		{
+			data: null,
+			searchable: false,
+			className: "text-center fp-num fp-group",
+			render: (d, t, r) => {
+			const p = r[family].anterior;
+			if (t === "sort" || t === "type") return p ? p.pre : -1;
+			return p ? `$${p.pre.toFixed(2)}${when(p)}` : NO_PRICE;
+			},
+		},
+		{
+			data: null,
+			searchable: false,
+			className: "text-center fp-num",
+			render: (d, t, r) => {
+			const p = r[family].actual;
+			if (t === "sort" || t === "type") return p ? p.pre : -1;
+			if (!p) return NO_PRICE;
+			return `<div class="dropdown">
+						<button type="button" class="btn btn-sm fp-price-btn" data-family="${family}" data-bs-toggle="dropdown" data-bs-popper-config='{"strategy":"fixed"}' aria-expanded="false"
+							aria-label="$${p.pre.toFixed(2)}. Editar o eliminar ${label} en ${esc(r.ESTACION)}">$${p.pre.toFixed(2)}<i class="fa-solid fa-pen ms-1" aria-hidden="true"></i></button>
+						<div class="dropdown-menu">
+							<button type="button" class="dropdown-item fp-price-edit"><i class="fa-solid fa-pen me-2" aria-hidden="true"></i>Editar precio</button>
+							<button type="button" class="dropdown-item text-danger fp-price-delete"><i class="fa-solid fa-trash me-2" aria-hidden="true"></i>Eliminar precio</button>
+						</div>
+					</div>${when(p)}`;
+			},
+		},
+		{
+			data: null,
+			searchable: false,
+			className: "text-center fp-num",
+			render: (d, t, r) => {
+			const value = diff(r);
+			if (t === "sort" || t === "type") return value ?? -999;
+			if (value === null) return NO_PRICE;
+			if (!value) return '<span class="fp-flat">0.00</span>';
+			const up = value > 0;
+			return `<span class="${up ? "fp-up" : "fp-down"}"><i class="fa-solid fa-arrow-${up ? "up" : "down"} me-1" aria-hidden="true"></i>${up ? "+" : ""}${value.toFixed(2)}</span>`;
+			},
+		},
+		];
+	}
+
 	let datatable_product_prices = $("#datatable_product_prices").DataTable({
-	colReorder: true,
 	order: [0, "asc"],
-	dom: '<"top"Bf>rt<"bottom"lip>',
+	dom: '<"d-none"B>rt<"bottom"lip>',
 	pageLength: 100,
 	buttons: [
 		{
 		extend: "excel",
-		className: "d-none",
 		// Título del archivo de exportación
 		title: "Precios de Combustibles",
+		// Solo el texto visible de la celda, sin las opciones del menú
+		exportOptions: {
+			format: {
+			body: (html) => {
+				const $cell = $("<div>").html(html);
+				$cell.find(".dropdown-menu").remove();
+				$cell.find("div").prepend(" ");
+				return $cell.text().replace(/\s+/g, " ").trim();
+			},
+			},
+		},
 		},
 	],
 	ajax: {
 		url: "/supply/datatable_product_prices",
 		type: "POST",
 		error: function () {
-		$("#datatable_product_prices").waitMe("hide");
-		alertify.myAlert(
-			`<div class="container text-center text-danger">
-						<h4 class="mt-2 text-danger">¡Error!</h4>
-					</div>
-					<div class="text-dark">
-						<p class="text-center">No existen registros con los parametros dados. Intentelo nuevamente.</p>
-					</div>`,
-		);
+		$("#fp-table-error").removeClass("d-none");
 		},
 		beforeSend: function () {
-		$(".table-responsive").addClass("loading");
+		$("#fp-table-error").addClass("d-none");
+		$("#cont").addClass("loading");
+		},
+		complete: function () {
+		$("#cont").removeClass("loading");
 		},
 	},
 	deferRender: true,
 	columns: [
-		{ data: "CODEST" },
-		{ data: "ESTACION" },
-		{ data: "PRECIOANTERIORMAXIMA" },
-		{ data: "PRECIONUEVOMAXIMA" },
-		{ data: "DIFERENCIAMAXIMA" },
-		{ data: "PRECIOANTERIORSUPER" },
-		{ data: "PRECIONUEVOSUPER" },
-		{ data: "DIFERENCIASUPER" },
-		{ data: "PRECIOANTERIORDIESEL" },
-		{ data: "PRECIONUEVODIESEL" },
-		{ data: "DIFERENCIADIESEL" },
+		{ data: "CODEST", render: (d, t) => (t === "display" ? esc(d) : d) },
+		{ data: "ESTACION", render: (d, t, r) => (t === "display" ? `${esc(d)}<div class="fp-when">${esc(r.permiso)}</div>` : `${d} ${r.permiso ?? ""}`) },
+		...price_columns("regular", "T-Máxima Regular"),
+		...price_columns("premium", "T-Super Premium"),
+		...price_columns("diesel", "Diesel"),
 	],
 	rowId: "CODEST",
-	createdRow: function (row, data, dataIndex) {
-		// Vamos a agregar la clase .bg-success a las celdas de la columna 2,3 y 4
-		// que tengan un valor mayor a 100
-		$("td", row).eq(2).addClass("bg-success text-white text-center");
-		$("td", row).eq(3).addClass("bg-success text-white text-center");
-		$("td", row).eq(4).addClass("bg-success text-white text-center");
-
-		$("td", row).eq(5).addClass("bg-primary text-white text-center");
-		$("td", row).eq(6).addClass("bg-primary text-white text-center");
-		$("td", row).eq(7).addClass("bg-primary text-white text-center");
-
-		// Vamos a agregar la clase .bg-warning a las celdas de la columna 5,6 y 7 si el contenido de la celda es 'N/A'
-		if ($("td", row).eq(6).text() === "N/A") {
-		$("td", row).eq(5).addClass("bg-black");
-		$("td", row).eq(6).addClass("bg-black");
-		$("td", row).eq(7).addClass("bg-black");
-		}
-
-		$("td", row).eq(8).addClass("table-warning text-center");
-		$("td", row).eq(9).addClass("table-warning text-center");
-		$("td", row).eq(10).addClass("table-warning text-center");
-
-		// Vamos a agregar la clase .bg-warning a las celdas de la columna 5,6 y 7 si el contenido de la celda es 'N/A'
-		if ($("td", row).eq(9).text() === "N/A") {
-		$("td", row).eq(8).addClass("bg-black text-white");
-		$("td", row).eq(9).addClass("bg-black text-white");
-		$("td", row).eq(10).addClass("bg-black text-white");
-		}
-	},
-	initComplete: function () {
-		$(".dt-buttons").addClass("d-none");
-		$(".table-responsive").removeClass("loading");
-	},
 	});
 
-	datatable_product_prices.on("draw", function () {
-	$('[data-toggle="tooltip"]').tooltip();
+	$("#datatable_product_prices").on("click", ".fp-price-edit, .fp-price-delete", function () {
+		const row = datatable_product_prices.row($(this).closest("tr")).data();
+		const product = row[$(this).closest(".dropdown").find(".fp-price-btn").data("family")];
+		const p = product.actual;
+		if ($(this).hasClass("fp-price-edit")) update_price(product.codprd, row.codgas, p.fch, p.hra, p.pre);
+		else delete_price(product.codprd, row.codgas, p.fch, p.hra);
 	});
 
-	// Evento para aplicar los filtros cuando cambien los valores en los inputs de filtrado
-	$("#filtro-datatable_product_prices input").on(
-	"keyup change clear",
-	function () {
-		datatable_product_prices
-		.column(0)
-		.search($("#CODEST").val().trim())
-		.column(1)
-		.search($("#ESTACION").val().trim())
-		.column(2)
-		.search($("#PRECIOANTERIORMAXIMA").val().trim())
-		.column(3)
-		.search($("#PRECIONUEVOMAXIMA").val().trim())
-		.column(4)
-		.search($("#DIFERENCIAMAXIMA").val().trim())
-		.column(5)
-		.search($("#PRECIOANTERIORSUPER").val().trim())
-		.column(6)
-		.search($("#PRECIONUEVOSUPER").val().trim())
-		.column(7)
-		.search($("#DIFERENCIASUPER").val().trim())
-		.column(8)
-		.search($("#PRECIOANTERIORDIESEL").val().trim())
-		.column(9)
-		.search($("#PRECIONUEVODIESEL").val().trim())
-		.column(10)
-		.search($("#DIFERENCIADIESEL").val().trim())
-		.draw();
-	},
-	);
+	$("#fp-search").on("input", function () {
+		datatable_product_prices.search(this.value.trim()).draw();
+	});
 
 	// Agregar un evento clic de refresh
 	$(".refresh_datatable_product_prices").on("click", function () {
-		datatable_product_prices.clear().draw();
-		datatable_product_prices.ajax.reload();
-		$("#datatable_product_prices").waitMe("hide");
+		reload_product_prices();
 	});
 });
+
+// Recarga la lista de precios actuales conservando filtros, orden y página.
+function reload_product_prices() {
+  $("#datatable_product_prices").DataTable().ajax.reload(null, false);
+}
 
 function update_price(codprd, codgas, fch, hra, pre) {
   alertify.prompt(
@@ -260,22 +256,9 @@ function update_price(codprd, codgas, fch, hra, pre) {
               if (data.status == "Success") {
                 toastr.success(data.message, "¡Éxito!", { timeOut: 3000 });
 
-                // Vamos a actualizar la tabla
-                datatable_product_prices.clear().draw();
-                datatable_product_prices.ajax.reload();
-
-                // Vamos a remover la clase .loading de la tabla
-                toastr.success(
-                  "Por favor, espere mientras la tabla recarga la información",
-                  "¡Éxito!",
-                  { timeOut: 3000 },
-                );
-                // Vamos a esperar 4 segundos y removemos la clase .loading
-                setTimeout(function () {
-                  $(".table-responsive").removeClass("loading");
-                }, 6000);
+                reload_product_prices();
               } else {
-                toastr.error(data.msg, "¡Error!", { timeOut: 3000 });
+                toastr.error(data.message, "¡Error!", { timeOut: 3000 });
               }
             },
             error: function () {

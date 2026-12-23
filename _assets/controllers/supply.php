@@ -334,7 +334,7 @@ class Supply
 
         $prices = $canViewCurrent ? $this->preciosModel->get_today_prices() : [];
         binnacle_register_prices($_SESSION['tg_user']['Id'], 'Ingreso', 'Se ingresó a la pantalla de precios de combustibles', $_SERVER['REMOTE_ADDR'], 'supply.php', 'fuel_prices');
-        $stations = $canViewCurrent ? $this->gasolinerasModel->get_active_station_TG() : [];
+        $stations = $canViewCurrent ? $this->gasolinerasModel->get_stations_with_status_TG() : [];
 
         $mensajeFinal = 'No existe programación para cambio de precios de combustibles el día de hoy.';
         if ($canViewCurrent && ($todaySchedule = $this->preciosModel->get_today_schedules())) {
@@ -568,73 +568,40 @@ class Supply
         if (!authorized(42)) { http_response_code(403); json_output(['error' => 'Sin permiso']); return; }
         binnacle_register_prices($_SESSION['tg_user']['Id'], 'Visualización', 'Se visualizo la tabla de precios de combustibles', $_SERVER['REMOTE_ADDR'], 'supply.php', 'binnacle_register_prices');
         $data = [];
-        $stations = $this->gasolinerasModel->get_active_station_TG();
+        $allStations = $this->gasolinerasModel->get_stations_with_status_TG();
+        $stations = array_filter($allStations, fn($station) => $station['online']);
+        $offline = array_values(array_map(fn($station) => $station['Nombre'], array_filter($allStations, fn($station) => !$station['online'])));
 
-        $prices = [];
+        // Precio, fecha y hora de un producto; null si la estación no lo maneja. La vista les da formato.
+        $price = function (array $row, string $when, int $codprd): ?array {
+            $pre = $row["pre_{$when}_codprd_{$codprd}"] ?? null;
+            if ($pre === null) return null;
+            $fch = $row["fch_{$when}_codprd_{$codprd}"] ?? null;
+            $hra = $row["hra_{$when}_codprd_{$codprd}"] ?? null;
+            return [
+                'pre'   => round((float) $pre, 2),
+                'fch'   => $fch,
+                'hra'   => $hra,
+                'fecha' => $fch === null ? '' : intToDate($fch),
+                'hora'  => $hra === null ? '' : substr_replace(sprintf('%04d', $hra), ':', 2, 0),
+            ];
+        };
+
         foreach ($stations as $station) {
-            $stationPrices = $this->gasolinerasModel->get_fuel_prices_by_station($station['Servidor'], $station['BaseDatos'], $station['Codigo'], $station['Estacion'], $station['Nombre']);
-            // Añadir el permisoCre a cada precio de la estación
-            $stationPrices[0]['permisoCre'] = $station['PermisoCRE'];
-            $prices[] = $stationPrices;
-        }
-        if ($prices) {
-            foreach ($prices as $item) {
-
-                $options_maxima = '
-                <div class="dropdown">
-                    <a class="dropdown-toggle text-light" href="#" role="button" id="dropdownMenuLink" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
-                        $' . number_format($item[0]['pre_actual_codprd_179'], 2, '.', ',') . '
-                    </a>
-        
-                    <div class="dropdown-menu" aria-labelledby="dropdownMenuLink">
-                        <a class="dropdown-item" href="javascript:void(0);" onclick="update_price(179, ' . $item[0]['codgas'] . ', ' . $item[0]['fch_actual_codprd_179'] . ', ' . $item[0]['hra_actual_codprd_179'] . ', ' . number_format($item[0]['pre_actual_codprd_179'], 2, '.', ',') . ')"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-edit-2 align-middle me-2"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"></path></svg> Editar</a>
-                        <a class="dropdown-item" href="javascript:void(0);" onclick="delete_price(179, ' . $item[0]['codgas'] . ', ' . $item[0]['fch_actual_codprd_179'] . ', ' . $item[0]['hra_actual_codprd_179'] . ')"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-trash-2 align-middle me-2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg> Eliminar</a>
-                    </div>
-                </div>
-                ';
-
-                $options_super = '
-                <div class="dropdown">
-                    <a class="dropdown-toggle text-light" href="#" role="button" id="dropdownMenuLink" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
-                        $' . number_format($item[0]['pre_actual_codprd_180'], 2, '.', ',') . '
-                    </a>
-        
-                    <div class="dropdown-menu" aria-labelledby="dropdownMenuLink">
-                        <a class="dropdown-item" href="javascript:void(0);" onclick="update_price(180, ' . $item[0]['codgas'] . ', ' . $item[0]['fch_actual_codprd_180'] . ', ' . $item[0]['hra_actual_codprd_180'] . ', ' . number_format($item[0]['pre_actual_codprd_180'], 2, '.', ',') . ')"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-edit-2 align-middle me-2"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"></path></svg> Editar</a>
-                        <a class="dropdown-item" href="javascript:void(0);" onclick="delete_price(180, ' . $item[0]['codgas'] . ', ' . $item[0]['fch_actual_codprd_180'] . ', ' . $item[0]['hra_actual_codprd_180'] . ')"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-trash-2 align-middle me-2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg> Eliminar</a>
-                    </div>
-                </div>
-                ';
-
-                $options_diesel = '
-                <div class="dropdown">
-                    <a class="dropdown-toggle text-dark" href="#" role="button" id="dropdownMenuLink" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
-                        $' . number_format($item[0]['pre_actual_codprd_181'], 2, '.', ',') . '
-                    </a>
-        
-                    <div class="dropdown-menu" aria-labelledby="dropdownMenuLink">
-                        <a class="dropdown-item" href="javascript:void(0);" onclick="update_price(181, ' . $item[0]['codgas'] . ', ' . $item[0]['fch_actual_codprd_181'] . ', ' . $item[0]['hra_actual_codprd_181'] . ', ' . number_format($item[0]['pre_actual_codprd_181'], 2, '.', ',') . ')"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-edit-2 align-middle me-2"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"></path></svg> Editar</a>
-                        <a class="dropdown-item" href="javascript:void(0);" onclick="delete_price(181, ' . $item[0]['codgas'] . ', ' . $item[0]['fch_actual_codprd_181'] . ', ' . $item[0]['hra_actual_codprd_181'] . ')"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-trash-2 align-middle me-2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg> Eliminar</a>
-                    </div>
-                </div>
-                ';
-
-                $data[] = array(
-                    'CODEST'               => $item[0]['station'],
-                    'ESTACION'             => $item[0]['station_name'] . '<p class="m-0 p-0 text-nowrap">' . $item[0]['permisoCre'] . '</p>',
-                    'PRECIOANTERIORMAXIMA' => '<p class="m-0 p-0 text-center">$' . number_format($item[0]['pre_anterior_codprd_179'], 2, '.', ',') . '<p class="m-0 p-0 text-center">' . (intToDate($item[0]['fch_anterior_codprd_179'])) . '</p>',
-                    'PRECIONUEVOMAXIMA'    => $options_maxima . '<p class="m-0 p-0 text-center" data-toggle="tooltip" title="Hora: ' . $item[0]['hra_actual_codprd_179'] . '">' . (intToDate($item[0]['fch_actual_codprd_179'])) . '</p>',
-                    'DIFERENCIAMAXIMA'     => (is_null($item[0]['pre_actual_codprd_179']) ? 'N/A' : ('$' . number_format($item[0]['pre_actual_codprd_179'] - $item[0]['pre_anterior_codprd_179'], 2, '.', ','))),
-                    'PRECIOANTERIORSUPER'  => (is_null($item[0]['pre_anterior_codprd_180']) ? 'N/A' : ('<p class="m-0 p-0 text-center">$' . number_format($item[0]['pre_anterior_codprd_180'], 2, '.', ',') . '</p> <p class="m-0 p-0 text-center">' . (intToDate($item[0]['fch_anterior_codprd_180'])) . '</p>')),
-                    'PRECIONUEVOSUPER'     => (is_null($item[0]['pre_actual_codprd_180']) ? 'N/A' : ($options_super . '<p class="m-0 p-0 text-center" data-toggle="tooltip" title="Hora: ' . $item[0]['hra_actual_codprd_180'] . '">' . (intToDate($item[0]['fch_actual_codprd_180'])) . '</p>')),
-                    'DIFERENCIASUPER'      => (is_null($item[0]['pre_actual_codprd_180']) ? 'N/A' : ('$' . number_format($item[0]['pre_actual_codprd_180'] - $item[0]['pre_anterior_codprd_180'], 2, '.', ','))),
-                    'PRECIOANTERIORDIESEL' => (is_null($item[0]['pre_anterior_codprd_181']) ? 'N/A' : ('<p class="m-0 p-0 text-center">$' . number_format($item[0]['pre_anterior_codprd_181'], 2, '.', ',') . '</p> <p class="m-0 p-0 text-center">' . (intToDate($item[0]['fch_anterior_codprd_181'])) . '</p>')),
-                    'PRECIONUEVODIESEL'    => (is_null($item[0]['pre_actual_codprd_181']) ? 'N/A' : ($options_diesel . '<p class="m-0 p-0 text-center" data-toggle="tooltip" title="Hora: ' . $item[0]['hra_actual_codprd_181'] . '">' . (intToDate($item[0]['fch_actual_codprd_181'])) . '</p>')),
-                    'DIFERENCIADIESEL'     => (is_null($item[0]['pre_actual_codprd_181']) ? 'N/A' : ('$' . number_format($item[0]['pre_actual_codprd_181'] - $item[0]['pre_anterior_codprd_181'], 2, '.', ',')))
-                );
+            $rows = $this->gasolinerasModel->get_fuel_prices_by_station($station['Servidor'], $station['BaseDatos'], $station['Codigo'], $station['Estacion'], $station['Nombre']);
+            $row  = $rows[0] ?? [];
+            $item = [
+                'codgas'   => (int) $station['Codigo'],
+                'CODEST'   => $row['station'] ?? $station['Estacion'],
+                'ESTACION' => $row['station_name'] ?? $station['Nombre'],
+                'permiso'  => $station['PermisoCRE'],
+            ];
+            foreach (['regular' => 179, 'premium' => 180, 'diesel' => 181] as $family => $codprd) {
+                $item[$family] = ['codprd' => $codprd, 'anterior' => $price($row, 'anterior', $codprd), 'actual' => $price($row, 'actual', $codprd)];
             }
+            $data[] = $item;
         }
-        json_output(array("data" => $data));
+        json_output(['data' => $data, 'offline' => $offline]);
     }
 
     // Función para construir el mensaje de una estación
@@ -653,57 +620,65 @@ class Supply
         header('Location: /supply/fuel_prices');
     }
 
-    function send_prices()
+    /**
+     * Programa un precio en una o varias estaciones (POST: product, from, hour, pre, codgas[]).
+     * Responde el resultado de cada estación: ok | sin_conexion | error | parcial
+     * (parcial = quedó en la central pero no en la estación).
+     */
+    function send_prices(): void
     {
-        if (!authorized(42)) { http_response_code(403); echo 'Sin permiso'; return; }
-        $pre = $_GET['pre'];
-        $fch = $_GET['from'];
-        $hour = str_replace(":", "", $_GET['hour']);
-        $codprd = $_GET['product'];
-        $stations = $_GET['codgas'];
+        if (!authorized(42)) { http_response_code(403); json_output(['error' => 'Sin permiso para programar precios.']); return; }
 
+        $fail = function (string $message) {
+            http_response_code(422);
+            json_output(['error' => $message]);
+        };
 
-        // Si precio es igual a cero, no se puede enviar
-        if ($pre == 0) {
-            setFlashMessage('error', 'El precio no puede ser cero');
-            echo $this->twig->render($this->route . 'fuel_prices.html', ['error' => 'El precio no puede ser cero']);
-            return;
-        }
+        $codprd   = (int) ($_POST['product'] ?? 0);
+        $fch      = (string) ($_POST['from'] ?? '');
+        $hour     = (string) ($_POST['hour'] ?? '');
+        $pre      = $_POST['pre'] ?? '';
+        $selected = array_values(array_unique(array_filter(array_map('intval', (array) ($_POST['codgas'] ?? [])))));
 
-        $ieps = $this->tvariasModel->get_ieps();
+        // Posición del IEPS de cada producto en get_ieps()
+        $iepsIndex = [181 => 0, 180 => 1, 193 => 1, 179 => 2, 192 => 2];
+        if (!isset($iepsIndex[$codprd])) { $fail('El combustible no es válido.'); return; }
+        $date = DateTime::createFromFormat('!Y-m-d', $fch);
+        if (!$date || $date->format('Y-m-d') !== $fch) { $fail('La fecha no es válida.'); return; }
+        if ($fch < date('Y-m-d')) { $fail('La fecha no puede ser anterior a hoy.'); return; }
+        if (!preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $hour)) { $fail('La hora no es válida.'); return; }
+        if (!is_numeric($pre) || $pre < 0.01 || $pre > 30) { $fail('El precio debe estar entre $0.01 y $30.00.'); return; }
+        if (!$selected) { $fail('Selecciona al menos una estación.'); return; }
 
-        foreach ($stations as $codgas) {
-            $iva = $this->estacionesModel->get_iva($codgas);
-            switch ($codprd) {
-                case 181:
-                    $ieps_val = $ieps[0]['abr'];
-                    break;
-                case 180:
-                    $ieps_val = $ieps[1]['abr'];
-                    break;
-                case 179:
-                    $ieps_val = $ieps[2]['abr'];
-                    break;
-                case 192:
-                    $ieps_val = $ieps[2]['abr'];
-                    break;
-                case 193:
-                    $ieps_val = $ieps[1]['abr'];
-                    break;
+        $ieps    = $this->tvariasModel->get_ieps();
+        $iepsVal = $ieps[$iepsIndex[$codprd]]['abr'] ?? null;
+        if ($iepsVal === null) { $fail('No se encontró el IEPS del combustible.'); return; }
+
+        $servers = array_column($this->gasolinerasModel->get_station_servers_TG(), 'Servidor', 'Codigo');
+        $hra     = str_replace(':', '', $hour);
+        $results = [];
+        foreach ($selected as $codgas) {
+            if (!isset($servers[$codgas])) {
+                $results[] = ['codgas' => $codgas, 'status' => 'error'];
+                continue;
             }
-            if (in_array($codgas, [33, 34, 35, 36, 37, 38])) { // Travel, Picachos, Ventanas, San Rafael, Puertecito
-                if ($codprd == 179) {
-                    $codprd = 192;
-                } elseif ($codprd == 180) {
-                    $codprd = 193;
-                }
+            if (!$this->gasolinerasModel->is_station_online($servers[$codgas])) {
+                $results[] = ['codgas' => $codgas, 'status' => 'sin_conexion'];
+                continue;
             }
 
-            // binnacle_register_prices($_SESSION['tg_user']['Id'], 'Creación', "Se creó un nuevo precio | codprd: {$codprd}, codgas: {$codgas}, fch: {$fch}, hra: {$hour}, pre: {$pre}, iva: {$iva}, ieps: {$ieps}.", $_SERVER['REMOTE_ADDR'], 'supply.php', 'send_prices');
-            $this->preciosModel->capture_prices($codprd, dateToInt($fch), $hour, $pre, $iva, $codgas, $ieps_val);
+            // capture_prices() convierte 179/180 a 192/193 en las estaciones que lo requieren.
+            $iva    = $this->estacionesModel->get_iva($codgas);
+            $saved  = $this->preciosModel->capture_prices($codprd, dateToInt($fch), $hra, $pre, $iva, $codgas, $iepsVal);
+            $status = $saved['station'] ? 'ok' : ($saved['SG12'] ? 'parcial' : 'error');
+            $results[] = ['codgas' => $codgas, 'status' => $status];
+
+            if ($saved['SG12']) {
+                $note = $status === 'parcial' ? ' Se guardó en la central, pero no en la estación.' : '';
+                binnacle_register_prices($_SESSION['tg_user']['Id'], 'Creación', "Se creó un nuevo precio | codprd solicitado: {$codprd}, codgas: {$codgas}, fch: {$fch}, hra: {$hra}, pre: {$pre}, iva: {$iva}, ieps: {$iepsVal}.{$note}", $_SERVER['REMOTE_ADDR'], 'supply.php', 'send_prices');
+            }
         }
-        setFlashMessage('success', 'Precios enviados correctamente');
-        redirect('/supply/fuel_prices');
+        json_output(['results' => $results]);
     }
 
     function get_ieps($codprd)
