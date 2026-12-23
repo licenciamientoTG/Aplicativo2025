@@ -75,11 +75,26 @@
     .fp-price-btn i { font-size: .6875rem; color: #5c636a; }
     .fp-price-btn:hover, .fp-price-btn[aria-expanded="true"] { border-color: var(--bs-primary); color: var(--bs-primary); }
     .fp-price-btn:focus-visible { outline: 2px solid var(--bs-primary); outline-offset: 1px; }
-    .fp-form label {
+    .fp-form label,
+    .fp-form .fp-label-space {
+        display: block;
         font-size: .8125rem;
         font-weight: 600;
+        line-height: 1.25rem;
         margin-bottom: .25rem;
     }
+    /* Misma altura en selects, campos y botones para que la fila quede pareja */
+    .fp-form .bootstrap-select,
+    .fp-form .bootstrap-select > .dropdown-toggle,
+    .fp-form input.form-control,
+    .fp-form .input-group-text,
+    .fp-form .row .btn[type="submit"],
+    .fp-form .refresh_datatable_product_prices, .fp-form #submitButton { height: 2rem !important; }
+    .fp-form .bootstrap-select { padding: 0; border: 0 !important; }
+    .fp-form .bootstrap-select > .dropdown-toggle { display: flex; align-items: center; border: 1px solid var(--bs-border-color); background: #fff; }
+    .fp-form .bootstrap-select .filter-option { display: flex; align-items: center; height: 100%; padding: 0; }
+    .fp-form .bootstrap-select .filter-option-inner { width: 100%; min-width: 0; }
+    #ieps_value { line-height: 1.25rem; min-height: 1.25rem; }
     .fp-offline {
         font-size: .8125rem;
         background: #fff4d6;
@@ -289,7 +304,7 @@
                 </div>
                 {% set offline = stations|default([])|filter(s => not s.online) %}
                 <form action="{{ url('supply.send_prices') }}" method="post" class="fp-form" id="fp-schedule-form">
-                    <div class="row g-3 align-items-end">
+                    <div class="row g-3 align-items-start">
                         <div class="col-12 col-md-6 col-xl-2">
                             <label for="product">Combustible</label>
                             <select class="form-control form-control-sm border selectpicker" data-live-search="true" name="product" id="product" data-width="100%" required>
@@ -299,7 +314,7 @@
                                 <option value="192">Gasolina regular menor a 91 octanos</option>
                                 <option value="193">Gasolina premium mayor o igual a 91 octanos</option>
                             </select>
-                            <small id="ieps_value" class="fp-hint"></small>
+                            <small id="ieps_value" class="fp-hint d-block mt-1"></small>
                         </div>
                         <div class="col-6 col-md-3 col-xl-2">
                             <label for="from">Fecha</label>
@@ -327,6 +342,7 @@
                             </select>
                         </div>
                         <div class="col-12 col-md-3 col-xl-auto">
+                            <span class="fp-label-space d-none d-md-block" aria-hidden="true">&nbsp;</span>
                             <button id="submitButton" class="btn btn-primary btn-sm w-100">Programar</button>
                         </div>
                     </div>
