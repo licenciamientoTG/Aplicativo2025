@@ -81,7 +81,7 @@
         $('#pld_cards').empty();
         $('#pld_conteo').text('');
         $('#pld_vacio').addClass('d-none');
-        $('#pld_filas').html(filaCargando(8, 'Consultando las operaciones del mes…'));
+        $('#pld_filas').html(filaCargando(9, 'Consultando las operaciones del mes…'));
         var $b = $('#pld_btn_buscar');
         ocupado($b, true);
         $.getJSON(routeUrl('pld.mes', { mes: mes }))
@@ -104,7 +104,7 @@
 
     function pintarEncabezado(r) {
         var h = '<span><span class="text-muted">UMA vigente</span> <strong>' + escHtml(dinero(r.uma)) + '</strong></span>' +
-            '<span><span class="text-muted">Umbral (645 UMA)</span> <strong>' + escHtml(dinero(r.umbral)) + '</strong> por operación</span>' +
+            '<span><span class="text-muted">Umbral (645 UMA)</span> <strong>' + escHtml(dinero(r.umbral)) + '</strong> sobre la suma del mes</span>' +
             '<span><span class="text-muted">Fecha límite del aviso</span> <strong>' + escHtml(fechaMx(r.limite_aviso)) + '</strong></span>';
         if (r.informe_en_cero) {
             h += '<span class="text-success"><i class="fas fa-check-circle"></i> Sin operaciones en el criterio: corresponde <strong>informe en cero</strong>.</span>';
@@ -150,9 +150,10 @@
                 '<td><button type="button" class="pld-exp-btn" title="Ver operaciones"><i class="fas fa-chevron-right"></i></button></td>' +
                 '<td>' + escHtml(f.razon_social) + (pend.length ? '<div class="small text-muted">' + escHtml(pend.join(' · ')) + '</div>' : '') + '</td>' +
                 '<td class="pld-rfc">' + escHtml(f.rfc || '(vacío)') + '</td>' +
+                '<td>' + persona(f.persona) + '</td>' +
                 '<td class="text-center">' + escHtml(f.cuentas.length) + '</td>' +
                 '<td class="text-center">' + escHtml(f.n_ops) + '</td>' +
-                '<td class="pld-monto">' + escHtml(dinero(f.mayor)) + '</td>' +
+                '<td class="pld-monto">' + escHtml(dinero(f.suma)) + '</td>' +
                 '<td>' + badge(f.estado) + '</td>' +
                 '<td class="text-end">' + (f.rfc_valido
                     ? '<button type="button" class="btn btn-sm btn-outline-primary pld-abrir" data-rfc="' + escHtml(f.rfc) + '"><i class="fas fa-folder-open"></i> Abrir</button>'
@@ -161,7 +162,9 @@
         });
         $('#pld_filas').html(html);
         $('#pld_filas').data('visibles', visibles);
-        $('#pld_conteo').text(visibles.length + ' de ' + estado.filas.length + ' cliente(s)');
+        var fisicas = visibles.filter(function (f) { return f.tipo_persona === 'fisica'; }).length;
+        var morales = visibles.filter(function (f) { return f.tipo_persona === 'moral'; }).length;
+        $('#pld_conteo').text(visibles.length + ' de ' + estado.filas.length + ' cliente(s) · ' + fisicas + ' física(s) · ' + morales + ' moral(es)');
         var $v = $('#pld_vacio');
         if (!visibles.length) {
             $v.removeClass('d-none').text(estado.filas.length ? 'Ningún cliente coincide con el filtro.' : 'No hay clientes con operaciones en el criterio este mes.');
@@ -184,12 +187,26 @@
         return tip + '-' + nro;
     }
 
-    window.PldUtil = { facturaSerie: facturaSerie, escHtml: escHtml, dinero: dinero, fechaMx: fechaMx, errorDe: errorDe, ajaxPost: ajaxPost, ETIQUETAS: ETIQUETAS,
+    // Tipo de persona pintado según de dónde salió el dato
+    var ORIGEN_PERSONA = {
+        cg: ['completo', 'ControlGas (régimen fiscal del cliente)'],
+        tg: ['gestionado_fuera', 'Expediente capturado en TG (ControlGas no tiene régimen fiscal)'],
+        rfc: ['por_actualizar', 'Deducido del RFC: falta capturar el régimen fiscal en ControlGas']
+    };
+    var PERSONA = { fisica: 'Física', moral: 'Moral', derecho_publico: 'Derecho público', otro: 'Otro' };
+    function persona(p) {
+        var o = p && ORIGEN_PERSONA[p.origen];
+        if (!o) { return '<span class="text-muted" title="RFC genérico o inválido">—</span>'; }
+        return '<span class="pld-badge est-' + o[0] + '" title="' + escHtml(o[1] + (p.nota ? '. Ojo: ' + p.nota : '')) + '">' +
+            escHtml(PERSONA[p.tipo] || p.tipo) + (p.nota ? ' <i class="fas fa-exclamation-triangle"></i>' : '') + '</span>';
+    }
+
+    window.PldUtil = { persona: persona, facturaSerie: facturaSerie, escHtml: escHtml, dinero: dinero, fechaMx: fechaMx, errorDe: errorDe, ajaxPost: ajaxPost, ETIQUETAS: ETIQUETAS,
         cargador: cargador, filaCargando: filaCargando, ocupado: ocupado,
         abrirModal: function (rfc) { abrirModal(rfc, null); } };
 
     function filaOperaciones(f) {
-        var h = '<tr class="pld-ops"><td></td><td colspan="7"><table class="table table-sm mb-0"><thead><tr>' +
+        var h = '<tr class="pld-ops"><td></td><td colspan="8"><table class="table table-sm mb-0"><thead><tr>' +
             '<th>Fecha</th><th>Estación</th><th>Factura</th><th>Cuenta</th><th>UUID</th><th class="text-end">Subtotal</th><th class="text-end">Total con IVA</th></tr></thead><tbody>';
         f.operaciones.forEach(function (o) {
             h += '<tr><td>' + escHtml(fechaMx(o.fecha)) + '</td><td>' + escHtml(o.estacion || o.codgas) + '</td>' +

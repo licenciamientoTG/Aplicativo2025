@@ -62,15 +62,18 @@ class PldExpedientesModel extends Model
      *
      * @return array<int,array<string,mixed>> filas para PldCumplimiento::agruparOperaciones
      */
-    public function operacionesMes(string $mes, float $umbral): array
+    public function operacionesMes(string $mes): array
     {
         $r = PldCumplimiento::rangoMes($mes);
-        return $this->operacionesRango($r['desde'], $r['hasta'], $umbral);
+        return $this->operacionesRango($r['desde'], $r['hasta']);
     }
 
     /**
      * Un renglón por documento de anticipo entre dos fechas AAAA-MM-DD. Mismas reglas de anticipo
      * que DebitClientsCierreModel::calcularDia. Con $minSubtotal solo los que llegan a ese importe sin IVA.
+     *
+     * Se entra por los clientes de débito (índice DocumentosC (codopr, fch)) con orden forzado:
+     * dejando decidir al optimizador recorre los documentos de todo el periodo y tarda 100 veces más.
      */
     public function operacionesRango(string $desde, string $hasta, ?float $minSubtotal = null): array
     {
@@ -81,24 +84,24 @@ class PldExpedientesModel extends Model
             $params[] = round($minSubtotal, 2);
         }
         $query = "
-            SELECT UPPER(LTRIM(RTRIM(C.rfc))) AS rfc, C.cod AS codcli, C.den AS cliente,
+            SELECT UPPER(LTRIM(RTRIM(C.rfc))) AS rfc, C.cod AS codcli, C.den AS cliente, C.regfis,
                    CONVERT(varchar(10), CAST(t1.fch AS DATETIME) - 1, 23) AS fecha,
                    t1.codgas, G.abr AS estacion, G.codemp, E.den AS entidad, t1.tip, t1.nro, t1.satuid AS uuid,
                    CAST(SUM(t2.mtoori) / 100.0 AS decimal(18,2)) AS subtotal,
                    CAST(SUM(t2.mtoori + t2.mtoiva) / 100.0 AS decimal(18,2)) AS monto
-              FROM [SG12].dbo.DocumentosC t1 WITH (NOLOCK)
-              JOIN [SG12].dbo.Documentos t2 WITH (NOLOCK)
-                ON t1.nro = t2.nro AND t1.codgas = t2.codgas AND t1.tip = t2.tip
-              JOIN [SG12].dbo.Clientes C WITH (NOLOCK)
-                ON C.cod = t2.codopr AND C.tipval = 4 AND C.codest <> -1
+              FROM [SG12].dbo.Clientes C WITH (NOLOCK)
+             INNER LOOP JOIN [SG12].dbo.DocumentosC t1 WITH (NOLOCK)
+                ON t1.codopr = C.cod AND t1.fch BETWEEN ? AND ?
+             INNER LOOP JOIN [SG12].dbo.Documentos t2 WITH (NOLOCK)
+                ON t2.nro = t1.nro AND t2.codgas = t1.codgas AND t2.tip = t1.tip AND t2.codopr = C.cod
               LEFT JOIN [SG12].dbo.Gasolineras G WITH (NOLOCK) ON G.cod = t1.codgas
               LEFT JOIN [SG12].dbo.Empresas E WITH (NOLOCK) ON E.cod = G.codemp
-             WHERE t1.fch BETWEEN ? AND ?
+             WHERE C.tipval = 4 AND C.codest <> -1
                AND t2.mtoiva > 0
                AND t2.codprd NOT IN (1,2,3,-64,179,180,181,192,193)
                AND t2.mto > 100
                AND ISNULL(t1.flgcon, 0) <> 141
-             GROUP BY C.rfc, C.cod, C.den, t1.fch, t1.codgas, G.abr, G.codemp, E.den, t1.tip, t1.nro, t1.satuid
+             GROUP BY C.rfc, C.cod, C.den, C.regfis, t1.fch, t1.codgas, G.abr, G.codemp, E.den, t1.tip, t1.nro, t1.satuid
             $having
              ORDER BY monto DESC, t1.fch, t1.codgas, t1.nro
             OPTION (RECOMPILE)";
@@ -115,7 +118,7 @@ class PldExpedientesModel extends Model
             $f['nro'] = (int)$f['nro'];
             $f['tip'] = trim((string)$f['tip']);
             $f['cliente'] = trim((string)$f['cliente']);
-            $f['entidad'] = trim((string)$f['entidad']);
+            $f['entidad'] = Tg6RazonSocial::nombreCorto($f['codemp'], $f['entidad']); // mismos nombres cortos que TG6
             $f['uuid'] = $f['uuid'] === null ? null : trim((string)$f['uuid']);
             $f['subtotal'] = (float)$f['subtotal'];
             $f['monto'] = (float)$f['monto'];
@@ -126,18 +129,68 @@ class PldExpedientesModel extends Model
 
     // ------------------------------------------------------- Control de avisos
 
+    protected const T_CONTROL = '[TG].dbo.pld_avisos_control';
+    protected const T_LIQUIDACION = '[TG].dbo.pld_avisos_liquidacion';
+
+    /** Falso mientras no se corra docs/sql/pld_avisos_control.sql (la captura queda deshabilitada). */
     public function hayControlAvisos(): bool
     {
-        $r = $this->sql->select("SELECT CASE WHEN OBJECT_ID('[TG].dbo.pld_avisos_control') IS NULL THEN 0 ELSE 1 END AS x");
+        $r = $this->sql->select(
+            "SELECT CASE WHEN COL_LENGTH('" . static::T_CONTROL . "', 'num_tarjetas') IS NULL
+                          OR OBJECT_ID('" . static::T_LIQUIDACION . "') IS NULL THEN 0 ELSE 1 END AS x"
+        );
         return !empty($r[0]['x']);
+    }
+
+    /** @return array<string,array<int,array<string,mixed>>> "codgas|tip|nro" => pagos capturados */
+    public function liquidaciones(): array
+    {
+        $rows = $this->sql->select(
+            "SELECT codgas, tip, nro, CONVERT(varchar(10), fecha_pago, 23) AS fecha_pago,
+                    CAST(instrumento AS int) AS instrumento, CAST(moneda AS int) AS moneda, monto
+               FROM " . static::T_LIQUIDACION . " ORDER BY codgas, tip, nro, renglon"
+        ) ?: [];
+        $mapa = [];
+        foreach ($rows as $r) {
+            $mapa[(int)$r['codgas'] . '|' . trim((string)$r['tip']) . '|' . (int)$r['nro']][] = [
+                'fecha_pago' => $r['fecha_pago'], 'instrumento' => (int)$r['instrumento'],
+                'moneda' => (int)$r['moneda'], 'monto' => (float)$r['monto'],
+            ];
+        }
+        return $mapa;
+    }
+
+    /** Sustituye los pagos de una operación. $pagos ya validado; vacío = borrar la captura. */
+    public function guardarLiquidacion(int $codgas, string $tip, int $nro, array $pagos, int $userId): void
+    {
+        $conn = $this->sql->getConnection();
+        $propia = !$conn->inTransaction();
+        $propia ? $this->sql->beginTransaction() : $conn->exec('SAVE TRANSACTION pld_liq');
+        try {
+            $this->sql->delete("DELETE FROM " . static::T_LIQUIDACION . " WHERE codgas = ? AND tip = ? AND nro = ?", [$codgas, $tip, $nro]);
+            foreach (array_values($pagos) as $i => $p) {
+                $this->sql->insert(
+                    "INSERT INTO " . static::T_LIQUIDACION . " (codgas, tip, nro, renglon, fecha_pago, instrumento, moneda, monto, actualizado_por)
+                     VALUES (?,?,?,?,?,?,?,?,?)",
+                    [$codgas, $tip, $nro, $i + 1, $p['fecha_pago'], $p['instrumento'], $p['moneda'], $p['monto'], $userId]
+                );
+            }
+            $this->bitacora($userId, null, null, 'liquidacion_aviso', "$codgas-$tip-$nro: " . count($pagos) . ' pago(s)');
+            if ($propia) {
+                $this->sql->commit();
+            }
+        } catch (Throwable $e) {
+            $propia ? $this->sql->rollBack() : $conn->exec('ROLLBACK TRANSACTION pld_liq');
+            throw $e;
+        }
     }
 
     /** @return array<string,array<string,mixed>> "codemp|clave|AAAA-MM" => captura */
     public function controlAvisos(int $anio): array
     {
         $rows = $this->sql->select(
-            "SELECT codemp, cliente_clave, mes, CONVERT(varchar(10), fecha_envio, 23) AS fecha_envio, folio_acuse, folio_portal, observaciones
-               FROM [TG].dbo.pld_avisos_control WHERE mes LIKE ?",
+            "SELECT codemp, cliente_clave, mes, CONVERT(varchar(10), fecha_envio, 23) AS fecha_envio, folio_acuse, folio_portal, observaciones, num_tarjetas, referencia
+               FROM " . static::T_CONTROL . " WHERE mes LIKE ?",
             [$anio . '-%']
         ) ?: [];
         $mapa = [];
@@ -154,12 +207,14 @@ class PldExpedientesModel extends Model
             $this->textoONull(mb_substr((string)($d['folio_acuse'] ?? ''), 0, 60)),
             $this->textoONull(mb_substr((string)($d['folio_portal'] ?? ''), 0, 60)),
             $this->textoONull(mb_substr((string)($d['observaciones'] ?? ''), 0, 500)),
+            ctype_digit((string)($d['num_tarjetas'] ?? '')) ? (int)$d['num_tarjetas'] : null,
+            $this->textoONull(mb_substr((string)($d['referencia'] ?? ''), 0, 60)),
             $userId,
         ];
         $llave = [$codemp, $clave, $mes];
         $n = $this->sql->updateSafe(
-            "UPDATE [TG].dbo.pld_avisos_control SET fecha_envio = ?, folio_acuse = ?, folio_portal = ?, observaciones = ?,
-                    actualizado_por = ?, actualizado_at = GETDATE() WHERE codemp = ? AND cliente_clave = ? AND mes = ?",
+            "UPDATE " . static::T_CONTROL . " SET fecha_envio = ?, folio_acuse = ?, folio_portal = ?, observaciones = ?,
+                    num_tarjetas = ?, referencia = ?, actualizado_por = ?, actualizado_at = GETDATE() WHERE codemp = ? AND cliente_clave = ? AND mes = ?",
             array_merge($v, $llave)
         );
         if ($n === false) {
@@ -167,8 +222,8 @@ class PldExpedientesModel extends Model
         }
         if ($n === 0) {
             $this->sql->insert(
-                "INSERT INTO [TG].dbo.pld_avisos_control (fecha_envio, folio_acuse, folio_portal, observaciones, actualizado_por, codemp, cliente_clave, mes)
-                 VALUES (?,?,?,?,?,?,?,?)",
+                "INSERT INTO " . static::T_CONTROL . " (fecha_envio, folio_acuse, folio_portal, observaciones, num_tarjetas, referencia, actualizado_por, codemp, cliente_clave, mes)
+                 VALUES (?,?,?,?,?,?,?,?,?,?)",
                 array_merge($v, $llave)
             );
         }
@@ -198,7 +253,7 @@ class PldExpedientesModel extends Model
     public function cuentasPorRfc(string $rfc): array
     {
         $rows = $this->sql->select(
-            "SELECT C.cod AS codcli, C.den AS cliente FROM [SG12].dbo.Clientes C WITH (NOLOCK)
+            "SELECT C.cod AS codcli, C.den AS cliente, C.regfis FROM [SG12].dbo.Clientes C WITH (NOLOCK)
               WHERE C.tipval = 4 AND C.codest <> -1 AND UPPER(LTRIM(RTRIM(C.rfc))) = ? ORDER BY C.cod",
             [PldCumplimiento::normalizarRfc($rfc)]
         ) ?: [];

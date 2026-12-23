@@ -375,13 +375,11 @@ class station_portal
             $litrosDoc = isset($r['litros_documento']) ? (float)$r['litros_documento'] : null;
             $volRecProd = isset($r['vol_recepcion_producto']) ? (float)$r['vol_recepcion_producto'] : null;
             // Despachos del mismo producto mientras descargaba la pipa (de
-            // tiptrn=2 a tiptrn=3): salieron del tanque pero volrec (nivel
-            // final - inicial) no los cuenta, así que lo realmente recibido es
-            // volrec + despachos. null = ApiER sin el campo o sin ventana.
+            // tiptrn=2 a tiptrn=3): solo informativos, NO entran en la
+            // diferencia (documento menos volrec). null = ApiER sin el campo.
             $despachosDescarga = isset($r['despachos_descarga']) ? (float)$r['despachos_descarga'] : null;
-            $recibidoReal = $volRecProd !== null ? $volRecProd + ($despachosDescarga ?? 0) : null;
-            $difLitros = ($litrosDoc !== null && $recibidoReal !== null) ? round($litrosDoc - $recibidoReal, 2) : null;
-            $difPct = ($difLitros !== null && $recibidoReal > 0) ? round($difLitros / $recibidoReal * 100, 2) : null;
+            $difLitros = ($litrosDoc !== null && $volRecProd !== null) ? round($litrosDoc - $volRecProd, 2) : null;
+            $difPct = ($difLitros !== null && $volRecProd > 0) ? round($difLitros / $volRecProd * 100, 2) : null;
 
             return [
                 'nrotrn'           => $nrotrn,

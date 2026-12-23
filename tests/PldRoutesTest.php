@@ -18,6 +18,7 @@ $rows = [
     ['pld.matriz_expedientes', ['GET'],  'pld/matriz-expedientes/2026',      ['Pld', 'matriz_expedientes'], [2026],                  ['anio' => '2026'],                   null],
     ['pld.detalle',            ['GET'],  'pld/detalle/2026-11',              ['Pld', 'detalle'],            ['2026-11'],             ['mes' => '2026-11'],                 null],
     ['pld.control_guardar',    ['POST'], 'pld/control-aviso',                ['Pld', 'control_guardar'],    [],                      [],                                   null],
+    ['pld.liquidacion_guardar', ['POST'], 'pld/liquidacion',                 ['Pld', 'liquidacion_guardar'], [],                     [],                                   null],
     ['pld.todos',              ['GET'],  'pld/expedientes',                  ['Pld', 'todos'],              [],                      [],                                   null],
     ['pld.expediente_guardar', ['POST'], 'pld/guardar-expediente',           ['Pld', 'expediente_guardar'], [],                      [],                                   null],
     ['pld.expediente',         ['GET'],  'pld/expediente',                   ['Pld', 'expediente'],         [],                      [],                                   null],

@@ -141,10 +141,11 @@ final class PldCumplimiento
      */
     public static function agruparOperaciones(array $ops, float $umbral): array
     {
+        $conAviso = self::sobreUmbralMensual($ops, $umbral);
         $porRfc = [];
         foreach ($ops as $op) {
             $monto = round((float)$op['monto'], 2);
-            if (round((float)$op['subtotal'], 2) < round($umbral, 2) || in_array((int)$op['codcli'], self::CODCLI_PRUEBA, true)) {
+            if (!isset($conAviso[self::claveAviso($op)])) {
                 continue;
             }
             $rfc = self::normalizarRfc((string)$op['rfc']);
@@ -176,14 +177,39 @@ final class PldCumplimiento
                 'operaciones' => $lista,
             ];
         }
-        usort($filas, fn($a, $b) => $b['mayor'] <=> $a['mayor']);
+        usort($filas, fn($a, $b) => $b['suma'] <=> $a['suma']);
         return $filas;
+    }
+
+    /** Razón social + cliente (RFC válido o, sin él, la cuenta): la unidad a la que se le suma el mes. */
+    public static function claveAviso(array $op): string
+    {
+        $rfc = self::normalizarRfc((string)$op['rfc']);
+        return (int)($op['codemp'] ?? 0) . '|' . (self::rfcValido($rfc) ? $rfc : 'SINRFC-' . (int)$op['codcli']);
+    }
+
+    /**
+     * Criterio de aviso: la SUMA de los anticipos del mes, sin IVA, de un cliente con una razón social
+     * llega al umbral. $ops deben ser de un solo mes; las cuentas de prueba no cuentan.
+     * @return array<string,true> claveAviso() de los que llegan
+     */
+    public static function sobreUmbralMensual(array $ops, float $umbral): array
+    {
+        $sumas = [];
+        foreach ($ops as $op) {
+            if (in_array((int)$op['codcli'], self::CODCLI_PRUEBA, true)) {
+                continue;
+            }
+            $k = self::claveAviso($op);
+            $sumas[$k] = ($sumas[$k] ?? 0.0) + (float)$op['subtotal'];
+        }
+        return array_map(fn() => true, array_filter($sumas, fn($s) => round($s, 2) >= round($umbral, 2)));
     }
 
     /**
      * Matriz anual (razón social + cliente × 12 meses) a partir de todas las operaciones del año.
-     * Cliente = RFC válido o, sin él, la cuenta. Un mes "genera aviso" si alguna operación llega,
-     * sin IVA, al umbral de ese mes. 'dep' y los totales van con IVA.
+     * Cliente = RFC válido o, sin él, la cuenta. Un mes "genera aviso" si la suma de sus
+     * operaciones, sin IVA, llega al umbral de ese mes; el aviso incluye todas las del mes. 'dep' y los totales van con IVA.
      *
      * @param array<int,array<string,mixed>> $ops filas de operacionesRango
      * @param array<int,float> $umbrales mes (1-12) => umbral en pesos
@@ -203,7 +229,7 @@ final class PldCumplimiento
             if (!isset($filas[$k])) {
                 $filas[$k] = [
                     'codemp' => (int)$op['codemp'], 'entidad' => (string)$op['entidad'], 'clave' => $clave,
-                    'rfc' => $rfc, 'rfc_valido' => self::rfcValido($rfc), 'cliente' => (string)$op['cliente'], 'ultima' => '',
+                    'rfc' => $rfc, 'rfc_valido' => self::rfcValido($rfc), 'cliente' => (string)$op['cliente'], 'ultima' => '', 'regfis' => '',
                     'dep' => array_fill(0, 12, 0.0), 'ev' => array_fill(0, 12, 0), 'avisos' => [],
                 ];
             }
@@ -212,20 +238,26 @@ final class PldCumplimiento
                 $f['ultima'] = (string)$op['fecha'];
                 $f['cliente'] = (string)$op['cliente'];
             }
+            if ($f['regfis'] === '') {
+                $f['regfis'] = trim((string)($op['regfis'] ?? ''));
+            }
             $f['dep'][$m - 1] = round($f['dep'][$m - 1] + (float)$op['monto'], 2);
             $f['ev'][$m - 1]++;
-            if (round((float)$op['subtotal'], 2) >= round($umbrales[$m], 2)) {
-                $a = $f['avisos'][$m] ?? ['mes' => $m, 'n_ops' => 0, 'subtotal' => 0.0, 'total' => 0.0, 'facturas' => []];
-                $a['n_ops']++;
-                $a['subtotal'] = round($a['subtotal'] + (float)$op['subtotal'], 2);
-                $a['total'] = round($a['total'] + (float)$op['monto'], 2);
-                $a['facturas'][] = ['tip' => $op['tip'], 'nro' => $op['nro']];
-                $f['avisos'][$m] = $a;
-            }
+            // Se junta todo el mes; al final se descartan los meses cuya suma no llega al umbral
+            $a = $f['avisos'][$m] ?? ['mes' => $m, 'n_ops' => 0, 'subtotal' => 0.0, 'total' => 0.0, 'facturas' => []];
+            $a['n_ops']++;
+            $a['subtotal'] = round($a['subtotal'] + (float)$op['subtotal'], 2);
+            $a['total'] = round($a['total'] + (float)$op['monto'], 2);
+            $a['facturas'][] = [
+                'codgas' => (int)($op['codgas'] ?? 0), 'tip' => $op['tip'], 'nro' => $op['nro'],
+                'fecha' => (string)$op['fecha'], 'monto' => (float)$op['monto'],
+            ];
+            $f['avisos'][$m] = $a;
             unset($f);
         }
         foreach ($filas as &$f) {
             unset($f['ultima']);
+            $f['avisos'] = array_filter($f['avisos'], fn($a) => $a['subtotal'] >= round($umbrales[$a['mes']], 2));
             ksort($f['avisos']);
             $f['avisos'] = array_values($f['avisos']);
             $f['total'] = round(array_sum($f['dep']), 2);
@@ -235,6 +267,94 @@ final class PldCumplimiento
         $filas = array_values($filas);
         usort($filas, fn($a, $b) => [$a['entidad'], $a['cliente']] <=> [$b['entidad'], $b['cliente']]);
         return $filas;
+    }
+
+    /** c_RegimenFiscal del SAT según a quién se le puede asignar; 610 y 626 valen para ambas. */
+    private const REGIMEN_MORAL = ['601', '603', '620', '622', '623', '624'];
+    private const REGIMEN_FISICA = ['605', '606', '607', '608', '611', '612', '614', '615', '616', '621', '625', '629', '630'];
+    private const REGIMEN_AMBOS = ['610', '626'];
+
+    /**
+     * Tipo de persona y de dónde salió. Manda ControlGas (régimen fiscal); sin régimen, el expediente
+     * capturado en TG; sin ninguno, el largo del RFC.
+     * @return array{tipo:string,origen:string,nota:string} origen: cg | tg | rfc | '' (RFC genérico o inválido)
+     */
+    public static function tipoPersona(string $rfc, ?string $regfis, ?string $tipoExpediente): array
+    {
+        if (!self::rfcValido($rfc) || self::rfcGenerico($rfc)) {
+            return ['tipo' => '', 'origen' => '', 'nota' => ''];
+        }
+        $porRfc = self::tipoPersonaPorRfc($rfc);
+        $reg = trim((string)$regfis);
+        $porRegimen = in_array($reg, self::REGIMEN_MORAL, true) ? 'moral'
+            : (in_array($reg, self::REGIMEN_FISICA, true) ? 'fisica'
+            : (in_array($reg, self::REGIMEN_AMBOS, true) ? $porRfc : null));
+
+        // Derecho público y "otro" no se pueden deducir de ControlGas
+        if (in_array($tipoExpediente, ['derecho_publico', 'otro'], true)) {
+            return ['tipo' => $tipoExpediente, 'origen' => 'tg', 'nota' => ''];
+        }
+        if ($porRegimen !== null) {
+            $notas = [];
+            if ($porRegimen !== $porRfc) {
+                $notas[] = "el régimen $reg no corresponde con el RFC";
+            }
+            if ($tipoExpediente !== null && $tipoExpediente !== $porRegimen) {
+                $notas[] = 'el expediente en TG dice otra cosa';
+            }
+            return ['tipo' => $porRegimen, 'origen' => 'cg', 'nota' => implode('; ', $notas)];
+        }
+        return $tipoExpediente !== null
+            ? ['tipo' => $tipoExpediente, 'origen' => 'tg', 'nota' => '']
+            : ['tipo' => $porRfc, 'origen' => 'rfc', 'nota' => ''];
+    }
+
+    /** Catálogos UIF tal como vienen en la plantilla oficial de tarjetas prepagadas (SPPLD). */
+    public const INSTRUMENTOS = [
+        1 => 'Efectivo', 2 => 'Tarjeta de Crédito', 3 => 'Tarjeta de Debito', 4 => 'Tarjeta de Prepago',
+        5 => 'Cheque Nominativo', 6 => 'Cheque de Caja', 7 => 'Cheques de Viajero', 8 => 'Transferencia Interbancaria',
+        9 => 'Transferencia Misma Institución', 10 => 'Transferencia Internacional', 11 => 'Orden de Pago', 12 => 'Giro',
+        13 => 'Oro o Platino Amonedados', 14 => 'Plata Amonedada',
+    ];
+    public const MONEDAS = [1 => 'Peso mexicano', 2 => 'Dólar estadounidense', 3 => 'Euro'];
+    public const MAX_PAGOS = 20;
+
+    /**
+     * Datos de liquidación de una operación. Una lista vacía significa borrar la captura.
+     * @return array<int,array{fecha_pago:string,instrumento:int,moneda:int,monto:float}>
+     * @throws InvalidArgumentException
+     */
+    public static function validarLiquidacion(array $pagos, DateTimeImmutable $hoy): array
+    {
+        if (count($pagos) > self::MAX_PAGOS) {
+            throw new InvalidArgumentException('Demasiados pagos para una operación');
+        }
+        $limpios = [];
+        foreach (array_values($pagos) as $i => $p) {
+            $n = 'Pago ' . ($i + 1) . ': ';
+            $fecha = is_array($p) && is_string($p['fecha_pago'] ?? null) ? $p['fecha_pago'] : '';
+            $d = DateTimeImmutable::createFromFormat('!Y-m-d', $fecha);
+            if (!$d || $d->format('Y-m-d') !== $fecha) {
+                throw new InvalidArgumentException($n . 'fecha de pago inválida');
+            }
+            if ($fecha > $hoy->format('Y-m-d')) {
+                throw new InvalidArgumentException($n . 'la fecha no puede ser posterior a hoy');
+            }
+            $instrumento = filter_var($p['instrumento'] ?? null, FILTER_VALIDATE_INT);
+            if ($instrumento === false || !isset(self::INSTRUMENTOS[$instrumento])) {
+                throw new InvalidArgumentException($n . 'elige el instrumento monetario');
+            }
+            $moneda = filter_var($p['moneda'] ?? null, FILTER_VALIDATE_INT);
+            if ($moneda === false || !isset(self::MONEDAS[$moneda])) {
+                throw new InvalidArgumentException($n . 'moneda inválida');
+            }
+            $monto = is_numeric($p['monto'] ?? null) ? round((float)$p['monto'], 2) : 0.0;
+            if ($monto <= 0 || $monto > 999999999999.99) {
+                throw new InvalidArgumentException($n . 'monto inválido');
+            }
+            $limpios[] = ['fecha_pago' => $fecha, 'instrumento' => $instrumento, 'moneda' => $moneda, 'monto' => $monto];
+        }
+        return $limpios;
     }
 
     /** Estatus del aviso según lo capturado en Control de avisos. */

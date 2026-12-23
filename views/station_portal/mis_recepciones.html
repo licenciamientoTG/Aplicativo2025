@@ -51,6 +51,14 @@
 
     /* Tabla Mis Recepciones: compacta y responsiva */
     #datatables_mis_recepciones td { vertical-align: middle; }
+    /* Con 15 columnas la tabla se ensanchaba: celdas más compactas, encabezados
+       cortos y filtros que no fuerzan el ancho de su columna. */
+    #datatables_mis_recepciones th,
+    #datatables_mis_recepciones td { padding: .3rem .4rem; font-size: .8rem; }
+    #datatables_mis_recepciones thead th { white-space: nowrap; font-size: .72rem; }
+    #datatables_mis_recepciones thead tr.filter th { padding: .15rem .25rem; }
+    #datatables_mis_recepciones thead tr.filter input { min-width: 0; width: 100%; padding: .1rem .3rem; }
+    #datatables_mis_recepciones td.text-end { white-space: nowrap; font-variant-numeric: tabular-nums; }
     #datatables_mis_recepciones .col-uuid {
         min-width: 8.5rem; max-width: 10rem;
         white-space: normal; word-break: break-all;
@@ -223,10 +231,10 @@
                             <th>HORA</th>
                             <th>TANQUE</th>
                             <th>PRODUCTO</th>
-                            <th>VOLUMEN RECIBIDO</th>
-                            <th>DESPACHOS EN DESCARGA</th>
-                            <th>LITROS DOCUMENTO</th>
-                            <th>DIFERENCIA</th>
+                            <th title="Volumen recibido en el tanque (MovimientosTan.volrec)">VOL. RECIBIDO</th>
+                            <th title="Litros capturados en el documento de compra de ControlGas">LITROS DOC.</th>
+                            <th title="Litros despachados del mismo producto mientras descargaba la pipa (informativo)">VOL. DESPACHOS</th>
+                            <th title="Litros del documento menos volumen recibido">DIFERENCIA</th>
                             <th>DOCUMENTO</th>
                             <th>REFERENCIA</th>
                             <th>UUID</th>

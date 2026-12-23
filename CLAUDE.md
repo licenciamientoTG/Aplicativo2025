@@ -37,8 +37,8 @@ Browser → index.php (front controller)
   → Renders Twig template from views/
 ```
 
-URL pattern: `/[controller]/[method]/[optional-params]`
-Example: `/supply/add_payment` → `Supply::add_payment()`
+Dispatch goes through the explicit routes first (see "Routing"). Legacy fallback pattern, for controllers not yet migrated:
+`/[controller]/[method]/[optional-params]`, e.g. `/supply/add_payment` → `Supply::add_payment()`
 
 ### Key Files
 
@@ -100,7 +100,7 @@ $this->db->beginTransaction() / commit() / rollBack()
 ### MVC Conventions
 
 - **Controllers** live in `_assets/controllers/` — one file per business domain (e.g., `supply.php`, `accounting.php`)
-- **Models** live in `_assets/models/` — 82 domain-specific models, named `[Domain]Model.php`
+- **Models** live in `_assets/models/` — one per domain, named `[Domain]Model.php`
 - **Views** live in `views/[controller-name]/[method-name].html` — Twig templates
 - Controller constructors receive a `$twig` instance and instantiate any needed models
 - Controllers render views via `$this->twig->render('module/template.html', $data)`
@@ -108,7 +108,7 @@ $this->db->beginTransaction() / commit() / rollBack()
 ### Authentication & Authorization
 
 - Session-based: login calls stored procedure `sp_usuario_login`
-- User permissions stored in `$_SESSION['tg_user']['permissions']` as a comma-separated string of permission IDs (checked via `authorized($id)`, which does `in_array($id, explode(",", ...))` — see `_assets/classes/php_functions.php:359-361`)
+- User permissions stored in `$_SESSION['tg_user']['permissions']` as a comma-separated string of permission IDs (checked via `authorized($id)`, which does `in_array($id, explode(",", ...))` — see `authorized()` in `_assets/classes/php_functions.php`)
 - `index.php` checks session before dispatching to controllers
 - Logout handled by `_assets/includes/logout.inc.php`
 

@@ -40,6 +40,7 @@ class Pld
             'uma_vigente' => end($vigente) ?: null,
             'mes_default' => (new DateTimeImmutable('first day of last month'))->format('Y-m'),
             'anio_actual' => (int)date('Y'),
+            'catalogos' => ['instrumentos' => PldCumplimiento::INSTRUMENTOS, 'monedas' => PldCumplimiento::MONEDAS],
             'tableros_csrf' => (string)($_SESSION['tableros_csrf'] ?? ''),
         ]);
     }
@@ -52,10 +53,11 @@ class Pld
             PldCumplimiento::rangoMes($mes);
             $uma = $this->model->umaDelMes($mes);
             $umbral = PldCumplimiento::umbralPesos($uma);
-            $grupos = PldCumplimiento::agruparOperaciones($this->model->operacionesMes($mes, $umbral), $umbral);
+            $grupos = PldCumplimiento::agruparOperaciones($this->model->operacionesMes($mes), $umbral);
             $catalogo = $this->model->catalogoDocumentos();
             $hoy = new DateTimeImmutable('today');
 
+            $tipos = array_column($this->model->expedientes(), 'tipo_persona', 'rfc');
             $resumen = ['clientes' => count($grupos), 'sin_expediente' => 0, 'incompleto' => 0, 'por_actualizar' => 0,
                         'completo' => 0, 'gestionado_fuera' => 0, 'rfc_generico' => 0, 'rfc_invalido' => 0];
             foreach ($grupos as &$g) {
@@ -63,6 +65,9 @@ class Pld
                 $est = $g['rfc_valido'] ? $this->estadoDeRfc($g['rfc'], $catalogo, $hoy)
                                         : ['estado' => 'rfc_invalido', 'faltan' => [], 'por_actualizar' => [], 'datos_faltantes' => [], 'id_vencida' => false];
                 $g['estado'] = $g['rfc_generico'] ? 'rfc_generico' : $est['estado'];
+                $regfis = current(array_filter(array_map(fn($o) => trim((string)($o['regfis'] ?? '')), $g['operaciones']))) ?: null;
+                $g['persona'] = PldCumplimiento::tipoPersona($g['rfc'], $regfis, $tipos[$g['rfc']] ?? null);
+                $g['tipo_persona'] = $g['persona']['tipo'];
                 $g['faltan'] = $est['faltan'];
                 $g['por_actualizar'] = $est['por_actualizar'];
                 $g['datos_faltantes'] = $est['datos_faltantes'];
@@ -127,15 +132,22 @@ class Pld
 
             $captura = $this->model->hayControlAvisos();
             $guardado = $captura ? $this->model->controlAvisos($anio) : [];
+            $pagos = $captura ? $this->model->liquidaciones() : [];
             $catalogo = $this->model->catalogoDocumentos();
             $hoy = new DateTimeImmutable('today');
             $expedientes = [];
             $control = [];
+            $tipos = array_column($this->model->expedientes(), 'tipo_persona', 'rfc');
             foreach ($filas as &$f) {
+                $f['persona'] = PldCumplimiento::tipoPersona($f['rfc'], $f['regfis'], $tipos[$f['rfc']] ?? null);
                 foreach ($f['avisos'] as $a) {
                     $mes = sprintf('%d-%02d', $anio, $a['mes']);
                     $expedientes[$f['clave']] ??= $f['rfc_valido'] ? $this->estadoDeRfc($f['rfc'], $catalogo, $hoy)['estado'] : 'rfc_invalido';
                     $c = $guardado[$f['codemp'] . '|' . $f['clave'] . '|' . $mes] ?? null;
+                    foreach ($a['facturas'] as &$fac) {
+                        $fac['pagos'] = $pagos[$fac['codgas'] . '|' . $fac['tip'] . '|' . $fac['nro']] ?? [];
+                    }
+                    unset($fac);
                     $control[] = [
                         'codemp' => $f['codemp'], 'entidad' => $f['entidad'], 'clave' => $f['clave'], 'rfc' => $f['rfc'],
                         'cliente' => $f['cliente'], 'mes' => $mes, 'limite' => PldCumplimiento::limiteAviso($mes),
@@ -144,6 +156,7 @@ class Pld
                         'expediente' => $expedientes[$f['clave']], 'estatus' => PldCumplimiento::estatusAviso($c),
                         'fecha_envio' => $c['fecha_envio'] ?? '', 'folio_acuse' => $c['folio_acuse'] ?? '',
                         'folio_portal' => $c['folio_portal'] ?? '', 'observaciones' => $c['observaciones'] ?? '',
+                        'num_tarjetas' => $c['num_tarjetas'] ?? '', 'referencia' => $c['referencia'] ?? '',
                     ];
                 }
                 $f['meses_aviso'] = array_column($f['avisos'], 'n_ops', 'mes') ?: new stdClass();
@@ -161,7 +174,7 @@ class Pld
     }
 
     /**
-     * JSON de Expediente PF / PM: clientes con alguna operación sobre el umbral en el año,
+     * JSON de la pestaña Expedientes: clientes cuya suma de algún mes llega al umbral en el año,
      * más los que ya tienen expediente, con el avance documento por documento.
      */
     public function matriz_expedientes(int $anio): void
@@ -175,35 +188,46 @@ class Pld
             for ($m = 1; $m <= 12; $m++) {
                 $umbrales[$m] = PldCumplimiento::umbralPesos($this->model->umaDelMes(sprintf('%d-%02d', $anio, $m)));
             }
-            $ops = $this->model->operacionesRango("$anio-01-01", "$anio-12-31", min($umbrales));
+            $ops = $this->model->operacionesRango("$anio-01-01", "$anio-12-31");
             $clientes = [];
+            $sinRfc = [];
             foreach (PldCumplimiento::resumenAnual($ops, $umbrales) as $f) {
-                if (!$f['avisos'] || !$f['rfc_valido'] || PldCumplimiento::rfcGenerico($f['rfc'])) {
+                if (!$f['avisos']) {
                     continue;
                 }
-                $c = $clientes[$f['rfc']] ?? ['cliente' => $f['cliente'], 'entidades' => [], 'supero' => true];
-                $c['entidades'][] = $f['entidad'];
-                $clientes[$f['rfc']] = $c;
+                $meses = array_column($f['avisos'], 'mes');
+                if (!$f['rfc_valido'] || PldCumplimiento::rfcGenerico($f['rfc'])) {
+                    $sinRfc[] = ['cliente' => $f['cliente'], 'meses' => $meses];
+                    continue;
+                }
+                $cl = $clientes[$f['rfc']] ?? ['cliente' => $f['cliente'], 'entidades' => [], 'meses' => [], 'supero' => true, 'regfis' => ''];
+                $cl['regfis'] = $cl['regfis'] ?: $f['regfis'];
+                $cl['entidades'][] = $f['entidad'];
+                $cl['meses'] = array_values(array_unique(array_merge($cl['meses'], $meses)));
+                $clientes[$f['rfc']] = $cl;
             }
             $expedientes = array_column($this->model->expedientes(), null, 'rfc');
             foreach ($expedientes as $rfc => $e) {
-                $clientes[$rfc] ??= ['cliente' => $e['razon_social'], 'entidades' => [], 'supero' => false];
+                $clientes[$rfc] ??= ['cliente' => $e['razon_social'], 'entidades' => [], 'meses' => [], 'supero' => false,
+                    'regfis' => current(array_filter(array_map(fn($c) => trim((string)($c['regfis'] ?? '')), $this->model->cuentasPorRfc((string)$rfc)))) ?: ''];
             }
 
             $catalogo = $this->model->catalogoDocumentos();
-            $columnas = ['fisica' => [], 'moral' => []];
+            $columnas = ['fisica' => [], 'moral' => [], 'derecho_publico' => []];
             foreach ($catalogo as $d) {
                 if (isset($columnas[$d['aplica_a']])) {
                     $columnas[$d['aplica_a']][] = ['codigo' => $d['codigo'], 'nombre' => $d['nombre']];
                 }
             }
             $hoy = new DateTimeImmutable('today');
-            $filas = ['fisica' => [], 'moral' => []];
+            $filas = ['fisica' => [], 'moral' => [], 'derecho_publico' => []];
             $otros = 0;
             foreach ($clientes as $rfc => $c) {
                 $rfc = (string)$rfc;
                 $e = $expedientes[$rfc] ?? null;
-                $tipo = $e['tipo_persona'] ?? PldCumplimiento::tipoPersonaPorRfc($rfc);
+                $persona = PldCumplimiento::tipoPersona($rfc, $c['regfis'], $e['tipo_persona'] ?? null);
+                // Con expediente, la tabla sigue su tipo: los documentos pedidos dependen de él
+                $tipo = $e['tipo_persona'] ?? $persona['tipo'];
                 if (!isset($columnas[$tipo])) {
                     $otros++;
                     continue;
@@ -223,14 +247,14 @@ class Pld
                 $filas[$tipo][] = [
                     'rfc' => $rfc, 'cliente' => $c['cliente'], 'entidades' => array_values(array_unique($c['entidades'])),
                     'docs' => $docs, 'avance' => $aplican ? (int)round($tiene * 100 / $aplican) : 0,
-                    'estado' => $est['estado'], 'supero' => $c['supero'],
+                    'estado' => $est['estado'], 'supero' => $c['supero'], 'meses' => $c['meses'], 'persona' => $persona,
                 ] + PldCumplimiento::vigenciaExpediente($vigentes, $hoy);
             }
             foreach ($filas as &$lista) {
                 usort($lista, fn($a, $b) => strcmp((string)$a['cliente'], (string)$b['cliente']));
             }
             unset($lista);
-            $this->json(['status' => 'success', 'columnas' => $columnas, 'filas' => $filas, 'otros' => $otros]);
+            $this->json(['status' => 'success', 'columnas' => $columnas, 'filas' => $filas, 'otros' => $otros, 'sin_rfc' => $sinRfc]);
         } catch (InvalidArgumentException | RuntimeException $e) {
             $this->json(['status' => 'error', 'message' => $e->getMessage()], 422);
         } catch (Throwable $e) {
@@ -250,7 +274,15 @@ class Pld
                 fn($o) => !in_array($o['codcli'], PldCumplimiento::CODCLI_PRUEBA, true)
             ));
             usort($ops, fn($a, $b) => [$a['fecha'], $a['entidad'], $a['nro']] <=> [$b['fecha'], $b['entidad'], $b['nro']]);
-            $this->json(['status' => 'success', 'umbral' => $umbral, 'filas' => $ops]);
+            $captura = $this->model->hayControlAvisos();
+            $pagos = $captura ? $this->model->liquidaciones() : [];
+            $conAviso = PldCumplimiento::sobreUmbralMensual($ops, $umbral);
+            foreach ($ops as &$o) {
+                $o['aviso'] = isset($conAviso[PldCumplimiento::claveAviso($o)]);
+                $o['pagos'] = $pagos[$o['codgas'] . '|' . $o['tip'] . '|' . $o['nro']] ?? [];
+            }
+            unset($o);
+            $this->json(['status' => 'success', 'umbral' => $umbral, 'captura' => $captura, 'filas' => $ops]);
         } catch (InvalidArgumentException | RuntimeException $e) {
             $this->json(['status' => 'error', 'message' => $e->getMessage()], 422);
         } catch (Throwable $e) {
@@ -264,7 +296,7 @@ class Pld
         $this->exigirPermiso();
         $this->exigirPost();
         try {
-            foreach (['codemp', 'clave', 'mes', 'fecha_envio', 'folio_acuse', 'folio_portal', 'observaciones'] as $c) {
+            foreach (['codemp', 'clave', 'mes', 'fecha_envio', 'folio_acuse', 'folio_portal', 'observaciones', 'num_tarjetas', 'referencia'] as $c) {
                 if (!is_string($_POST[$c] ?? '')) {
                     throw new InvalidArgumentException('Datos inválidos');
                 }
@@ -276,11 +308,46 @@ class Pld
             if ($codemp <= 0 || !preg_match('/^([A-Z&Ñ0-9]{12,13}|SINRFC-\d+)$/u', $clave)) {
                 throw new InvalidArgumentException('Aviso no identificado');
             }
+            $tarjetas = trim($_POST['num_tarjetas'] ?? '');
+            if ($tarjetas !== '' && (!ctype_digit($tarjetas) || strlen($tarjetas) > 7)) {
+                throw new InvalidArgumentException('El número de tarjetas debe ser un entero');
+            }
             if (!$this->model->hayControlAvisos()) {
                 throw new RuntimeException('Falta crear la tabla de control de avisos (docs/sql/pld_avisos_control.sql)');
             }
             $this->model->guardarControlAviso($codemp, $clave, $mes, $_POST, $this->userId());
             $this->json(['status' => 'success', 'estatus' => PldCumplimiento::estatusAviso($_POST)]);
+        } catch (InvalidArgumentException | RuntimeException $e) {
+            $this->json(['status' => 'error', 'message' => $e->getMessage()], 422);
+        } catch (Throwable $e) {
+            $this->falla($e);
+        }
+    }
+
+    /** Guarda los datos de liquidación (pagos) de un anticipo. */
+    public function liquidacion_guardar(): void
+    {
+        $this->exigirPermiso();
+        $this->exigirPost();
+        try {
+            foreach (['codgas', 'tip', 'nro', 'pagos'] as $c) {
+                if (!is_string($_POST[$c] ?? null)) {
+                    throw new InvalidArgumentException('Datos inválidos');
+                }
+            }
+            $codgas = filter_var($_POST['codgas'], FILTER_VALIDATE_INT);
+            $nro = filter_var($_POST['nro'], FILTER_VALIDATE_INT);
+            $tip = trim($_POST['tip']);
+            $pagos = json_decode($_POST['pagos'], true);
+            if ($codgas === false || $codgas < 0 || $nro === false || $nro <= 0 || !preg_match('/^[A-Za-z0-9]{1,5}$/', $tip) || !is_array($pagos)) {
+                throw new InvalidArgumentException('Operación no identificada');
+            }
+            $pagos = PldCumplimiento::validarLiquidacion($pagos, new DateTimeImmutable('today'));
+            if (!$this->model->hayControlAvisos()) {
+                throw new RuntimeException('Falta crear las tablas de avisos (docs/sql/pld_avisos_control.sql)');
+            }
+            $this->model->guardarLiquidacion($codgas, $tip, $nro, $pagos, $this->userId());
+            $this->json(['status' => 'success', 'pagos' => $pagos]);
         } catch (InvalidArgumentException | RuntimeException $e) {
             $this->json(['status' => 'error', 'message' => $e->getMessage()], 422);
         } catch (Throwable $e) {

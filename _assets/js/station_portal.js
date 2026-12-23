@@ -147,21 +147,7 @@ function construirConfigDataTable() {
             { data: 'hora' },
             { data: 'tanque' },
             { data: 'producto' },
-            { data: 'volumen', render: $.fn.dataTable.render.number(',', '.', 2) },
-            {
-                // Litros despachados del mismo producto mientras la pipa
-                // descargaba (de la hora de inicio a la de fin de la
-                // recepción). No están en el volumen recibido; se suman para
-                // comparar contra el documento. "—" = sin dato.
-                data: 'despachos_descarga',
-                defaultContent: '',
-                className: 'text-end',
-                render: function (data, type) {
-                    if (data === null || data === undefined || data === '') return type === 'display' ? '<span class="text-muted">—</span>' : '';
-                    if (type !== 'display') return data;
-                    return Number(data).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-                }
-            },
+            { data: 'volumen', className: 'text-end', render: $.fn.dataTable.render.number(',', '.', 2) },
             {
                 // Litros capturados en el documento de compra de ControlGas
                 // (mismo producto). Sin documento (o ApiER aún sin el campo): "—".
@@ -175,11 +161,23 @@ function construirConfigDataTable() {
                 }
             },
             {
-                // Documento menos (recibido + despachos durante la descarga),
-                // mismo producto.
-                // El documento viene a 20 °C y lo recibido a temperatura
-                // ambiente, así que unos puntos son normales: hasta 2 % cuadra
-                // (verde), de 2 a 5 % ámbar, más de 5 % rojo.
+                // Litros despachados del mismo producto mientras la pipa
+                // descargaba (de la hora de inicio a la de fin de la
+                // recepción). Solo informativo: NO entra en la diferencia.
+                data: 'despachos_descarga',
+                defaultContent: '',
+                className: 'text-end',
+                render: function (data, type) {
+                    if (data === null || data === undefined || data === '') return type === 'display' ? '<span class="text-muted">—</span>' : '';
+                    if (type !== 'display') return data;
+                    return Number(data).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+                }
+            },
+            {
+                // Documento menos volumen recibido (mismo producto, sin
+                // despachos). El documento viene a 20 °C y lo recibido a
+                // temperatura ambiente, así que unos puntos son normales:
+                // hasta 2 % verde, de 2 a 5 % ámbar, más de 5 % rojo.
                 data: 'dif_litros',
                 defaultContent: '',
                 className: 'text-end',
@@ -190,13 +188,16 @@ function construirConfigDataTable() {
                     const pct = Number(row.dif_pct);
                     const signo = dif > 0 ? '+' : (dif < 0 ? '−' : '');
                     const difTxt = signo + Math.abs(dif).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-                    const pctTxt = isNaN(pct) ? '' : ` (${signo}${Math.abs(pct).toFixed(1)} %)`;
+                    const pctTxt = isNaN(pct) ? '' : `${signo}${Math.abs(pct).toFixed(1)} %`;
                     const clase = isNaN(pct) || Math.abs(pct) <= 2
                         ? 'bg-success-subtle text-success-emphasis border-success-subtle'
                         : (Math.abs(pct) > 5 ? 'bg-danger-subtle text-danger-emphasis border-danger-subtle' : 'bg-warning-subtle text-warning-emphasis border-warning-subtle');
-                    return `<span class="badge badge-doc ${clase} border" title="Documento − (volumen recibido + despachos en descarga)">${difTxt}${pctTxt}</span>`;
+                    return `<span class="badge badge-doc ${clase} border" title="Documento − volumen recibido">${difTxt}</span>` +
+                        (pctTxt ? `<div class="text-muted small">${pctTxt}</div>` : '');
                 }
             },
+            { data: 'documento', defaultContent: '' },
+            { data: 'referencia', defaultContent: '' },
             {
                 // UUID del CFDI en ControlGas: si no hay, el XML no se ha
                 // subido allá. Varias compras en una recepción vienen "; ".

@@ -49,13 +49,11 @@ $cat = $m->catalogoDocumentos();
 check('catálogo con 14 documentos', count($cat) === 14);
 check('catálogo trae codigo/nombre/aplica_a/obligatorio', isset($cat[0]['codigo'], $cat[0]['nombre'], $cat[0]['aplica_a'], $cat[0]['obligatorio']));
 
-// --- Operaciones del mes (solo lectura; valores medidos el 2026-12-21, umbral sin IVA) --------
+// --- Operaciones del mes (solo lectura; valores medidos el 2026-12-22: suma del mes sin IVA) --------
 $umbral = PldCumplimiento::umbralPesos($m->umaDelMes('2026-11'));
 check('umbral nov-2026 = 75,664.95', $umbral === 75664.95);
-$ops = $m->operacionesMes('2026-11', $umbral);
-$todasMayores = $ops !== [];
-foreach ($ops as $o) { if ($o['subtotal'] < $umbral) $todasMayores = false; }
-check('operacionesMes: hay filas y todas >= umbral', $todasMayores);
+$ops = $m->operacionesMes('2026-11');
+check('operacionesMes: trae todos los anticipos del mes', count($ops) > 49);
 check('operacionesMes trae las columnas esperadas', isset($ops[0]['rfc'], $ops[0]['codcli'], $ops[0]['cliente'], $ops[0]['fecha'], $ops[0]['codgas'], $ops[0]['estacion'], $ops[0]['tip'], $ops[0]['nro'], $ops[0]['uuid'], $ops[0]['monto']));
 check('fecha dentro de noviembre', (bool)preg_match('/^2026-11-\d{2}$/', (string)$ops[0]['fecha']));
 $g = PldCumplimiento::agruparOperaciones($ops, $umbral);
@@ -63,14 +61,14 @@ $nOps = array_sum(array_column($g, 'n_ops'));
 $suma = round(array_sum(array_column($g, 'suma')), 2);
 echo "      (nov-2026: " . count($g) . " clientes, $nOps operaciones, suma $suma)\n";
 $cuentas = count(array_unique(array_merge(...array_column($g, 'cuentas'))));
-check('nov-2026: 17 cuentas (codcli) distintas', $cuentas === 17);
-check('nov-2026: 16 RFC (dos cuentas HUMO comparten RFC HCE240920BV9)', count($g) === 16);
-check('nov-2026: 49 operaciones', $nOps === 49);
-check('nov-2026: suma ≈ 14,311,821', abs($suma - 14311821.00) < 1.0);
+check('nov-2026: 69 cuentas (codcli) distintas', $cuentas === 69);
+check('nov-2026: 64 RFC', count($g) === 64);
+check('nov-2026: 364 operaciones', $nOps === 364);
+check('nov-2026: suma ≈ 21,619,309', abs($suma - 21619308.96) < 1.0);
 $cuentasHumo = $m->cuentasPorRfc('hce240920bv9');
 check('cuentasPorRfc agrupa las cuentas de un RFC (HUMO: 3, incluye 1714546 y 1714547)', count($cuentasHumo) === 3 && array_column($cuentasHumo, 'codcli') === [1714237, 1714546, 1714547] && $cuentasHumo[0]['cliente'] !== '');
 check('cuentasPorRfc RFC inexistente => []', $m->cuentasPorRfc('ZZZ000000ZZZ') === []);
-check('mes sin datos (1999-01) => vacío', $m->operacionesMes('1999-01', $umbral) === []);
+check('mes sin datos (1999-01) => vacío', $m->operacionesMes('1999-01') === []);
 
 // --- Escritura dentro de transacción + rollBack ------------------------------
 $base = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'pld_model_' . uniqid();

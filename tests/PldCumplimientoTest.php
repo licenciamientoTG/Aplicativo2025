@@ -117,9 +117,13 @@ $y = PldCumplimiento::resumenAnual([
 ], $umbrales);
 check('anual: una fila por razón social y cliente', count($y) === 2 && $y[0]['codemp'] === 1);
 check('anual: depósitos y eventos por mes', $y[0]['dep'][2] === 86400.00 && $y[0]['ev'][2] === 2 && $y[0]['eventos'] === 4);
-check('anual: la suma del mes no genera aviso; el umbral es el de cada mes', array_column($y[0]['avisos'], 'mes') === [1, 4]);
-check('anual: total del aviso con IVA', $y[0]['avisos'][1]['total'] === 86400.00 && $y[0]['avisos'][1]['subtotal'] === 80000.00);
-check('anual: sin operación sobre el umbral no hay aviso', $y[1]['avisos'] === []);
+check('anual: la suma del mes genera aviso; el umbral es el de cada mes', array_column($y[0]['avisos'], 'mes') === [1, 3, 4]);
+check('anual: el aviso lleva todas las operaciones del mes, total con IVA', $y[0]['avisos'][1]['n_ops'] === 2 && $y[0]['avisos'][1]['total'] === 86400.00 && $y[0]['avisos'][1]['subtotal'] === 80000.00);
+check('anual: si la suma no llega no hay aviso', $y[1]['avisos'] === []);
+$dos = [$a(1, '2026-11-05', 40000.00, 43200.00), $a(1, '2026-11-06', 40000.00, 43200.00)];
+$g = PldCumplimiento::agruparOperaciones($dos, 75664.95);
+check('mes: dos operaciones que sumadas llegan entran', count($g) === 1 && $g[0]['n_ops'] === 2 && $g[0]['suma'] === 86400.00);
+check('mes: no se suman razones sociales distintas', PldCumplimiento::agruparOperaciones([$dos[0], $a(2, '2026-11-06', 40000.00, 43200.00)], 75664.95) === []);
 check('estatus del aviso', PldCumplimiento::estatusAviso(null) === 'pendiente'
     && PldCumplimiento::estatusAviso(['fecha_envio' => '2026-05-01']) === 'enviado'
     && PldCumplimiento::estatusAviso(['fecha_envio' => '2026-05-01', 'folio_acuse' => 'X']) === 'presentado');
@@ -233,5 +237,33 @@ check('física: id_vencimiento sobrante de cuando era moral no cuenta', $e['id_v
 
 $e = PldCumplimiento::estadoExpediente($expMoral, $catalogo, [], $hoy);
 check('moral sin docs => incompleto con todos faltantes', $e['estado'] === 'incompleto' && count($e['faltan']) === 6);
+
+// Datos de liquidación (plantilla SPPLD)
+$hoy2 = new DateTimeImmutable('2026-12-22');
+$pago = ['fecha_pago' => '2026-01-07', 'instrumento' => '8', 'moneda' => '1', 'monto' => '200000.00'];
+$r = PldCumplimiento::validarLiquidacion([$pago], $hoy2);
+check('liquidación: normaliza claves y monto', $r === [['fecha_pago' => '2026-01-07', 'instrumento' => 8, 'moneda' => 1, 'monto' => 200000.0]]);
+check('liquidación: lista vacía borra la captura', PldCumplimiento::validarLiquidacion([], $hoy2) === []);
+foreach (['fecha futura' => ['fecha_pago' => '2026-12-23'], 'fecha imposible' => ['fecha_pago' => '2026-02-30'],
+          'sin instrumento' => ['instrumento' => ''], 'instrumento fuera de catálogo' => ['instrumento' => '15'],
+          'moneda fuera de catálogo' => ['moneda' => '999'], 'monto cero' => ['monto' => '0']] as $nombre => $cambio) {
+    $fallo = false;
+    try {
+        PldCumplimiento::validarLiquidacion([array_merge($pago, $cambio)], $hoy2);
+    } catch (InvalidArgumentException $e) {
+        $fallo = true;
+    }
+    check("liquidación: rechaza $nombre", $fallo);
+}
+
+// Tipo de persona: ControlGas, luego expediente en TG, luego RFC
+$t = fn($rfc, $reg, $exp) => array_values(PldCumplimiento::tipoPersona($rfc, $reg, $exp));
+check('persona: régimen de ControlGas manda', $t('TRA150709IB0', '601', null) === ['moral', 'cg', '']);
+check('persona: 626 se resuelve con el RFC', $t('LOLA750925NB6', '626', null) === ['fisica', 'cg', '']);
+check('persona: sin régimen usa el expediente de TG', $t('TRA150709IB0', '', 'moral') === ['moral', 'tg', '']);
+check('persona: sin régimen ni expediente, por RFC', $t('TRA150709IB0', null, null) === ['moral', 'rfc', '']);
+check('persona: régimen contrario al RFC avisa', PldCumplimiento::tipoPersona('TRA150709IB0', '612', null)['nota'] !== '');
+check('persona: derecho público del expediente se respeta', $t('TRA150709IB0', '603', 'derecho_publico') === ['derecho_publico', 'tg', '']);
+check('persona: RFC genérico sin dato', $t('XAXX010101000', '616', null) === ['', '', '']);
 
 finish();
