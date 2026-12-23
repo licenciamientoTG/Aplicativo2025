@@ -1,0 +1,244 @@
+{% extends "views/layouts/base.html" %}
+{% block title %}Volumétricos SAT{% endblock %}
+{% block mycss %}
+<style>
+  .vol-drop { border: 2px dashed #adb5bd; border-radius: .5rem; padding: 2rem 1rem; text-align: center; cursor: pointer; transition: background .15s, border-color .15s; }
+  .vol-drop.over { background: #e7f1ff; border-color: #3b7ddd; }
+  .vol-dato small { display: block; color: #6c757d; font-size: .75rem; text-transform: uppercase; letter-spacing: .03em; }
+  .vol-dato span { font-weight: 600; word-break: break-word; }
+  .vol-prod .vol-cifra { font-size: 1.15rem; font-weight: 600; }
+  .vol-prod .vol-sub { font-size: .8rem; color: #6c757d; }
+  #vol_archivos tbody tr { cursor: pointer; }
+  #vol_archivos tbody tr.table-active td { font-weight: 600; }
+  .vol-num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+  /* Tablero estaciones x meses */
+  .vt-kpi .vt-kpi-valor { font-size: 1.5rem; font-weight: 600; line-height: 1.2; }
+  .vt-kpi .vt-kpi-sub { font-size: .8rem; color: #6c757d; }
+  #vt_grid { font-size: .85rem; }
+  #vt_grid th, #vt_grid td { vertical-align: middle; }
+  #vt_grid thead th { position: sticky; top: 0; background: #f8f9fa; z-index: 2; }
+  #vt_grid .vt-est { position: sticky; left: 0; background: #fff; z-index: 1; white-space: nowrap; }
+  #vt_grid thead .vt-est { z-index: 3; background: #f8f9fa; }
+  #vt_grid .vt-celda { text-align: center; width: 3.2rem; padding: .3rem .1rem; }
+  #vt_grid .vt-celda.vt-click { cursor: pointer; }
+  #vt_grid .vt-celda.vt-click:hover { outline: 2px solid #3b7ddd; outline-offset: -2px; }
+  .vt-ok    { background: #e6f4ea; color: #1e7e34; }
+  .vt-alarma{ background: #fff4d6; color: #a06800; }
+  .vt-falta, #vt_grid .vt-falta { background: #f3f4f6; }
+  .vt-na    { color: #ced4da; }
+  .vt-ver   { font-size: .65rem; vertical-align: super; font-weight: 700; }
+  .vt-leyenda span { display: inline-flex; align-items: center; gap: .3rem; margin-right: 1rem; font-size: .8rem; }
+  .vt-leyenda i.vt-cuadro { display: inline-block; width: 1.4rem; height: 1rem; border-radius: .2rem; text-align: center; font-style: normal; font-size: .7rem; line-height: 1rem; }
+</style>
+{% endblock %}
+{% block content %}
+<div class="container-fluid p-0">
+  <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+    <h1 class="h3 mb-0">Volumétricos SAT</h1>
+  </div>
+
+  <ul class="nav nav-tabs mb-3" role="tablist">
+    <li class="nav-item"><a class="nav-link active" data-bs-toggle="tab" href="#vol_pane_tablero" id="vol_tab_tablero_link"><i class="fa-solid fa-table-cells"></i> Tablero</a></li>
+    <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#vol_pane_cargar" id="vol_tab_cargar_link"><i class="fa-solid fa-file-arrow-up"></i> Cargar archivos</a></li>
+  </ul>
+
+  <div class="tab-content">
+    {# ================================================================= #}
+    {# Tablero: estaciones x meses                                        #}
+    {# ================================================================= #}
+    <div class="tab-pane fade show active" id="vol_pane_tablero">
+      <div class="card">
+        <div class="card-body">
+          <div class="row g-2 align-items-end">
+            <div class="col-auto">
+              <label class="form-label mb-1">Año</label>
+              <select id="vt_anio" class="form-select form-select-sm"></select>
+            </div>
+            <div class="col-auto">
+              <label class="form-label mb-1">Empresa (RFC)</label>
+              <select id="vt_rfc" class="form-select form-select-sm"><option value="">Todas</option></select>
+            </div>
+            <div class="col-auto">
+              <label class="form-label mb-1">Mostrar</label>
+              <select id="vt_filtro" class="form-select form-select-sm">
+                <option value="">Todas las estaciones</option>
+                <option value="faltantes">Con faltantes</option>
+                <option value="alarmas">Con alarmas</option>
+              </select>
+            </div>
+            <div class="col-auto">
+              <label class="form-label mb-1">Buscar</label>
+              <input type="search" id="vt_buscar" class="form-control form-control-sm" placeholder="Estación o permiso">
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="row" id="vt_kpis"></div>
+
+      <div class="card">
+        <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+          <h5 class="card-title mb-0">Entrega de volumétricos mensuales <span class="text-muted fw-normal" id="vt_titulo_anio"></span></h5>
+          <div class="vt-leyenda">
+            <span><i class="vt-cuadro vt-ok"><i class="fa-solid fa-check"></i></i>Cargado</span>
+            <span><i class="vt-cuadro vt-alarma"><i class="fa-solid fa-triangle-exclamation"></i></i>Con alarmas</span>
+            <span><i class="vt-cuadro vt-falta"></i>Falta</span>
+            <span><i class="vt-cuadro vt-na">–</i>No aplica</span>
+            <span><i class="vt-cuadro vt-ok"><i class="fa-solid fa-check"></i><span class="vt-ver">2</span></i>Versiones</span>
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="table-responsive" style="max-height: 70vh">
+            <table class="table table-sm table-bordered mb-0" id="vt_grid">
+              <thead></thead>
+              <tbody></tbody>
+              <tfoot class="table-light fw-semibold"></tfoot>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    {# ================================================================= #}
+    {# Cargar archivos (vista previa y guardado)                          #}
+    {# ================================================================= #}
+    <div class="tab-pane fade" id="vol_pane_cargar">
+      <div class="mb-2"><span class="badge bg-info text-dark">Primero se muestra la vista previa; nada se guarda hasta que presiones Guardar</span></div>
+
+      <div class="card">
+        <div class="card-body">
+          <div id="vol_drop" class="vol-drop">
+            <i class="fa-solid fa-file-arrow-up fa-2x text-muted mb-2"></i>
+            <div class="fw-semibold">Arrastra aquí los XML mensuales o el ZIP que los contiene</div>
+            <div class="text-muted small">o haz clic para elegirlos · Reporte mensual de Controles Volumétricos (M_…_EXO_XML.xml)</div>            <input type="file" id="vol_input" accept=".xml,.zip" multiple hidden>
+          </div>
+          <div id="vol_progreso" class="mt-3" style="display:none">
+            <div class="small text-muted mb-1" id="vol_progreso_txt"></div>
+            <div class="progress" style="height: 6px"><div class="progress-bar" id="vol_progreso_bar" style="width:0%"></div></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" id="vol_card_archivos" style="display:none">
+        <div class="card-header d-flex justify-content-between align-items-center">
+          <h5 class="card-title mb-0">Archivos leídos <span class="badge bg-secondary" id="vol_n_archivos">0</span></h5>
+          <button type="button" class="btn btn-sm btn-outline-secondary" id="vol_limpiar">Limpiar</button>
+        </div>
+        <div class="card-body">
+          <div class="table-responsive">
+            <table class="table table-sm table-hover w-100" id="vol_archivos">
+              <thead>
+                <tr>
+                  <th>Estado</th><th>Estación</th><th>Clave</th><th>Permiso</th><th>Periodo</th><th>Generado</th>
+                  <th class="vol-num">Recepciones</th><th class="vol-num">Entregas</th><th class="vol-num">Alarmas</th><th>Archivo</th><th></th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div id="vol_detalle" style="display:none">
+        <div class="card">
+          <div class="card-header">
+            <h5 class="card-title mb-0" id="vol_det_titulo"></h5>
+            <div class="text-muted small" id="vol_det_archivo"></div>
+          </div>
+          <div class="card-body">
+            <div class="row g-3" id="vol_det_encabezado"></div>
+          </div>
+        </div>
+
+        <div class="row" id="vol_det_productos"></div>
+
+        <div class="card">
+          <div class="card-body">
+            <ul class="nav nav-tabs" role="tablist">
+              <li class="nav-item"><a class="nav-link active" data-bs-toggle="tab" href="#vol_tab_resumen">Resumen por producto</a></li>
+              <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#vol_tab_recepciones">Recepciones <span class="badge bg-secondary" id="vol_n_rec"></span></a></li>
+              <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#vol_tab_entregas">Entregas <span class="badge bg-secondary" id="vol_n_ent"></span></a></li>
+              <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#vol_tab_facturas">Facturas <span class="badge bg-secondary" id="vol_n_fac"></span></a></li>
+              <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#vol_tab_bitacora">Bitácora <span class="badge bg-secondary" id="vol_n_bit"></span></a></li>
+            </ul>
+            <div class="tab-content pt-3">
+              <div class="tab-pane fade show active" id="vol_tab_resumen">
+                <div class="table-responsive">
+                  <table class="table table-sm table-bordered w-100" id="vol_resumen">
+                    <thead class="table-light">
+                      <tr>
+                        <th rowspan="2">Producto</th>
+                        <th rowspan="2" class="vol-num">Existencia final (L)</th>
+                        <th colspan="4" class="text-center">Recepciones</th>
+                        <th colspan="4" class="text-center">Entregas</th>
+                        <th colspan="2" class="text-center">Entregas con CFDI</th>
+                      </tr>
+                      <tr>
+                        <th class="vol-num">Núm.</th><th class="vol-num">Volumen (L)</th><th class="vol-num">Docs.</th><th class="vol-num">Importe</th>
+                        <th class="vol-num">Núm.</th><th class="vol-num">Volumen (L)</th><th class="vol-num">Docs.</th><th class="vol-num">Importe</th>
+                        <th class="vol-num">Volumen (L)</th><th class="vol-num">% del total</th>
+                      </tr>
+                    </thead>
+                    <tbody></tbody>
+                    <tfoot class="table-light fw-semibold"></tfoot>
+                  </table>
+                </div>
+                <p class="text-muted small mb-0">"Entregas con CFDI" lo calculamos nosotros: es la suma de los despachos del complemento. Lo demás viene tal cual del reporte.</p>
+              </div>
+              <div class="tab-pane fade" id="vol_tab_recepciones">
+                <table class="table table-sm table-striped w-100" id="vol_tbl_recepciones">
+                  <thead><tr><th>Fecha</th><th>Producto</th><th>Proveedor</th><th>RFC</th><th>Permiso</th><th>UUID CFDI</th><th class="vol-num">Volumen (L)</th><th class="vol-num">Importe</th><th class="vol-num">$/L</th></tr></thead>
+                </table>
+              </div>
+              <div class="tab-pane fade" id="vol_tab_entregas">
+                <table class="table table-sm table-striped w-100" id="vol_tbl_entregas">
+                  <thead><tr><th>Fecha CFDI</th><th>Producto</th><th>Cliente</th><th>RFC</th><th>UUID CFDI</th><th class="vol-num">Volumen (L)</th><th class="vol-num">Precio/L</th><th class="vol-num">Importe</th><th class="vol-num">Costo/L</th></tr></thead>
+                </table>
+              </div>
+              <div class="tab-pane fade" id="vol_tab_facturas">
+                <p class="text-muted small">Un CFDI (sobre todo las facturas globales a público en general) puede amparar cientos de despachos; aquí van agrupados por UUID.</p>
+                <table class="table table-sm table-striped w-100" id="vol_tbl_facturas">
+                  <thead><tr><th>Tipo</th><th>UUID CFDI</th><th>Fecha</th><th>Cliente / proveedor</th><th>RFC</th><th>Productos</th><th class="vol-num">Despachos</th><th class="vol-num">Volumen (L)</th><th class="vol-num">Importe</th></tr></thead>
+                </table>
+              </div>
+              <div class="tab-pane fade" id="vol_tab_bitacora">
+                <div class="form-check form-switch mb-2">
+                  <input class="form-check-input" type="checkbox" id="vol_solo_alarmas">
+                  <label class="form-check-label" for="vol_solo_alarmas">Solo alarmas</label>
+                </div>
+                <table class="table table-sm table-striped w-100" id="vol_tbl_bitacora">
+                  <thead><tr><th class="vol-num">#</th><th>Fecha</th><th>Tipo</th><th>Usuario</th><th>Descripción</th><th>Componente</th></tr></thead>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+{# Detalle de una celda del tablero #}
+<div class="modal fade" id="vt_modal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-xl modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <div>
+          <h5 class="modal-title" id="vt_modal_titulo"></h5>
+          <div class="small text-muted" id="vt_modal_sub"></div>
+        </div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+      </div>
+      <div class="modal-body" id="vt_modal_cuerpo"></div>
+    </div>
+  </div>
+</div>
+
+<script>window.VOL_ESTACIONES = {{ estaciones|json_encode(constant('JSON_HEX_TAG') b-or constant('JSON_HEX_AMP'))|raw }};</script>
+{% endblock %}
+
+{% block myjs %}
+<script src="{{ js_v('volumetricos.js') }}"></script>
+<script src="{{ js_v('volumetricos_tablero.js') }}"></script>
+{% endblock %}
