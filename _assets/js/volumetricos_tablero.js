@@ -176,7 +176,7 @@
                     <tbody>${filas}</tbody>
                 </table></div>
                 <div class="d-flex gap-2 mt-3">
-                    <a class="btn btn-sm btn-outline-secondary" href="${esc(routeUrl('volumetricos.descargar', { id: c.id }))}"><i class="fa-solid fa-download"></i> Descargar XML</a>
+                    <a class="btn btn-sm btn-outline-secondary" target="_blank" rel="noopener" href="${esc(routeUrl('volumetricos.descargar', { id: c.id }))}"><i class="fa-solid fa-download"></i> Descargar XML</a>
                     <span class="small text-muted align-self-center">${c.conOriginal ? 'Archivo original' : 'Sin archivo original: se genera con los datos guardados. Vuelve a subir el mismo XML para conservarlo.'}</span>
                 </div>`;
         }

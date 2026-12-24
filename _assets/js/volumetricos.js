@@ -1,9 +1,10 @@
 /**
- * Volumétricos SAT — vista previa y guardado.
+ * Volumétricos SAT — carga automática y vista previa.
  *
  * Lee en el navegador el reporte mensual de Controles Volumétricos del SAT
  * (Covol, M_..._EXO_XML.xml), sueltos o dentro de un ZIP, y muestra cómo
- * quedaría la información. Solo se sube (comprimido) al presionar Guardar.
+ * quedaría la información. Cada archivo se sube solo (comprimido), uno por uno;
+ * los que no corresponden a ninguna estación esperan a que se presione Guardar.
  *
  * Los elementos se buscan por nombre local (sin depender del URI del
  * namespace) para tolerar variaciones entre versiones del software.
@@ -21,8 +22,12 @@
     const ESTACIONES = new Map((window.VOL_ESTACIONES || []).map(e => [e.permiso, e]));
     const LANG_URL = '//cdn.datatables.net/plug-ins/1.13.6/i18n/es-ES.json';
 
-    // Fuentes leídas: { id, nombre, leerTexto: () => Promise<string>, resumen, error }
+    // Archivos: { id, nombre, leerTexto: () => Promise<string>, estado, resumen, error, guardadoId }
+    // estado: espera | leyendo | subiendo | guardado | existia | revisar | error
     let fuentes = [];
+    let ultimoId = 0;
+    let corriendo = false;    // hay una carga en proceso
+    let pausa = null;         // motivo por el que se detuvo la fila
     let seleccion = null;     // id de la fuente mostrada
     let detalleCache = null;  // { id, datos } para no releer el archivo recién leído
     const tablas = {};
@@ -223,10 +228,44 @@
         return out;
     }
 
-    function progreso(i, n, nombre) {
-        $('#vol_progreso').toggle(n > 0 && i < n);
-        $('#vol_progreso_txt').text(`Leyendo ${i + 1} de ${n}: ${nombre || ''}`);
-        $('#vol_progreso_bar').css('width', (n ? (i / n) * 100 : 0) + '%');
+    const cuantos = (...estados) => fuentes.filter(f => estados.includes(f.estado)).length;
+
+    function pintarProgreso() {
+        const total = fuentes.length;
+        const pendientes = cuantos('espera', 'leyendo', 'subiendo');
+        const hechos = total - pendientes;
+        const actual = fuentes.find(f => f.estado === 'leyendo' || f.estado === 'subiendo');
+        const errores = cuantos('error'), revisar = cuantos('revisar');
+
+        let titulo = `Proceso terminado: ${fmtN(total)} ${total === 1 ? 'archivo' : 'archivos'}`;
+        if (actual) {
+            const r = actual.resumen;
+            const cual = r ? `${r.estacion ? r.estacion.nombre : r.enc.descripcion || actual.nombre}, ${fmtPeriodo(r.periodo)}` : actual.nombre;
+            titulo = `${actual.estado === 'leyendo' ? 'Leyendo' : 'Subiendo'} ${fmtN(hechos + 1)} de ${fmtN(total)} · ${cual}`;
+        } else if (pausa) {
+            titulo = 'Carga detenida: ' + pausa;
+        } else if (pendientes) {
+            titulo = 'Preparando la carga…';
+        }
+        const partes = [`${fmtN(cuantos('guardado'))} guardados`, `${fmtN(cuantos('existia'))} ya existían`, `${fmtN(errores)} con error`];
+        if (revisar) partes.push(`${fmtN(revisar)} por revisar`);
+        partes.push(`${fmtN(pendientes)} pendientes`);
+
+        $('#vol_progreso').toggle(total > 0);
+        $('#vol_progreso_txt').text(titulo).toggleClass('text-danger', !!pausa);
+        $('#vol_progreso_cuenta').text(partes.join(' · '));
+        $('#vol_progreso_bar').css('width', (total ? (hechos / total) * 100 : 0) + '%')
+            .toggleClass('progress-bar-striped progress-bar-animated', corriendo)
+            .toggleClass('bg-success', !pendientes && !errores && !revisar)
+            .toggleClass('bg-warning', !corriendo && (!!pausa || errores + revisar > 0));
+        $('#vol_reanudar').toggle(!!pausa && !corriendo);
+        $('#vol_limpiar').prop('disabled', corriendo);
+    }
+
+    function cambiar(f, estado, error = null) {
+        f.estado = estado;
+        f.error = error;
+        pintarArchivos();
     }
 
     // Deja respirar al navegador entre archivos para que la barra se pinte.
@@ -244,83 +283,146 @@
             toastr.warning('No se encontraron archivos XML.');
             return;
         }
-        await procesar(nuevas);
+        for (const f of nuevas) {
+            f.id = ++ultimoId;
+            f.estado = 'espera';
+            fuentes.push(f);
+        }
+        $('#vol_card_archivos').show();
+        if (nuevas.length === 1 && !corriendo) seleccion = null; // un solo archivo: se muestra su detalle
+        pintarArchivos();
+        procesarFila();
     }
 
-    async function procesar(nuevas) {
-        $('#vol_card_archivos').show();
-        let enLote = false;
-        for (let i = 0; i < nuevas.length; i++) {
-            const f = nuevas[i];
-            progreso(i, nuevas.length, f.nombre);
-            await respirar();
-            f.id = fuentes.length + 1;
-            try {
-                const datos = leerCovol(await f.leerTexto(), f.nombre);
-                f.resumen = resumir(datos);
-                // En memoria solo queda el detalle del primero del lote (el que se muestra);
-                // los demás se releen al hacer clic, para no cargar 40+ MB por archivo.
-                if (!enLote) { detalleCache = { id: f.id, datos }; enLote = true; }
-            } catch (e) {
-                f.error = e.message;
+    // Lee y sube uno por uno. Si ya está corriendo, lo recién agregado se forma en la misma fila.
+    async function procesarFila() {
+        if (corriendo) return;
+        corriendo = true;
+        pausa = null;
+        const antes = { guardado: cuantos('guardado'), existia: cuantos('existia') };
+        try {
+            let f;
+            while (!pausa && (f = fuentes.find(x => x.estado === 'espera'))) {
+                if (!f.resumen && !await leer(f)) continue;
+                if (!f.resumen.estacion && !f.confirmado) { cambiar(f, 'revisar'); continue; }
+                await subir(f);
             }
-            fuentes.push(f);
+        } finally {
+            corriendo = false;
             pintarArchivos();
         }
-        progreso(nuevas.length, nuevas.length);
-        const primero = fuentes.find(f => f.resumen && f.id > fuentes.length - nuevas.length);
-        if (primero && (seleccion === null || nuevas.length === 1)) mostrar(primero.id);
+
+        const nuevos = cuantos('guardado') - antes.guardado;
+        if (nuevos) $(document).trigger('volumetricos:guardado'); // refresca el tablero una sola vez
+        if (pausa) { toastr.error(esc(pausa), 'Carga detenida'); return; }
+        const errores = cuantos('error'), revisar = cuantos('revisar');
+        const texto = [`${fmtN(nuevos)} guardados`, `${fmtN(cuantos('existia') - antes.existia)} ya existían`];
+        if (errores) texto.push(`${fmtN(errores)} con error`);
+        if (revisar) texto.push(`${fmtN(revisar)} por revisar`);
+        toastr[errores || revisar ? 'warning' : 'success'](texto.join(' · '), 'Carga terminada');
+    }
+
+    async function leer(f) {
+        cambiar(f, 'leyendo');
+        await respirar();
+        let datos;
+        try {
+            datos = leerCovol(await f.leerTexto(), f.nombre);
+            f.resumen = resumir(datos);
+        } catch (e) {
+            cambiar(f, 'error', e.message);
+            return false;
+        }
+        // En memoria solo queda el detalle del que se muestra; los demás se
+        // releen al hacer clic, para no cargar 40+ MB por archivo.
+        if (seleccion === null) {
+            detalleCache = { id: f.id, datos };
+            mostrar(f.id).catch(e => console.error(e)); // un fallo de la vista previa no detiene la carga
+        }
+        return true;
+    }
+
+    async function subir(f) {
+        cambiar(f, 'subiendo');
+        let gz;
+        try {
+            gz = await new Response((await f.leerBlob()).stream().pipeThrough(new CompressionStream('gzip'))).blob();
+        } catch (e) {
+            cambiar(f, 'error', 'No se pudo leer el archivo: ' + e.message);
+            return;
+        }
+
+        let resp;
+        try {
+            resp = await fetch(routeUrl('volumetricos.guardar') + '?nombre=' + encodeURIComponent(f.nombre), {
+                method: 'POST', body: gz, headers: { 'Content-Type': 'application/gzip', Accept: 'application/json' },
+            });
+        } catch (e) {
+            pausar(f, 'No hay conexión con el servidor.');
+            return;
+        }
+        const r = await resp.json().catch(() => null) || {};
+        // Sin sesión, sin permiso o sin NAS fallarían todos los que siguen: mejor detener la fila.
+        if (resp.status === 401) { pausar(f, 'Tu sesión expiró. Inicia sesión en otra pestaña y reintenta.'); return; }
+        if (resp.status === 403 || resp.status === 503) { pausar(f, r.error || 'El servidor no está disponible.'); return; }
+
+        if (r.id) f.guardadoId = r.id;
+        if (resp.ok && r.id) {
+            f.nota = r.archivo_agregado ? 'Los datos ya estaban; se agregó el archivo original'
+                : r.vigente ? null : 'Ya había una versión más reciente de ese mes; esta quedó como anterior';
+            cambiar(f, 'guardado');
+        } else if (r.id) {
+            cambiar(f, 'existia');
+        } else {
+            cambiar(f, 'error', r.error || 'El servidor no respondió correctamente.');
+        }
+    }
+
+    // El archivo regresa a la fila para subirse al reanudar.
+    function pausar(f, motivo) {
+        pausa = motivo;
+        cambiar(f, 'espera');
+    }
+
+    function reintentar(id) {
+        const f = fuentes.find(x => x.id === id);
+        if (!f || (f.estado !== 'error' && f.estado !== 'revisar')) return;
+        if (f.estado === 'revisar') f.confirmado = true;
+        cambiar(f, 'espera');
+        procesarFila();
     }
 
     /* ------------------------------------------------------------------ */
     /* Tabla de archivos leídos                                            */
     /* ------------------------------------------------------------------ */
+    const ESTADOS = {
+        espera: ['bg-secondary', 'En espera'],
+        leyendo: ['bg-primary', 'Leyendo…'],
+        subiendo: ['bg-primary', 'Subiendo…'],
+        guardado: ['bg-success', 'Guardado'],
+        existia: ['bg-info text-dark', 'Ya existía'],
+        revisar: ['bg-warning text-dark', 'Sin estación'],
+        error: ['bg-danger', 'Error'],
+    };
+
     function estadoDe(f, repetidos) {
-        if (f.error) return `<span class="badge bg-danger" title="${esc(f.error)}">Error</span>`;
+        const [clase, texto] = ESTADOS[f.estado];
+        const activo = f.estado === 'leyendo' || f.estado === 'subiendo';
+        let html = `<span class="badge ${clase}">${activo ? '<span class="spinner-border spinner-border-sm" style="width:.7rem;height:.7rem"></span> ' : ''}${texto}</span>`;
         const r = f.resumen;
-        if (!r.estacion) return '<span class="badge bg-warning text-dark" title="El permiso no corresponde a ninguna estación del catálogo">Sin estación</span>';
-        if (repetidos.has(r.enc.permiso + '|' + r.periodo)) return '<span class="badge bg-info text-dark" title="Hay otro archivo de la misma estación y mes; al guardar se tomaría el generado más reciente">Repetido</span>';
-        return '<span class="badge bg-success">OK</span>';
+        if (r && repetidos.has(r.enc.permiso + '|' + r.periodo)) html += ' <span class="badge bg-info text-dark" title="Hay otro archivo de la misma estación y mes; queda vigente el generado más reciente">Repetido</span>';
+        if (f.estado === 'revisar') html += '<div class="small text-muted">El permiso no está en el catálogo; revisa y presiona Guardar</div>';
+        if (f.estado === 'error' && r) html += `<div class="small text-danger">${esc(f.error)}</div>`;
+        if (f.estado === 'guardado' && f.nota) html += `<div class="small text-muted">${esc(f.nota)}</div>`;
+        return html;
     }
 
     function accionDe(f) {
-        if (f.guardadoId) {
-            return `<a class="btn btn-sm btn-outline-secondary vol-accion" href="${esc(routeUrl('volumetricos.descargar', { id: f.guardadoId }))}"><i class="fa-solid fa-download"></i> Descargar XML</a>`;
-        }
-        if (f.guardando) return '<button type="button" class="btn btn-sm btn-primary vol-accion" disabled><span class="spinner-border spinner-border-sm"></span> Guardando…</button>';
-        return '<button type="button" class="btn btn-sm btn-primary vol-accion vol-guardar"><i class="fa-solid fa-floppy-disk"></i> Guardar</button>';
-    }
-
-    async function guardar(id) {
-        const f = fuentes.find(x => x.id === id);
-        if (!f || !f.resumen || f.guardando || f.guardadoId) return;
-        f.guardando = true;
-        pintarArchivos();
-        try {
-            const gz = await new Response((await f.leerBlob()).stream().pipeThrough(new CompressionStream('gzip'))).blob();
-            const resp = await fetch(routeUrl('volumetricos.guardar') + '?nombre=' + encodeURIComponent(f.nombre), {
-                method: 'POST', body: gz, headers: { 'Content-Type': 'application/gzip', Accept: 'application/json' },
-            });
-            const r = await resp.json().catch(() => ({ error: 'El servidor no respondió correctamente.' }));
-            if (r.id) f.guardadoId = r.id;
-            if (resp.ok && r.archivo_agregado) {
-                toastr.success('Los datos ya estaban guardados; se agregó el archivo original.');
-                $(document).trigger('volumetricos:guardado');
-            } else if (resp.ok) {
-                toastr.success(`Guardado: ${fmtN(r.movimiento)} movimientos y ${fmtN(r.bitacora)} eventos de bitácora.`);
-                if (!r.vigente) toastr.info('Ya había una versión más reciente de ese mes; esta quedó como anterior.');
-                $(document).trigger('volumetricos:guardado');
-            } else if (r.id) {
-                toastr.info(r.error);
-            } else {
-                toastr.error(esc(r.error || 'No se pudo guardar.'));
-            }
-        } catch (e) {
-            toastr.error('No se pudo guardar: ' + esc(e.message));
-        } finally {
-            f.guardando = false;
-            pintarArchivos();
-        }
+        // En otra pestaña: así la descarga no dispara el aviso de salir a media carga.
+        if (f.guardadoId) return `<a class="btn btn-sm btn-outline-secondary vol-accion" target="_blank" rel="noopener" href="${esc(routeUrl('volumetricos.descargar', { id: f.guardadoId }))}"><i class="fa-solid fa-download"></i> Descargar XML</a>`;
+        if (f.estado === 'revisar') return '<button type="button" class="btn btn-sm btn-primary vol-accion vol-subir"><i class="fa-solid fa-floppy-disk"></i> Guardar</button>';
+        if (f.estado === 'error') return '<button type="button" class="btn btn-sm btn-outline-danger vol-accion vol-subir"><i class="fa-solid fa-rotate-right"></i> Reintentar</button>';
+        return '';
     }
 
     function pintarArchivos() {
@@ -334,7 +436,7 @@
         const filas = fuentes.map(f => {
             const r = f.resumen;
             const archivo = esc(f.nombre) + (f.origen ? `<div class="text-muted small">${esc(f.origen)}</div>` : '');
-            if (!r) return `<tr data-id="${f.id}" class="table-danger"><td>${estadoDe(f, repetidos)}</td><td colspan="8">${esc(f.error)}</td><td class="small">${archivo}</td><td></td></tr>`;
+            if (!r) return `<tr data-id="${f.id}" class="${f.error ? 'table-danger' : ''}"><td>${estadoDe(f, repetidos)}</td><td colspan="8">${esc(f.error)}</td><td class="small text-break">${archivo}</td><td class="text-nowrap">${accionDe(f)}</td></tr>`;
             const est = r.estacion ? esc(r.estacion.nombre) : `<span class="text-muted">${esc(r.enc.descripcion)}</span>`;
             return `<tr data-id="${f.id}" class="${f.id === seleccion ? 'table-active' : ''}">
                 <td>${estadoDe(f, repetidos)}</td><td>${est}</td><td>${esc(r.enc.claveInstalacion)}</td><td class="text-nowrap">${esc(r.enc.permiso)}</td>
@@ -345,6 +447,7 @@
         });
         $('#vol_archivos tbody').html(filas.join(''));
         $('#vol_n_archivos').text(fuentes.length);
+        pintarProgreso();
     }
 
     /* ------------------------------------------------------------------ */
@@ -361,16 +464,15 @@
             datos = detalleCache.datos;
         } else {
             $('#vol_detalle').css('opacity', .4);
-            progreso(0, 1, f.nombre);
             await respirar();
             try {
                 datos = leerCovol(await f.leerTexto(), f.nombre);
+                if (seleccion !== id) return; // mientras se leía eligieron otro
                 detalleCache = { id, datos };
             } catch (e) {
                 toastr.error(e.message);
                 return;
             } finally {
-                progreso(1, 1);
                 $('#vol_detalle').css('opacity', 1);
             }
         }
@@ -540,12 +642,18 @@
 
         $('#vol_archivos tbody').on('click', '.vol-accion', function (e) {
             e.stopPropagation(); // que no abra también el detalle del renglón
-            if ($(this).hasClass('vol-guardar')) guardar(+$(this).closest('tr').data('id'));
+            if ($(this).hasClass('vol-subir')) reintentar(+$(this).closest('tr').data('id'));
         });
         $('#vol_archivos tbody').on('click', 'tr', function () { mostrar(+$(this).data('id')); });
 
+        $('#vol_reanudar').on('click', procesarFila);
+        window.addEventListener('beforeunload', e => {
+            if (corriendo) { e.preventDefault(); e.returnValue = ''; }
+        });
+
         $('#vol_limpiar').on('click', () => {
-            fuentes = []; seleccion = null; detalleCache = null;
+            if (corriendo) return;
+            fuentes = []; seleccion = null; detalleCache = null; pausa = null;
             pintarArchivos();
             $('#vol_card_archivos, #vol_detalle').hide();
         });
