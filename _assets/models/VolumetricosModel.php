@@ -1,50 +1,70 @@
 <?php
 /**
- * Base Volumetricos: guarda los reportes mensuales del SAT y los vuelve a leer.
+ * Base Volumetricos (PostgreSQL): guarda los reportes mensuales del SAT y los
+ * vuelve a leer. Tablas: docs/sql/2026-12-24_volumetricos_postgres_tablas.sql
  *
- * Usa una conexión aparte (no la compartida de los demás modelos) para que su
- * transacción y su base no interfieran con nada más. Los errores salen como
- * excepción; el controlador decide qué se le muestra al usuario.
+ * La conexión sale de _assets/classes/volumetricos_local_config.php (no se
+ * versiona; copiar volumetricos_local_config.example.php). Los errores salen
+ * como excepción; el controlador decide qué se le muestra al usuario.
  */
 class VolumetricosModel
 {
     private const LOTE = 4000;
 
-    /** Columna => tipo SQL, para insertar por lotes con OPENJSON. */
+    /** Columna => tipo SQL, para insertar por lotes con json_to_recordset. */
     private const COLS_MOVIMIENTO = [
-        'reporte_producto_id' => 'INT', 'tipo' => 'CHAR(1)', 'rfc' => 'VARCHAR(13)', 'nombre' => 'NVARCHAR(250)',
-        'permiso_proveedor' => 'VARCHAR(30)', 'cfdi_uuid' => 'VARCHAR(36)', 'tipo_cfdi' => 'VARCHAR(10)',
-        'fecha_transaccion' => 'DATETIMEOFFSET(0)', 'volumen' => 'DECIMAL(18,3)', 'um' => 'VARCHAR(4)',
-        'precio_compra' => 'DECIMAL(18,3)', 'precio_venta_publico' => 'DECIMAL(18,3)', 'precio_venta' => 'DECIMAL(18,3)',
+        'reporte_producto_id' => 'integer', 'tipo' => 'char(1)', 'rfc' => 'varchar(13)', 'nombre' => 'varchar(250)',
+        'permiso_proveedor' => 'varchar(30)', 'cfdi_uuid' => 'varchar(36)', 'tipo_cfdi' => 'varchar(10)',
+        'fecha_transaccion' => 'timestamptz(0)', 'fecha_transaccion_zona' => 'smallint',
+        'volumen' => 'numeric(18,3)', 'um' => 'varchar(4)',
+        'precio_compra' => 'numeric(18,3)', 'precio_venta_publico' => 'numeric(18,3)', 'precio_venta' => 'numeric(18,3)',
     ];
     private const COLS_BITACORA = [
-        'numero_registro' => 'INT', 'fecha_evento' => 'DATETIMEOFFSET(0)', 'usuario' => 'NVARCHAR(100)',
-        'tipo_evento' => 'SMALLINT', 'descripcion' => 'NVARCHAR(1000)', 'componente' => 'NVARCHAR(250)', 'es_alarma' => 'BIT',
+        'numero_registro' => 'integer', 'fecha_evento' => 'timestamptz(0)', 'fecha_evento_zona' => 'smallint',
+        'usuario' => 'varchar(100)', 'tipo_evento' => 'smallint', 'descripcion' => 'varchar(1000)',
+        'componente' => 'varchar(250)', 'es_alarma' => 'boolean',
     ];
+
+    /** timestamptz no conserva la zona del XML: cada una va también en su columna *_zona. */
+    private const FECHAS = ['fecha_reporte', 'fecha_medicion', 'fecha_transaccion', 'fecha_evento'];
 
     private PDO $db;
 
     public function __construct(?PDO $db = null)
     {
-        $this->db = $db ?? MySqlPdoHandler::getInstance()->createIsolatedConnection('Volumetricos');
+        $this->db = $db ?? self::conectar();
+    }
+
+    private static function conectar(): PDO
+    {
+        $archivo = dirname(__DIR__) . '/classes/volumetricos_local_config.php';
+        if (!is_file($archivo)) throw new LogicException('Falta _assets/classes/volumetricos_local_config.php');
+        $c = require $archivo;
+        $db = new PDO(
+            "pgsql:host={$c['host']};port={$c['port']};dbname={$c['database']};sslmode=require;connect_timeout=10",
+            $c['username'], $c['password'],
+            [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false]
+        );
+        $db->exec("SET TIME ZONE 'America/Ciudad_Juarez'"); // hora de subido_en
+        return $db;
     }
 
     public function buscarPorHuella(string $sha256): ?array
     {
         return $this->filas(
-            'SELECT id, archivo_nombre, archivo_ruta, num_permiso, CONVERT(CHAR(10), periodo, 120) AS periodo FROM dbo.reporte WHERE archivo_sha256 = ?', [$sha256]
+            "SELECT id, archivo_nombre, archivo_ruta, num_permiso, to_char(periodo, 'YYYY-MM-DD') AS periodo FROM reporte WHERE archivo_sha256 = ?", [$sha256]
         )[0] ?? null;
     }
 
     /** Datos para descargar el original. archivo_ruta es null en los reportes anteriores a la NAS. */
     public function archivo(int $id): ?array
     {
-        return $this->filas('SELECT archivo_nombre, archivo_ruta, archivo_sha256 FROM dbo.reporte WHERE id = ?', [$id])[0] ?? null;
+        return $this->filas('SELECT archivo_nombre, archivo_ruta, archivo_sha256 FROM reporte WHERE id = ?', [$id])[0] ?? null;
     }
 
     public function ponerRuta(int $id, string $ruta): void
     {
-        $this->ejecutar('UPDATE dbo.reporte SET archivo_ruta = ? WHERE id = ?', [$ruta, $id]);
+        $this->ejecutar('UPDATE reporte SET archivo_ruta = ? WHERE id = ?', [$ruta, $id]);
     }
 
     /**
@@ -85,6 +105,7 @@ class VolumetricosModel
         };
 
         foreach (VolumetricoXml::leer($ruta) as [$clase, $d]) {
+            $d = self::conZona($d);
             switch ($clase) {
                 case 'encabezado':
                     $enc = $d;
@@ -113,7 +134,7 @@ class VolumetricosModel
                     $pid = $reservar();
                     $cols = array_keys($d);
                     $this->ejecutar(
-                        'UPDATE dbo.reporte_producto SET ' . implode(', ', array_map(static fn($c) => "$c = ?", $cols)) . ' WHERE id = ?',
+                        'UPDATE reporte_producto SET ' . implode(', ', array_map(static fn($c) => "$c = ?", $cols)) . ' WHERE id = ?',
                         [...array_values($d), $pid]
                     );
                     $periodo ??= isset($d['fecha_medicion']) ? substr($d['fecha_medicion'], 0, 7) : null;
@@ -136,12 +157,12 @@ class VolumetricosModel
         if ($periodo === null) throw new RuntimeException('No se pudo saber de qué mes es el archivo.');
 
         foreach (['movimiento', 'bitacora'] as $t) {
-            $hay = (int) $this->filas("SELECT COUNT(*) AS n FROM dbo.$t WHERE reporte_id = ?", [$id])[0]['n'];
+            $hay = (int) $this->filas("SELECT COUNT(*) AS n FROM $t WHERE reporte_id = ?", [$id])[0]['n'];
             if ($hay !== $n[$t]) throw new RuntimeException("Se leyeron {$n[$t]} renglones de $t pero se guardaron $hay.");
         }
 
         $this->ejecutar(
-            'UPDATE dbo.reporte SET periodo = ?, total_movimientos = ?, total_eventos_bitacora = ?, total_alarmas = ? WHERE id = ?',
+            'UPDATE reporte SET periodo = ?, total_movimientos = ?, total_eventos_bitacora = ?, total_alarmas = ? WHERE id = ?',
             [$periodo . '-01', $n['movimiento'], $n['bitacora'], $n['alarmas'], $id]
         );
         $vigente = $this->definirVigente($id, $enc['num_permiso'], $periodo . '-01');
@@ -153,17 +174,19 @@ class VolumetricosModel
     /** Del mismo permiso y mes queda vigente el generado más recientemente. */
     private function definirVigente(int $id, string $permiso, string $periodo): bool
     {
+        // Dos cargas del mismo permiso y mes se deciden una después de la otra.
+        $this->filas('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ["$permiso|$periodo"]);
         $ganador = (int) $this->filas(
-            'SELECT TOP 1 id FROM dbo.reporte WITH (UPDLOCK, HOLDLOCK)
-             WHERE num_permiso = ? AND periodo = ? AND (vigente = 1 OR id = ?)
-             ORDER BY fecha_reporte DESC, id DESC',
+            'SELECT id FROM reporte
+             WHERE num_permiso = ? AND periodo = ? AND (vigente OR id = ?)
+             ORDER BY fecha_reporte DESC, id DESC LIMIT 1',
             [$permiso, $periodo, $id]
         )[0]['id'];
         $this->ejecutar(
-            'UPDATE dbo.reporte SET vigente = 0, reemplazado_por = ? WHERE num_permiso = ? AND periodo = ? AND id <> ? AND (vigente = 1 OR id = ?)',
+            'UPDATE reporte SET vigente = false, reemplazado_por = ? WHERE num_permiso = ? AND periodo = ? AND id <> ? AND (vigente OR id = ?)',
             [$ganador, $permiso, $periodo, $ganador, $id]
         );
-        $this->ejecutar('UPDATE dbo.reporte SET vigente = 1 WHERE id = ?', [$ganador]);
+        $this->ejecutar('UPDATE reporte SET vigente = true WHERE id = ?', [$ganador]);
         return $ganador === $id;
     }
 
@@ -177,23 +200,23 @@ class VolumetricosModel
         $rango = [sprintf('%04d-01-01', $anio), sprintf('%04d-01-01', $anio + 1)];
         $reportes = [];
         foreach ($this->filas(
-            'SELECT r.id, r.codigo_estacion, r.num_permiso, MONTH(r.periodo) AS mes, r.archivo_nombre, r.total_alarmas,
+            "SELECT r.id, r.codigo_estacion, r.num_permiso, r.mes, r.archivo_nombre, r.total_alarmas,
                     CASE WHEN r.archivo_ruta IS NULL THEN 0 ELSE 1 END AS con_original,
-                    CONVERT(VARCHAR(16), r.fecha_reporte, 120) AS generado, CONVERT(VARCHAR(16), r.subido_en, 120) AS subido_en,
-                    (SELECT COUNT(*) FROM dbo.reporte v WHERE v.num_permiso = r.num_permiso AND v.periodo = r.periodo) AS versiones
-             FROM dbo.reporte r WHERE r.vigente = 1 AND r.periodo >= ? AND r.periodo < ?', $rango
+                    to_char(" . self::horaLocal('r.fecha_reporte') . ", 'YYYY-MM-DD HH24:MI') AS generado, to_char(r.subido_en, 'YYYY-MM-DD HH24:MI') AS subido_en,
+                    (SELECT COUNT(*) FROM reporte v WHERE v.num_permiso = r.num_permiso AND v.periodo = r.periodo) AS versiones
+             FROM reporte r WHERE r.vigente AND r.periodo >= ? AND r.periodo < ?", $rango
         ) as $r) {
             $reportes[$r['id']] = $r + ['productos' => []];
         }
         foreach ($this->filas(
             "SELECT p.*, COALESCE(e.volumen, 0) AS ent_vol_cfdi
-             FROM dbo.reporte_producto p
-             INNER JOIN dbo.reporte r ON r.id = p.reporte_id
+             FROM reporte_producto p
+             INNER JOIN reporte r ON r.id = p.reporte_id
              LEFT JOIN (SELECT m.reporte_producto_id, SUM(m.volumen) AS volumen
-                        FROM dbo.movimiento m INNER JOIN dbo.reporte x ON x.id = m.reporte_id
-                        WHERE m.tipo = 'E' AND x.vigente = 1 AND x.periodo >= ? AND x.periodo < ?
+                        FROM movimiento m INNER JOIN reporte x ON x.id = m.reporte_id
+                        WHERE m.tipo = 'E' AND x.vigente AND x.periodo >= ? AND x.periodo < ?
                         GROUP BY m.reporte_producto_id) e ON e.reporte_producto_id = p.id
-             WHERE r.vigente = 1 AND r.periodo >= ? AND r.periodo < ? ORDER BY p.id", [...$rango, ...$rango]
+             WHERE r.vigente AND r.periodo >= ? AND r.periodo < ? ORDER BY p.id", [...$rango, ...$rango]
         ) as $p) {
             $reportes[$p['reporte_id']]['productos'][] = $p;
         }
@@ -204,9 +227,9 @@ class VolumetricosModel
     public function compras(int $id): array
     {
         return $this->filas(
-            "SELECT CONVERT(VARCHAR(33), m.fecha_transaccion, 126) AS fecha, COALESCE(p.marca_comercial, p.clave_producto) AS combustible,
+            "SELECT " . self::iso('m.fecha_transaccion') . " AS fecha, COALESCE(p.marca_comercial, p.clave_producto) AS combustible,
                     m.nombre AS proveedor, m.rfc, m.cfdi_uuid AS cfdi, m.precio_compra, m.volumen
-             FROM dbo.movimiento m INNER JOIN dbo.reporte_producto p ON p.id = m.reporte_producto_id
+             FROM movimiento m INNER JOIN reporte_producto p ON p.id = m.reporte_producto_id
              WHERE m.reporte_id = ? AND m.tipo = 'R' ORDER BY m.id", [$id]
         );
     }
@@ -215,37 +238,30 @@ class VolumetricosModel
     public function escribirXml(int $id, $fh): ?string
     {
         $enc = $this->filas(
-            'SELECT *, CONVERT(VARCHAR(33), fecha_reporte, 126) AS fecha_iso FROM dbo.reporte WHERE id = ?', [$id]
+            'SELECT *, ' . self::iso('fecha_reporte') . ' AS fecha_iso FROM reporte WHERE id = ?', [$id]
         )[0] ?? null;
         if (!$enc) return null;
         $enc['fecha_reporte'] = $enc['fecha_iso'];
-        foreach (['latitud', 'longitud'] as $c) $enc[$c] = self::decimal($enc[$c]);
 
         $productos = $this->filas(
-            'SELECT *, CONVERT(VARCHAR(33), fecha_medicion, 126) AS fecha_iso FROM dbo.reporte_producto WHERE reporte_id = ? ORDER BY id', [$id]
+            'SELECT *, ' . self::iso('fecha_medicion') . ' AS fecha_iso FROM reporte_producto WHERE reporte_id = ? ORDER BY id', [$id]
         );
-        foreach ($productos as &$p) {
-            $p['fecha_medicion'] = $p['fecha_iso'];
-            foreach (['existencia_final', 'rec_volumen', 'rec_importe', 'transporte_tarifa', 'ent_volumen', 'ent_importe'] as $c) $p[$c] = self::decimal($p[$c]);
-        }
+        foreach ($productos as &$p) $p['fecha_medicion'] = $p['fecha_iso'];
         unset($p);
 
         $movimientos = function (int $productoId, string $tipo) use ($id): Generator {
             $st = $this->db->prepare(
                 'SELECT rfc, nombre, permiso_proveedor, cfdi_uuid, tipo_cfdi, precio_compra,
-                        precio_venta_publico, precio_venta, CONVERT(VARCHAR(33), fecha_transaccion, 126) AS fecha_transaccion, volumen, um
-                 FROM dbo.movimiento WHERE reporte_id = ? AND tipo = ? AND reporte_producto_id = ? ORDER BY id'
+                        precio_venta_publico, precio_venta, ' . self::iso('fecha_transaccion') . ' AS fecha_transaccion, volumen, um
+                 FROM movimiento WHERE reporte_id = ? AND tipo = ? AND reporte_producto_id = ? ORDER BY id'
             );
             $st->execute([$id, $tipo, $productoId]);
-            while ($m = $st->fetch(PDO::FETCH_ASSOC)) {
-                foreach (['precio_compra', 'precio_venta_publico', 'precio_venta', 'volumen'] as $c) $m[$c] = self::decimal($m[$c]);
-                yield $m;
-            }
+            while ($m = $st->fetch(PDO::FETCH_ASSOC)) yield $m;
         };
         $bitacora = (function () use ($id): Generator {
             $st = $this->db->prepare(
-                'SELECT numero_registro, CONVERT(VARCHAR(33), fecha_evento, 126) AS fecha_evento, usuario, tipo_evento, descripcion, componente
-                 FROM dbo.bitacora WHERE reporte_id = ? ORDER BY id'
+                'SELECT numero_registro, ' . self::iso('fecha_evento') . ' AS fecha_evento, usuario, tipo_evento, descripcion, componente
+                 FROM bitacora WHERE reporte_id = ? ORDER BY id'
             );
             $st->execute([$id]);
             while ($b = $st->fetch(PDO::FETCH_ASSOC)) yield $b;
@@ -255,10 +271,37 @@ class VolumetricosModel
         return $enc['archivo_nombre'];
     }
 
-    /** SQL Server regresa los decimales menores a 1 sin el cero: ".500" / "-.500". */
-    private static function decimal(?string $v): ?string
+    /**
+     * Agrega a cada fecha su columna *_zona, en minutos respecto a UTC. Sin
+     * zona se toma como UTC, para no depender de la configuración del servidor.
+     */
+    private static function conZona(array $d): array
     {
-        return $v === null ? null : preg_replace('/^(-?)\./', '${1}0.', $v);
+        foreach (self::FECHAS as $c) {
+            if (!isset($d[$c])) continue;
+            $d[$c] = trim($d[$c]);
+            if (preg_match('/([+-])(\d{2}):?(\d{2})$/', substr($d[$c], 10), $m)) {
+                $d[$c . '_zona'] = ($m[1] === '-' ? -1 : 1) * ((int) $m[2] * 60 + (int) $m[3]);
+            } else {
+                if (!preg_match('/Z$/i', $d[$c])) $d[$c] .= 'Z';
+                $d[$c . '_zona'] = 0;
+            }
+        }
+        return $d;
+    }
+
+    /** SQL: la hora como venía en el XML, sin zona. */
+    private static function horaLocal(string $col): string
+    {
+        return "($col AT TIME ZONE 'UTC' + {$col}_zona * interval '1 minute')";
+    }
+
+    /** SQL: la fecha como venía en el XML: 2025-09-30T23:59:59-06:00 */
+    private static function iso(string $col): string
+    {
+        $z = "{$col}_zona";
+        return "to_char(" . self::horaLocal($col) . ", 'YYYY-MM-DD\"T\"HH24:MI:SS') || CASE WHEN $z < 0 THEN '-' ELSE '+' END"
+            . " || lpad((abs($z) / 60)::text, 2, '0') || ':' || lpad((abs($z) % 60)::text, 2, '0')";
     }
 
     /* ------------------------------------------------------------------ */
@@ -280,8 +323,8 @@ class VolumetricosModel
     private function insertar(string $tabla, array $datos): int
     {
         return (int) $this->filas(
-            "INSERT INTO dbo.$tabla (" . implode(', ', array_keys($datos)) . ') OUTPUT INSERTED.id VALUES ('
-            . implode(', ', array_fill(0, count($datos), '?')) . ')',
+            "INSERT INTO $tabla (" . implode(', ', array_keys($datos)) . ') VALUES ('
+            . implode(', ', array_fill(0, count($datos), '?')) . ') RETURNING id',
             array_values($datos)
         )[0]['id'];
     }
@@ -291,12 +334,11 @@ class VolumetricosModel
     {
         if (!$filas) return;
         $lista = implode(', ', array_keys($cols));
-        // CAST corta en silencio los textos largos: por eso el largo se revisa antes.
-        $select = $with = [];
+        // PostgreSQL también rechaza los textos largos, pero sin decir en qué columna.
+        $tipos = ['_n integer'];
         foreach ($cols as $c => $tipo) {
-            $select[] = "CAST(j.$c AS $tipo)";
-            $with[] = "$c NVARCHAR(4000) '$.$c'";
-            if (preg_match('/CHAR\((\d+)\)$/', $tipo, $m)) {
+            $tipos[] = "$c $tipo";
+            if (preg_match('/char\((\d+)\)$/', $tipo, $m)) {
                 foreach ($filas as $f) {
                     if (isset($f[$c]) && mb_strlen((string) $f[$c], 'UTF-8') > (int) $m[1]) {
                         throw new RuntimeException("Un valor de $c es más largo de lo que se puede guardar ({$m[1]} caracteres).");
@@ -307,8 +349,8 @@ class VolumetricosModel
         foreach ($filas as $i => &$f) $f['_n'] = $i;
         unset($f);
         $this->ejecutar(
-            "INSERT INTO dbo.$tabla (reporte_id, $lista)
-             SELECT ?, " . implode(', ', $select) . ' FROM OPENJSON(?) WITH (_n INT, ' . implode(', ', $with) . ') j ORDER BY j._n',
+            "INSERT INTO $tabla (reporte_id, $lista)
+             SELECT ?::integer, $lista FROM json_to_recordset(?::json) AS j(" . implode(', ', $tipos) . ') ORDER BY _n',
             [$reporteId, json_encode($filas, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)]
         );
         $filas = [];
