@@ -63,6 +63,16 @@ $prueba('ACLARACION se lee y se reescribe', static function () use ($min) {
     $p = idaYVuelta($min)[0];
     return $p['rec_aclaracion'] === 'Sin Recepciones' && $p['ent_aclaracion'] === 'Sin Entregas';
 });
+// Bloque opcional: terminal de donde salió el producto, antes del transporte.
+file_put_contents($min, str_replace($seccion('RECEPCIONES', 'Sin Recepciones'),
+    '<Covol:RECEPCIONES><Covol:Complemento><Covol:Complemento_Expendio><exp:TERMINALALMYDIST>'
+    . '<exp:Almacenamiento><exp:TerminalAlmYDist>612 CD. JUAREZ</exp:TerminalAlmYDist><exp:PermisoAlmYDist>PL/11072/ALM/2015</exp:PermisoAlmYDist></exp:Almacenamiento>'
+    . '<exp:Transporte><exp:PermisoTransporte>PL/10514/TRA/OM/2015</exp:PermisoTransporte></exp:Transporte>'
+    . '</exp:TERMINALALMYDIST></Covol:Complemento_Expendio></Covol:Complemento></Covol:RECEPCIONES>', $xml));
+$prueba('Almacenamiento se lee y se reescribe', static function () use ($min) {
+    $p = idaYVuelta($min)[0];
+    return $p['almacen_terminal'] === '612 CD. JUAREZ' && $p['almacen_permiso'] === 'PL/11072/ALM/2015' && $p['transporte_permiso'] === 'PL/10514/TRA/OM/2015';
+});
 unlink($min);
 foreach (array_slice($argv, 1) as $f) $prueba(basename($f), static fn() => (bool) idaYVuelta($f));
 

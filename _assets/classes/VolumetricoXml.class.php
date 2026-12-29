@@ -47,6 +47,8 @@ class VolumetricoXml
         'REPORTEDEVOLUMENMENSUAL/RECEPCIONES/SumaVolumenRecepcionMes/UM' => 'rec_um',
         'REPORTEDEVOLUMENMENSUAL/RECEPCIONES/TotalDocumentosMes' => 'rec_documentos',
         'REPORTEDEVOLUMENMENSUAL/RECEPCIONES/ImporteTotalRecepcionesMensual' => 'rec_importe',
+        'REPORTEDEVOLUMENMENSUAL/RECEPCIONES/Complemento/Complemento_Expendio/TERMINALALMYDIST/Almacenamiento/TerminalAlmYDist' => 'almacen_terminal',
+        'REPORTEDEVOLUMENMENSUAL/RECEPCIONES/Complemento/Complemento_Expendio/TERMINALALMYDIST/Almacenamiento/PermisoAlmYDist' => 'almacen_permiso',
         'REPORTEDEVOLUMENMENSUAL/RECEPCIONES/Complemento/Complemento_Expendio/TERMINALALMYDIST/Transporte/PermisoTransporte' => 'transporte_permiso',
         'REPORTEDEVOLUMENMENSUAL/RECEPCIONES/Complemento/Complemento_Expendio/TERMINALALMYDIST/Transporte/ClaveDeVehiculo' => 'transporte_vehiculo',
         'REPORTEDEVOLUMENMENSUAL/RECEPCIONES/Complemento/Complemento_Expendio/TERMINALALMYDIST/Transporte/TarifaDeTransporte' => 'transporte_tarifa',
