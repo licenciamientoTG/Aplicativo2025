@@ -7,7 +7,8 @@ use Smalot\PdfParser\Parser;
  * normaliza a una estructura común, independiente del banco.
  *
  * Soporta dos formatos:
- *   - Banorte:   "Reporte de Transferencia a Nacionales SPEI"
+ *   - Banorte:   "Reporte de Transferencia a Nacionales SPEI" y
+ *                "Reporte Traspasos SPEI"
  *   - Santander: "Comprobante de Operación"
  *
  * Uso: ComprobantePagoParser::parse($_FILES['x']['tmp_name'], $nombreOriginal)
@@ -56,7 +57,26 @@ class ComprobantePagoParser
             return $base;
         }
 
-        if (stripos($texto, 'Reporte de Transferencia') !== false
+        return self::parseTexto($texto, $nombreArchivo, $base);
+    }
+
+    /** Igual que parse(), a partir del texto ya extraído del PDF. */
+    public static function parseTexto(string $texto, string $nombreArchivo = '', array $base = []): array
+    {
+        $base += [
+            'archivo' => $nombreArchivo, 'banco' => self::BANCO_DESCONOCIDO,
+            'rfc_ordenante' => '', 'nombre_ordenante' => '',
+            'rfc_beneficiario' => '', 'nombre_beneficiario' => '',
+            'cuenta_cargo' => '', 'cuenta_abono' => '', 'importe' => 0.0,
+            'referencia' => '', 'fecha' => '', 'raw_ok' => false, 'error' => null,
+        ];
+
+        // El extractor a veces parte palabras ("NOR TE"): los títulos se
+        // comparan sin espacios.
+        $compacto = preg_replace('/\s+/', '', $texto);
+
+        if (stripos($compacto, 'ReporteTraspasosSPEI') !== false
+            || stripos($texto, 'Reporte de Transferencia') !== false
             || stripos($texto, 'BANCO MERCANTIL DEL NORTE') !== false) {
             return self::parseBanorte($texto, $base);
         }
@@ -83,7 +103,8 @@ class ComprobantePagoParser
         $r['nombre_beneficiario'] = self::campo($texto, 'Nombre del Beneficiario');
         $r['rfc_beneficiario']    = self::normalizarRfc(self::campo($texto, 'RFC Beneficiario'));
         $r['cuenta_cargo']        = self::campo($texto, 'Cuenta/ CLABE Ordenante');
-        $r['cuenta_abono']        = self::campo($texto, 'Cuenta/CLABE/Celular');
+        $r['cuenta_abono']        = self::campo($texto, 'Cuenta/CLABE/Celular')
+            ?: self::campo($texto, 'Cuenta/ CLABE Beneficiario');
         $r['importe']             = self::normalizarImporte(self::campo($texto, 'Importe a Transferir'));
         $r['referencia']          = self::campo($texto, 'Clave de Rastreo');
         $r['fecha']               = self::soloFecha(self::campo($texto, 'Fecha Aplicaci'));
@@ -170,10 +191,17 @@ class ComprobantePagoParser
 
     /**
      * Recorta cualquier residuo previo (ej. "ón" del acento partido) y deja
-     * desde la fecha dd/mm/aaaa en adelante.
+     * desde la fecha dd/mm/aaaa en adelante. El mes abreviado ("29/dic./2026")
+     * se convierte a número.
      */
     private static function soloFecha(string $valor): string
     {
+        $meses = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+        $valor = preg_replace_callback(
+            '/(\d{2})\/(' . implode('|', $meses) . ')\.?\/(\d{4})/i',
+            fn($m) => sprintf('%s/%02d/%s', $m[1], array_search(strtolower($m[2]), $meses) + 1, $m[3]),
+            $valor
+        );
         if (preg_match('/\d{2}\/\d{2}\/\d{4}.*/', $valor, $m)) {
             return trim($m[0]);
         }
