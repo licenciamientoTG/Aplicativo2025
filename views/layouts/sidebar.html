@@ -334,9 +334,18 @@
 
       {% endif %}
 
-      {% if authorized(45) %}
+      {% if authorized(45) or authorized(constant('Volumetricos::PERMISO')) %}
       <li class="sidebar-header">CONTABILIDAD</li>
-
+      {% endif %}
+      {% if authorized(constant('Volumetricos::PERMISO')) %} {# Volumétricos SAT - permiso propio, no depende de 45 ni 46 #}
+      <li class="sidebar-item">
+        <a class="sidebar-link" href="{{ url('volumetricos.index') }}">
+          <i data-feather="archive"></i>
+          <span class="align-middle">Volumétricos SAT</span>
+        </a>
+      </li>
+      {% endif %}
+      {% if authorized(45) %}
       {% if authorized(46) %}
       <li class="sidebar-item">
         <a data-bs-target="#accounting_tools" data-bs-toggle="collapse" class="sidebar-link collapsed"
