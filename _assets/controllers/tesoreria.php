@@ -65,6 +65,7 @@ class Tesoreria
         '0191789880',    // BBVA, Diaz Gas SA de CV (catálogo Id 3348, agregada 2026-12-17)
         '65508237291',   // Santander, SMA Picachos SA de CV (CLABE ...2910, catálogo Id 1928, agregada 2026-12-18)
         '65508237533',   // Santander, SMA Ventanas SA de CV (CLABE ...5331, catálogo Id 1929, agregada 2026-12-18)
+        '65508985231',   // Santander, Distribuidora Gasomex (catálogo Id 47, agregada 2026-12-29)
     ];
 
     /**

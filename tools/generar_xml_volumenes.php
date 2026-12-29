@@ -1,0 +1,240 @@
+<?php
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
+/**
+ * Genera un XML de volúmenes por día (mismo contenido que "Exportar XML" de /supply/bulkUpload),
+ * a partir de lo ya guardado en devTotalGas. Solo lectura: no consulta estaciones ni modifica la BD.
+ *
+ *   php tools/generar_xml_volumenes.php [--desde=2025-01-01] [--hasta=2026-11-30]
+ *                                       [--rfc=DGA930823KD3] [--salida=CARPETA]
+ *
+ * Salida: CARPETA/AAAA-MM/RFC_AAAA-MM-DD.xml y CARPETA/resumen.xlsx (una hoja por tipo de problema).
+ * Si ya hay un resumen.xlsx se renombra antes, para no perder las notas capturadas en él.
+ * Requiere PHP con el driver sqlsrv (p. ej. el de Herd: .config\herd\bin\php83\php.exe).
+ */
+$opt = getopt('', ['desde:', 'hasta:', 'rfc:', 'salida:']);
+
+$_SERVER['DOCUMENT_ROOT'] = dirname(__DIR__);
+$_SERVER['REQUEST_URI'] = '/';
+require $_SERVER['DOCUMENT_ROOT'] . '/_assets/classes/header.class.php';
+require $_SERVER['DOCUMENT_ROOT'] . '/_assets/classes/php_functions.php';
+spl_autoload_register(function ($class) {
+    if (file_exists(CLASSES . $class . '.class.php')) require CLASSES . $class . '.class.php';
+    if (file_exists(MODELS . $class . '.php')) require MODELS . $class . '.php';
+});
+
+$desde = $opt['desde'] ?? '2025-01-01';
+$hasta = $opt['hasta'] ?? '2026-11-30';
+$rfc   = strtoupper($opt['rfc'] ?? 'DGA930823KD3');
+$salida = rtrim($opt['salida'] ?? (getenv('USERPROFILE') . '/Downloads/XML_' . $rfc), '/\\');
+
+foreach ([$desde, $hasta] as $f) {
+    $d = DateTime::createFromFormat('Y-m-d', $f);
+    if (!$d || $d->format('Y-m-d') !== $f) exit("Fecha inválida: $f (formato AAAA-MM-DD)\n");
+}
+if (!preg_match('/^[A-ZÑ&0-9]{12,13}$/u', $rfc)) exit("RFC inválido: $rfc\n");
+
+// Mismas exclusiones que la página: 17 (getStationsByCompany) y 18 desde que xml.php la omite.
+const ESTACION_SIEMPRE_EXCLUIDA = 17;
+const ESTACION_18_FUERA_DESDE = '2026-07-13';
+
+$cabeceras   = new XsdReportesVolumenesModel();
+$estaciones  = new XsdEstacionServicioVolumenModel();
+$inventarios = new XsdEstacionServicioVolumenVendidoInventariosModel();
+$compras     = new XsdEstacionServicioVolumenCompradoModel();
+
+// Incluye estaciones hoy inactivas: en fechas pasadas pudieron haber reportado.
+$lista = MySqlPdoHandler::getInstance()->select(
+    'SELECT Codigo, Nombre FROM [TG].[dbo].[Estaciones] WHERE RFC = ? AND Codigo > 0 AND Codigo <> ? ORDER BY Codigo;',
+    [$rfc, ESTACION_SIEMPRE_EXCLUIDA]
+);
+if (!$lista) exit("No hay estaciones para el RFC $rfc\n");
+$nombres = array_column($lista, 'Nombre', 'Codigo');
+
+// hoja => encabezados (se les agrega "Revisado" y "Notas" al escribir)
+$hojas = [
+    'Sin XML'              => ['Fecha', 'Motivo'],
+    'Compras omitidas'     => ['Fecha', 'Estación', 'Permiso', 'Producto', 'Volumen', 'Precio', 'Proveedor', 'Transportista', 'Motivo', 'Id compra'],
+    'Compras precio 0'     => ['Fecha', 'Estación', 'Permiso', 'Producto', 'Volumen', 'Proveedor', 'Id compra'],
+    'Inventarios omitidos' => ['Fecha', 'Estación', 'Permiso', 'Producto', 'Inicial', 'Vendido', 'Final', 'Motivo'],
+    'Sin compras'          => ['Fecha', 'Estaciones en el XML'],
+    'Estación faltante'    => ['Fecha', 'Estación'],
+    'Estación omitida'     => ['Fecha', 'Estación', 'Motivo'],
+    'Inicial en cero'      => ['Fecha', 'Estación', 'Permiso', 'Producto', 'Inicial', 'Compras', 'Vendido', 'Final'],
+    'No cuadra'            => ['Fecha', 'Estación', 'Permiso', 'Producto', 'Inicial', 'Compras', 'Vendido', 'Final', 'Diferencia', 'Diferencia sin signo'],
+];
+$datos = array_fill_keys(array_keys($hojas), []);
+$productos = array_column(MySqlPdoHandler::getInstance()->select('SELECT cod, LTRIM(RTRIM(den)) AS den FROM [SG12].[dbo].[Productos] WHERE cod IN (SELECT DISTINCT controlGasProductId FROM [devTotalGas].[dbo].[creProductsByStations]);') ?: [], 'den', 'cod');
+$producto = fn(array $r) => $productos[$r['controlGasProductId']] ?? ($r['productoId'] . '-' . $r['subProductoId']);
+$presentes = [];   // codgas => [fecha => true]
+$generadas = [];   // fechas con archivo
+$fin = new DateTime($hasta);
+
+for ($dia = new DateTime($desde); $dia <= $fin; $dia->modify('+1 day')) {
+    $from = $dia->format('Y-m-d');
+    $cabecera = $cabeceras->get_cabecera($from);
+    if (!$cabecera) { $datos['Sin XML'][] = [$from, 'No hay reporte guardado']; continue; }
+
+    $xml = new SimpleXMLElement('<?xml version="1.0" encoding="UTF-8"?><ReporteVolumenes/>');
+    $xml->addAttribute('FechaReporteEstadistico', $cabecera['fechaReporteEstadistico']);
+    $xml->addAttribute('Version', $cabecera['version'] . '.0');
+    $nodoEstaciones = $xml->addChild('EstacionesServicioVolumen');
+    $nEstaciones = 0;
+    $nCompras = 0;
+
+    foreach ($nombres as $codgas => $nombre) {
+        if ($codgas == 18 && $from >= ESTACION_18_FUERA_DESDE) continue;
+
+        $station = $estaciones->get_station($cabecera['id'], $codgas);
+        if (!$station || empty($station['id'])) continue;   // sin datos ese día
+        $rows = $inventarios->get_inventory($station['id']) ?: [];
+        if (!$rows) continue;
+
+        $faltan = [];
+        if (empty($station['numeroPermisoCRE'])) $faltan[] = 'permiso CRE';
+        if (trim((string)$station['rfc']) === '') $faltan[] = 'RFC';
+        if (empty($station['imagenComercialId'])) $faltan[] = 'imagen comercial';
+        if (empty($station['estatusESId'])) $faltan[] = 'estatus';
+        if ($faltan) { $datos['Estación omitida'][] = [$from, $nombre, 'Falta ' . implode(', ', $faltan)]; continue; }
+
+        $presentes[$codgas][$from] = true;
+        $nEstaciones++;
+        $es = $nodoEstaciones->addChild('EstacionServicioVolumen');
+        $es->addAttribute('numeroPermisoCRE', (string)$station['numeroPermisoCRE']);
+        $es->addAttribute('RFC', trim($station['rfc']));
+        $es->addAttribute('ImagenComercialId', $station['imagenComercialId']);
+        $es->addAttribute('EstatusESId', $station['estatusESId']);
+
+        $comprado = [];
+        $nodoCompras = $es->addChild('EstacionServicioVolumenesComprados');
+        foreach ($compras->get_purchases($cabecera['id'], $station['id']) ?: [] as $row) {
+            $precio = round((float)$row['precioCompraSinDescuento'], 2);
+            $volumen = $row['volumenComprado'];
+            $problema = null;
+            if ($row['permisoTransportistaCRE'] == '-------PENDIENTE-------') $problema = 'transportista pendiente';
+            elseif (!is_numeric($volumen) || $volumen < 0 || $volumen > 999999999) $problema = 'volumen fuera de rango';
+            elseif ($precio < 0 || $precio > 99.99) $problema = "precio fuera de rango ($precio)";
+            if ($problema) {
+                $datos['Compras omitidas'][] = [$from, $nombre, $station['numeroPermisoCRE'], $producto($row), $volumen, $precio,
+                    $row['permisoProveedorCRE'], $row['permisoTransportistaCRE'], $problema, $row['id']];
+                continue;
+            }
+            if ($precio == 0) $datos['Compras precio 0'][] = [$from, $nombre, $station['numeroPermisoCRE'], $producto($row), $volumen, $row['permisoProveedorCRE'], $row['id']];
+
+            $c = $nodoCompras->addChild('EstacionServicioVolumenComprado');
+            $c->addAttribute('ProductoId', (string)$row['productoId']);
+            $c->addAttribute('SubProductoId', (string)$row['subProductoId']);
+            $c->addAttribute('SubproductoMarcaId', (string)$row['subproductoMarcaId']);
+            $c->addAttribute('TipoCompra', (string)$row['tipoCompra']);
+            $c->addAttribute('TipoDocumento', (string)$row['tipoDocumento']);
+            $c->addAttribute('PermisoProveedorCRE', (string)$row['permisoProveedorCRE']);
+            $c->addAttribute('VolumenComprado', (string)$volumen);
+            $c->addAttribute('PrecioCompraSinDescuento', (string)$precio);
+            $c->addAttribute('RecibioDescuento', (string)$row['recibioDescuento']);
+            if ($row['recibioDescuento'] == 1) {
+                $c->addAttribute('TipoDescuentoId', (string)$row['tipoDescuentoId']);
+                $c->addAttribute('PrecioCompraConDescuento', (string)$row['precioCompraConDescuento']);
+            }
+            $c->addAttribute('PagoServicioFlete', (string)$row['pagoServicioFlete']);
+            if ($row['pagoServicioFlete'] == 1) $c->addAttribute('CostoFlete', (string)round((float)$row['costoFlete'], 2));
+            $c->addAttribute('PermisoTransportistaCRE', (string)$row['permisoTransportistaCRE']);
+
+            $clave = $row['productoId'] . '-' . $row['subProductoId'];
+            $comprado[$clave] = ($comprado[$clave] ?? 0) + $volumen;
+            $nCompras++;
+        }
+
+        $nodoInventarios = $es->addChild('EstacionServicioVolumenesVendidosInventarios');
+        foreach ($rows as $row) {
+            $malos = array_filter(['inventarioInicial', 'volumenVendido', 'inventarioFinal'],
+                fn($k) => !is_numeric($row[$k] ?? null) || $row[$k] < 0 || $row[$k] > 999999999);
+            if ($malos) {
+                $datos['Inventarios omitidos'][] = [$from, $nombre, $station['numeroPermisoCRE'], $producto($row), $row['inventarioInicial'],
+                    $row['volumenVendido'], $row['inventarioFinal'], 'Valor inválido en ' . implode(', ', $malos)];
+                continue;
+            }
+
+            $i = $nodoInventarios->addChild('EstacionServicioVolumenVendidoInventarios');
+            $i->addAttribute('ProductoId', (string)$row['productoId']);
+            $i->addAttribute('SubProductoId', (string)$row['subProductoId']);
+            $i->addAttribute('SubproductoMarcaId', (string)$row['subproductoMarcaId']);
+            $i->addAttribute('InventarioInicial', (string)$row['inventarioInicial']);
+            $i->addAttribute('VolumenVendido', (string)$row['volumenVendido']);
+            $i->addAttribute('InventarioFinal', (string)$row['inventarioFinal']);
+            $i->addAttribute('ExportaProducto', '0');
+
+            $clave = $row['productoId'] . '-' . $row['subProductoId'];
+            $entradas = $comprado[$clave] ?? 0;
+            $dif = $row['inventarioFinal'] - ($row['inventarioInicial'] + $entradas - $row['volumenVendido']);
+            $fila = [$from, $nombre, $station['numeroPermisoCRE'], $producto($row), $row['inventarioInicial'], $entradas, $row['volumenVendido'], $row['inventarioFinal']];
+            if ($row['inventarioInicial'] == 0 && ($row['volumenVendido'] > 0 || $row['inventarioFinal'] > 0)) $datos['Inicial en cero'][] = $fila;
+            // ±2 lts es el truncado de decimales
+            if (abs($dif) > 2) $datos['No cuadra'][] = [...$fila, $dif, abs($dif)];
+        }
+    }
+
+    if (!$nEstaciones) { $datos['Sin XML'][] = [$from, "Sin estaciones de $rfc"]; continue; }
+    if (!$nCompras) $datos['Sin compras'][] = [$from, $nEstaciones];
+
+    $carpeta = $salida . '/' . $dia->format('Y-m');
+    if (!is_dir($carpeta) && !mkdir($carpeta, 0755, true)) exit("No se pudo crear $carpeta\n");
+    if ($xml->asXML("$carpeta/{$rfc}_$from.xml") === false) exit("No se pudo escribir el XML de $from\n");
+    $generadas[] = $from;
+    if ($dia->format('j') === '1') echo "$from ...\n";
+}
+
+// Estaciones ausentes en un día, entre su primer y último día con datos
+foreach ($presentes as $codgas => $fechas) {
+    $primero = min(array_keys($fechas));
+    $ultimo = max(array_keys($fechas));
+    foreach ($generadas as $f) {
+        if ($f > $primero && $f < $ultimo && !isset($fechas[$f])) $datos['Estación faltante'][] = [$f, $nombres[$codgas]];
+    }
+}
+
+if (!is_dir($salida)) mkdir($salida, 0755, true);
+
+sort($datos['Estación faltante']);
+usort($datos['No cuadra'], fn($a, $b) => [$b[9], $a[0]] <=> [$a[9], $b[0]]);   // las diferencias más grandes primero
+
+$libro = new PhpOffice\PhpSpreadsheet\Spreadsheet();
+$indice = $libro->getActiveSheet()->setTitle('Resumen');
+$indice->fromArray([['Hoja', 'Renglones', 'Días afectados']]);
+$indice->fromArray([['XML generados', count($generadas), count($generadas)]], null, 'A2');
+
+foreach ($hojas as $titulo => $encabezados) {
+    $encabezados = [...$encabezados, 'Revisado', 'Notas'];
+    $filas = $datos[$titulo];
+    $n = $indice->getHighestRow() + 1;
+    $indice->fromArray([[$titulo, count($filas), count(array_unique(array_column($filas, 0)))]], null, "A$n", true);
+    $indice->getCell("A$n")->getHyperlink()->setUrl("sheet://'$titulo'!A1");
+
+    $hoja = $libro->createSheet()->setTitle($titulo);
+    foreach ($filas as &$f) $f[0] = PhpOffice\PhpSpreadsheet\Shared\Date::PHPToExcel($f[0]);
+    unset($f);
+    $hoja->fromArray([$encabezados]);
+    if ($filas) $hoja->fromArray($filas, null, 'A2', true);
+    $ultima = PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex(count($encabezados));
+    $hoja->getStyle('A2:A' . max(2, count($filas) + 1))->getNumberFormat()->setFormatCode('dd/mm/yyyy');
+    $hoja->setAutoFilter("A1:$ultima" . (count($filas) + 1));
+}
+
+foreach ($libro->getAllSheets() as $hoja) {
+    $hoja->freezePane('A2');
+    $hoja->getStyle('A1:' . $hoja->getHighestColumn() . '1')->getFont()->setBold(true);
+    foreach ($hoja->getColumnIterator() as $col) {
+        $letra = $col->getColumnIndex();
+        $ancho = max(10, mb_strlen((string)$hoja->getCell($letra . '1')->getValue()) + 4);
+        if (in_array($hoja->getCell($letra . '1')->getValue(), ['Estación', 'Permiso', 'Producto', 'Proveedor', 'Transportista', 'Motivo', 'Notas', 'Hoja'], true)) $ancho = 26;
+        $hoja->getColumnDimension($letra)->setWidth($ancho);
+    }
+}
+$libro->setActiveSheetIndex(0);
+
+$ruta = "$salida/resumen.xlsx";
+if (is_file($ruta) && !rename($ruta, "$salida/resumen_anterior_" . date('Ymd_His') . '.xlsx')) {
+    exit("No se pudo respaldar resumen.xlsx (¿abierto en Excel?)\n");
+}
+(new PhpOffice\PhpSpreadsheet\Writer\Xlsx($libro))->save($ruta);
+
+echo count($generadas), " archivos en $salida\n";
+foreach ($datos as $tipo => $filas) echo "  $tipo: ", count($filas), "\n";
