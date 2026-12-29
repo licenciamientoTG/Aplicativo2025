@@ -1012,9 +1012,11 @@ class DespachosModel extends Model
                                 WHEN t2.tipval = 4 THEN 'Débito'
                             END Tipo,
                             t1.nrofac Factura,
-                            t1.satuid UUID
+                            t1.satuid UUID,
+                            CASE WHEN cp.codcli IS NULL THEN 0 ELSE 1 END AS Propio
                         FROM
                             [SG12].[dbo].[Despachos] t1 WITH (NOLOCK)
+                            LEFT JOIN [TG].[dbo].[clientes_consumo_propio] cp WITH (NOLOCK) ON cp.codcli = t1.codcli AND cp.activo = 1
                             LEFT JOIN [SG12].[dbo].[Clientes] t2 ON t1.codcli = t2.cod
                             LEFT JOIN [SG12].[dbo].[Gasolineras] t3 ON t1.codgas = t3.cod
                             LEFT JOIN [SG12].[dbo].[Productos] t4 ON t1.codprd = t4.cod

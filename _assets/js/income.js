@@ -1451,6 +1451,22 @@ function print(despacho) {
 
 }
 
+// Fila de filtros por columna arriba de los títulos. Llamar antes de crear la DataTable.
+function add_dispatches_credit_filters(selector){
+    $(selector + ' thead tr.filter').remove();
+    $(selector + ' thead').prepend($(selector + ' thead tr').clone().addClass('filter'));
+    $(selector + ' thead tr.filter th').each(function () {
+        var title = $(this).text();
+        $(this).html('<input type="text" class="form-control form-control-sm" placeholder=" ' + title + '" />');
+    });
+    $(selector + ' thead tr.filter th input').on('keyup change', function () {
+        $(selector).DataTable()
+            .column($(this).parent().index())
+            .search(this.value)
+            .draw();
+    });
+}
+
 async function dispatches_credit_client_table(){
     if ($.fn.DataTable.isDataTable('#dispatches_credit_client_table')) {
         $('#dispatches_credit_client_table').DataTable().destroy();  // Destruye la tabla existente
@@ -1458,6 +1474,7 @@ async function dispatches_credit_client_table(){
         // $('#dispatches_credit_client_table tbody').empty(); // Limpia el cuerpo
         // $('#dispatches_credit_client_table tfoot').empty(); // Limpia el pie de tabla si lo usas
     }
+    add_dispatches_credit_filters('#dispatches_credit_client_table');
     var fromDate = document.getElementById('from').value;
     var untilDate = document.getElementById('until').value;
 
@@ -1512,8 +1529,8 @@ async function dispatches_credit_client_table(){
             {'data': 'client'},
             {'data': 'product'},
             {'data': 'dispatch'},
-            {'data': 'import', 'render': $.fn.dataTable.render.number( ',', '.', 2, '$')},
-            {'data': 'can', 'render': $.fn.dataTable.render.number( ',', '.', 3)},
+            {'data': 'import', 'className': 'text-end', 'render': $.fn.dataTable.render.number( ',', '.', 2, '$')},
+            {'data': 'can', 'className': 'text-end', 'render': $.fn.dataTable.render.number( ',', '.', 3)},
             {'data': 'series'},
             {'data': 'nrofac'},
         ],
@@ -1533,6 +1550,65 @@ async function dispatches_credit_client_table(){
         dispatches_credit_client_table.clear().draw();
         dispatches_credit_client_table.ajax.reload();
         $('#dispatches_credit_client_table').waitMe('hide');
+    });
+}
+
+// Despachos de clientes de crédito sin factura (pestaña "Sin facturar")
+function dispatches_credit_unbilled_table(){
+    var fromDate = document.getElementById('from_unbilled').value;
+    var untilDate = document.getElementById('until_unbilled').value;
+
+    if ($.fn.DataTable.isDataTable('#dispatches_credit_unbilled_table')) {
+        $('#dispatches_credit_unbilled_table').DataTable().destroy();
+    }
+    add_dispatches_credit_filters('#dispatches_credit_unbilled_table');
+
+    $('#dispatches_credit_unbilled_table').DataTable({
+        destroy: true,
+        order: [0, "asc"],
+        dom: '<"top"Bf>rt<"bottom"lip>',
+        pageLength: 150,
+        deferRender: true,
+        buttons: [
+            {
+                extend: 'excel',
+                className: 'btn btn-success',
+                text: ' Excel',
+                title: 'Despachos sin facturar Credito del ' + fromDate + ' al ' + untilDate
+            }
+        ],
+        ajax: {
+            // tipo 3 = crédito, 'pendiente' = sin factura
+            url: '/income/datatables_pending_dispatches_for_invoice/' + fromDate + '/' + untilDate + '/3/pendiente',
+            error: function() {
+                $('.table-responsive').removeClass('loading');
+                alertify.myAlert(
+                    `<div class="container text-center text-danger">
+                        <h4 class="mt-2 text-danger">¡Error!</h4>
+                    </div>
+                    <div class="text-dark">
+                        <p class="text-center">No se pudo consultar los despachos. Intentelo nuevamente.</p>
+                    </div>`
+                );
+            },
+            beforeSend: function() {
+                $('.table-responsive').addClass('loading');
+            },
+            complete: function () {
+                $('.table-responsive').removeClass('loading');
+            }
+        },
+        columns: [
+            {'data': 'FECHA'},
+            {'data': 'DESPACHO'},
+            {'data': 'ESTACIÓN', 'render': $.fn.dataTable.render.text()},
+            {'data': 'PRODUCTO', 'render': $.fn.dataTable.render.text()},
+            {'data': 'CANTIDAD', 'className': 'text-end', 'render': $.fn.dataTable.render.number( ',', '.', 3)},
+            {'data': 'MONTO', 'className': 'text-end', 'render': $.fn.dataTable.render.number( ',', '.', 2, '$')},
+            {'data': 'CODCLIENTE'},
+            {'data': 'CLIENTE', 'render': $.fn.dataTable.render.text()},
+            {'data': 'TIPO'},
+        ],
     });
 }
 

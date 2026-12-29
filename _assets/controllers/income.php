@@ -2945,6 +2945,7 @@ function invoice_client_desp(){
                     'TIPO'      => $dispatch['Tipo'],
                     'FACTURA'   => $dispatch['Factura'],
                     'UUID'      => $dispatch['UUID'],
+                    'PROPIO'    => (int)$dispatch['Propio'],
                 );
             }
         }
