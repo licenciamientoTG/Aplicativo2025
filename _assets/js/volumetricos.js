@@ -370,6 +370,7 @@
         if (resp.ok && r.id) {
             f.nota = r.archivo_agregado ? 'Los datos ya estaban; se agregó el archivo original'
                 : r.vigente ? null : 'Ya había una versión más reciente de ese mes; esta quedó como anterior';
+            f.invalidas = r.invalidas || [];
             cambiar(f, 'guardado');
         } else if (r.id) {
             cambiar(f, 'existia');
@@ -413,6 +414,7 @@
         if (r && repetidos.has(r.enc.permiso + '|' + r.periodo)) html += ' <span class="badge bg-info text-dark" title="Hay otro archivo de la misma estación y mes; queda vigente el generado más reciente">Repetido</span>';
         if (f.estado === 'revisar') html += '<div class="small text-muted">El permiso no está en el catálogo; revisa y presiona Guardar</div>';
         if (f.estado === 'error' && r) html += `<div class="small text-danger">${esc(f.error)}</div>`;
+        if (f.estado === 'guardado' && f.invalidas?.length) html += `<div class="small text-danger fw-semibold">Con error: existencia inválida en ${esc(f.invalidas.join(', '))}</div>`;
         if (f.estado === 'guardado' && f.nota) html += `<div class="small text-muted">${esc(f.nota)}</div>`;
         return html;
     }
@@ -436,13 +438,12 @@
         const filas = fuentes.map(f => {
             const r = f.resumen;
             const archivo = esc(f.nombre) + (f.origen ? `<div class="text-muted small">${esc(f.origen)}</div>` : '');
-            if (!r) return `<tr data-id="${f.id}" class="${f.error ? 'table-danger' : ''}"><td>${estadoDe(f, repetidos)}</td><td colspan="8">${esc(f.error)}</td><td class="small text-break">${archivo}</td><td class="text-nowrap">${accionDe(f)}</td></tr>`;
+            if (!r) return `<tr data-id="${f.id}" class="${f.error ? 'table-danger' : ''}"><td>${estadoDe(f, repetidos)}</td><td colspan="7">${esc(f.error)}</td><td class="small text-break">${archivo}</td><td class="text-nowrap">${accionDe(f)}</td></tr>`;
             const est = r.estacion ? esc(r.estacion.nombre) : `<span class="text-muted">${esc(r.enc.descripcion)}</span>`;
             return `<tr data-id="${f.id}" class="${f.id === seleccion ? 'table-active' : ''}">
                 <td>${estadoDe(f, repetidos)}</td><td>${est}</td><td>${esc(r.enc.claveInstalacion)}</td><td class="text-nowrap">${esc(r.enc.permiso)}</td>
                 <td class="text-nowrap">${esc(fmtPeriodo(r.periodo))}</td><td class="text-nowrap">${esc(fmtF(r.enc.fechaReporte))}</td>
                 <td class="vol-num">${fmtN(r.nRec)}</td><td class="vol-num">${fmtN(r.nEnt)}</td>
-                <td class="vol-num">${r.nAlarmas ? `<span class="badge bg-warning text-dark">${fmtN(r.nAlarmas)}</span>` : '0'}</td>
                 <td class="small text-break">${archivo}</td><td class="text-nowrap">${accionDe(f)}</td></tr>`;
         });
         $('#vol_archivos tbody').html(filas.join(''));
@@ -524,7 +525,7 @@
                     <span class="badge bg-light text-dark">${esc([p.clave, p.subclave].filter(Boolean).join(' · '))}${p.octanaje ? ' · ' + p.octanaje + ' oct.' : ''}</span>
                 </div>
                 <div class="row g-2">
-                    <div class="col-4"><div class="vol-sub">Existencia final</div><div class="vol-cifra">${fmtN(Math.round(p.existencia ?? 0))} L</div></div>
+                    <div class="col-4"><div class="vol-sub">Existencia final</div><div class="vol-cifra">${Math.abs(p.existencia) >= 1e15 ? '<span class="text-danger">Dato inválido</span>' : fmtN(Math.round(p.existencia ?? 0)) + ' L'}</div></div>
                     <div class="col-4"><div class="vol-sub">Recepciones</div><div class="vol-cifra">${fmtN(Math.round(p.rec.volumen ?? 0))} L</div><div class="vol-sub">${fmtN(p.rec.total)} · ${fmt$(p.rec.importe)}</div></div>
                     <div class="col-4"><div class="vol-sub">Entregas</div><div class="vol-cifra">${fmtN(Math.round(p.ent.volumen ?? 0))} L</div><div class="vol-sub">${fmtN(p.ent.total)} · ${fmt$(p.ent.importe)}</div></div>
                 </div>
@@ -538,9 +539,9 @@
     function pintarResumen(d) {
         const t = { ex: 0, rn: 0, rv: 0, rd: 0, ri: 0, en: 0, ev: 0, ed: 0, ei: 0, cv: 0 };
         const filas = d.productos.map(p => {
-            t.ex += p.existencia || 0; t.rn += p.rec.total || 0; t.rv += p.rec.volumen || 0; t.rd += p.rec.documentos || 0; t.ri += p.rec.importe || 0;
+            t.ex += Math.abs(p.existencia) >= 1e15 ? 0 : p.existencia || 0; t.rn += p.rec.total || 0; t.rv += p.rec.volumen || 0; t.rd += p.rec.documentos || 0; t.ri += p.rec.importe || 0;
             t.en += p.ent.total || 0; t.ev += p.ent.volumen || 0; t.ed += p.ent.documentos || 0; t.ei += p.ent.importe || 0; t.cv += p.entVolCfdi;
-            return `<tr><td>${esc(p.nombre)}</td><td class="vol-num">${fmtL(p.existencia)}</td>
+            return `<tr><td>${esc(p.nombre)}</td><td class="vol-num">${Math.abs(p.existencia) >= 1e15 ? '<span class="text-danger">Dato inválido</span>' : fmtL(p.existencia)}</td>
                 <td class="vol-num">${fmtN(p.rec.total)}</td><td class="vol-num">${fmtL(p.rec.volumen)}</td><td class="vol-num">${fmtN(p.rec.documentos)}</td><td class="vol-num">${fmt$(p.rec.importe)}</td>
                 <td class="vol-num">${fmtN(p.ent.total)}</td><td class="vol-num">${fmtL(p.ent.volumen)}</td><td class="vol-num">${fmtN(p.ent.documentos)}</td><td class="vol-num">${fmt$(p.ent.importe)}</td>
                 <td class="vol-num">${fmtL(p.entVolCfdi)}</td><td class="vol-num">${fmtPct(p.ent.volumen ? p.entVolCfdi / p.ent.volumen : null)}</td></tr>`;

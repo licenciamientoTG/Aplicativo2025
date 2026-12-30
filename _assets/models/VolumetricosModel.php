@@ -11,6 +11,9 @@ class VolumetricosModel
 {
     private const LOTE = 4000;
 
+    /** Se guarda en existencia_final cuando el XML trae un número imposible: marca el reporte "con error". */
+    public const EXISTENCIA_INVALIDA = '999999999999999.999';
+
     /** Columna => tipo SQL, para insertar por lotes con json_to_recordset. */
     private const COLS_MOVIMIENTO = [
         'reporte_producto_id' => 'integer', 'tipo' => 'char(1)', 'rfc' => 'varchar(30)', 'nombre' => 'varchar(250)',
@@ -107,7 +110,7 @@ class VolumetricosModel
         $id = 0;
         $enc = [];
         $periodo = null;
-        $movs = $bits = [];
+        $movs = $bits = $invalidas = [];
         $n = ['movimiento' => 0, 'bitacora' => 0, 'alarmas' => 0, 'productos' => 0];
 
         // El producto llega después de sus movimientos: se reserva su renglón al
@@ -119,7 +122,7 @@ class VolumetricosModel
 
         foreach (VolumetricoXml::leer($ruta) as [$clase, $d]) {
             $d = self::conZona($d);
-            self::revisarNumeros($clase, $d);
+            $d = self::revisarNumeros($clase, $d);
             switch ($clase) {
                 case 'encabezado':
                     $enc = $d;
@@ -154,6 +157,9 @@ class VolumetricosModel
                     $periodo ??= isset($d['fecha_medicion']) ? substr($d['fecha_medicion'], 0, 7) : null;
                     $productoId = null;
                     $n['productos']++;
+                    if (($d['existencia_final'] ?? null) === self::EXISTENCIA_INVALIDA) {
+                        $invalidas[] = $d['marca_comercial'] ?? $d['clave_producto'] ?? 'un producto';
+                    }
                     break;
 
                 case 'bitacora':
@@ -182,7 +188,7 @@ class VolumetricosModel
         $vigente = $this->definirVigente($id, $enc['num_permiso'], $periodo . '-01');
         $this->ponerRuta($id, $archivar($enc['num_permiso'], $periodo));
 
-        return ['id' => $id, 'periodo' => $periodo, 'vigente' => $vigente] + $n;
+        return ['id' => $id, 'periodo' => $periodo, 'vigente' => $vigente, 'invalidas' => $invalidas] + $n;
     }
 
     /** Del mismo permiso y mes queda vigente el generado más recientemente. */
@@ -232,6 +238,8 @@ class VolumetricosModel
                         GROUP BY m.reporte_producto_id) e ON e.reporte_producto_id = p.id
              WHERE r.vigente AND r.periodo >= ? AND r.periodo < ? ORDER BY p.id", [...$rango, ...$rango]
         ) as $p) {
+            $p['existencia_invalida'] = self::esInvalida($p['existencia_final']);
+            if ($p['existencia_invalida']) $p['existencia_final'] = null;
             $reportes[$p['reporte_id']]['productos'][] = $p;
         }
         return array_values($reportes);
@@ -260,7 +268,10 @@ class VolumetricosModel
         $productos = $this->filas(
             'SELECT *, ' . self::iso('fecha_medicion') . ' AS fecha_iso FROM reporte_producto WHERE reporte_id = ? ORDER BY id', [$id]
         );
-        foreach ($productos as &$p) $p['fecha_medicion'] = $p['fecha_iso'];
+        foreach ($productos as &$p) {
+            $p['fecha_medicion'] = $p['fecha_iso'];
+            if (self::esInvalida($p['existencia_final'])) $p['existencia_final'] = null; // la marca no es un dato del XML
+        }
         unset($p);
 
         $movimientos = function (int $productoId, string $tipo) use ($id): Generator {
@@ -306,19 +317,31 @@ class VolumetricosModel
 
     /**
      * Algunos XML traen números imposibles (existencias de -5E+30 litros).
-     * PostgreSQL los rechaza, pero sin decir de qué producto son.
+     * PostgreSQL los rechaza, pero sin decir de qué producto son. La existencia
+     * se cambia por la marca de error; en ventas y compras se rechaza el archivo,
+     * porque descuadraría los totales.
      */
-    private static function revisarNumeros(string $clase, array $d): void
+    private static function revisarNumeros(string $clase, array $d): array
     {
         foreach (self::NUMEROS[$clase] ?? [] as $c => $nombre) {
             if (!isset($d[$c])) continue;
             $v = trim((string) $d[$c]);
             if (is_numeric($v) && abs((float) $v) < 1e15) continue;
+            if ($c === 'existencia_final') {
+                $d[$c] = self::EXISTENCIA_INVALIDA;
+                continue;
+            }
             $de = $clase === 'producto'
                 ? ($d['marca_comercial'] ?? $d['clave_producto'] ?? 'un producto')
                 : 'el CFDI ' . ($d['cfdi_uuid'] ?? '(sin folio)');
             throw new RuntimeException("El XML trae un número imposible: $nombre de $de es " . mb_substr($v, 0, 60, 'UTF-8') . '. No se guardó nada; hay que pedir el archivo corregido.');
         }
+        return $d;
+    }
+
+    private static function esInvalida($existencia): bool
+    {
+        return $existencia !== null && (float) $existencia === (float) self::EXISTENCIA_INVALIDA;
     }
 
     /** SQL: la hora como venía en el XML, sin zona. */

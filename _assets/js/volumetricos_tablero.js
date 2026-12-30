@@ -5,8 +5,8 @@
  * cerrados sin reporte quedan como 'falta' y los futuros como 'na'.
  *
  * Estructura de una celda:
- *   { estado: 'ok'|'alarma'|'falta'|'na', id, archivo, generado,
- *     versiones, alarmas, productos: [{ nombre, existencia, rec{total,volumen,documentos,importe},
+ *   { estado: 'ok'|'error'|'falta'|'na', id, archivo, generado,
+ *     versiones, productos: [{ nombre, existencia (null si es inválida), invalida, rec{total,volumen,documentos,importe},
  *     ent{total,volumen,documentos,importe}, entVolCfdi }] }
  */
 /* global bootstrap, routeUrl, toastr */
@@ -53,10 +53,10 @@
         const n = v => Number(v ?? 0); // SQL Server manda los decimales como texto
         for (const r of reportes) {
             celdas.set(`${r.codigo_estacion}|${r.mes}`, {
-                id: r.id, estado: n(r.total_alarmas) ? 'alarma' : 'ok', archivo: r.archivo_nombre, generado: r.generado,
-                versiones: n(r.versiones), alarmas: n(r.total_alarmas), conOriginal: n(r.con_original) === 1,
+                id: r.id, estado: r.productos.some(p => p.existencia_invalida) ? 'error' : 'ok', archivo: r.archivo_nombre, generado: r.generado,
+                versiones: n(r.versiones), conOriginal: n(r.con_original) === 1,
                 productos: r.productos.map(p => ({
-                    nombre: p.marca_comercial || p.clave_producto, existencia: n(p.existencia_final), entVolCfdi: n(p.ent_vol_cfdi),
+                    nombre: p.marca_comercial || p.clave_producto, existencia: p.existencia_invalida ? null : n(p.existencia_final), invalida: !!p.existencia_invalida, entVolCfdi: n(p.ent_vol_cfdi),
                     rec: { total: n(p.rec_total), volumen: n(p.rec_volumen), documentos: n(p.rec_documentos), importe: n(p.rec_importe) },
                     ent: { total: n(p.ent_total), volumen: n(p.ent_volumen), documentos: n(p.ent_documentos), importe: n(p.ent_importe) },
                 })),
@@ -78,7 +78,7 @@
             if (filtro) {
                 const estados = MESES.map((_, i) => datosAnio.celdas.get(`${e.codigo}|${i + 1}`).estado);
                 if (filtro === 'faltantes' && !estados.includes('falta')) return false;
-                if (filtro === 'alarmas' && !estados.includes('alarma')) return false;
+                if (filtro === 'errores' && !estados.includes('error')) return false;
             }
             return true;
         });
@@ -89,7 +89,7 @@
         const ver = c.versiones > 1 ? `<span class="vt-ver">${c.versiones}</span>` : '';
         switch (c.estado) {
             case 'ok': return `<td class="vt-celda vt-click vt-ok" ${base} title="Cargado · generado ${esc(c.generado)}"><i class="fa-solid fa-check"></i>${ver}</td>`;
-            case 'alarma': return `<td class="vt-celda vt-click vt-alarma" ${base} title="Cargado con ${fmtN(c.alarmas)} alarmas"><i class="fa-solid fa-triangle-exclamation"></i>${ver}</td>`;
+            case 'error': return `<td class="vt-celda vt-click vt-error" ${base} title="Con error: existencia inválida en ${esc(c.productos.filter(p => p.invalida).map(p => p.nombre).join(', '))}"><i class="fa-solid fa-triangle-exclamation"></i>${ver}</td>`;
             case 'falta': return `<td class="vt-celda vt-click vt-falta" ${base} title="Falta el volumétrico"></td>`;
             default: return '<td class="vt-celda vt-na">–</td>';
         }
@@ -98,7 +98,7 @@
     function pintar() {
         const visibles = estacionesVisibles();
         const porMes = MESES.map(() => ({ cargados: 0, esperados: 0 }));
-        let cargados = 0, esperados = 0, faltan = 0, conAlarma = 0, volumen = 0, importe = 0;
+        let cargados = 0, esperados = 0, faltan = 0, conError = 0, volumen = 0, importe = 0;
 
         $('#vt_grid thead').html(`<tr><th class="vt-est">Estación</th><th>Empresa</th>${MESES.map(m => `<th class="text-center">${m}</th>`).join('')}<th class="vol-num">Cargados</th></tr>`);
 
@@ -107,9 +107,9 @@
             const tds = MESES.map((_, i) => {
                 const c = datosAnio.celdas.get(`${e.codigo}|${i + 1}`);
                 if (c.estado !== 'na') { fe++; porMes[i].esperados++; }
-                if (c.estado === 'ok' || c.estado === 'alarma') {
+                if (c.estado === 'ok' || c.estado === 'error') {
                     fc++; porMes[i].cargados++;
-                    if (c.estado === 'alarma') conAlarma++;
+                    if (c.estado === 'error') conError++;
                     for (const pr of c.productos) { volumen += pr.ent.volumen || 0; importe += pr.ent.importe || 0; }
                 }
                 if (c.estado === 'falta') faltan++;
@@ -129,7 +129,7 @@
         $('#vt_kpis').html([
             kpi('Archivos cargados', `${fmtN(cargados)} <span class="fs-6 text-muted">/ ${fmtN(esperados)}</span>`, `${fmtPct(esperados ? cargados / esperados : null)} de los esperados en ${datosAnio.anio}`),
             kpi('Faltantes', fmtN(faltan), faltan ? 'meses cerrados sin volumétrico' : 'todo al corriente', faltan ? 'text-danger' : 'text-success'),
-            kpi('Con alarmas', fmtN(conAlarma), 'archivos cuya bitácora trae alarmas', conAlarma ? 'text-warning' : ''),
+            kpi('Con error', fmtN(conError), 'archivos con datos inválidos en el XML', conError ? 'text-danger' : ''),
             kpi('Volumen entregado', fmtML(volumen), `importe ${fmtM$(importe)} (archivos cargados)`),
         ].join(''));
         $('#vt_titulo_anio').text(datosAnio.anio);
@@ -160,13 +160,14 @@
             const origen = c.archivo ? `<span class="small text-muted">${esc(c.archivo)}</span>` : '';
             const dato = (k, v) => `<div class="col-6 col-md-3 vol-dato"><small>${k}</small><span>${v}</span></div>`;
             const fechaArchivo = (/_(\d{4}-\d{2}-\d{2})_/.exec(c.archivo || '') || [])[1] || periodo;
-            html = `<div class="mb-3">${origen}</div>
+            const malos = c.productos.filter(p => p.invalida).map(p => esc(p.nombre));
+            const aviso = malos.length ? `<div class="alert alert-danger py-2"><i class="fa-solid fa-triangle-exclamation"></i> Existencia final inválida en <b>${malos.join(', ')}</b>: el XML trae un número imposible. Hay que pedir el archivo corregido y subirlo.</div>` : '';
+            html = `<div class="mb-3">${origen}</div>${aviso}
                 <div class="row g-3 mb-3">
                     ${dato('Periodo', esc(fechaArchivo))}
-                    ${dato('Estado', c.estado === 'alarma' ? '<span class="badge bg-warning text-dark">Con alarmas</span>' : '<span class="badge bg-success">Cargado</span>')}
+                    ${dato('Estado', c.estado === 'error' ? '<span class="badge bg-danger">Con error</span>' : '<span class="badge bg-success">Cargado</span>')}
                     ${dato('Generado el', esc(c.generado))}
                     ${dato('Versiones', c.versiones > 1 ? `${c.versiones} <span class="text-muted small">(vigente: la más reciente)</span>` : '1')}
-                    ${dato('Alarmas en bitácora', fmtN(c.alarmas))}
                 </div>
                 <h6>COMPRAS / RECEPCIONES</h6>
                 <div id="vt_compras" class="mb-3"><span class="spinner-border spinner-border-sm"></span> Cargando compras…</div>

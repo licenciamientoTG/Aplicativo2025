@@ -24,7 +24,7 @@
   #vt_grid .vt-celda.vt-click { cursor: pointer; }
   #vt_grid .vt-celda.vt-click:hover { outline: 2px solid #3b7ddd; outline-offset: -2px; }
   .vt-ok    { background: #e6f4ea; color: #1e7e34; }
-  .vt-alarma{ background: #fff4d6; color: #a06800; }
+  .vt-error { background: #fdecea; color: #b02a37; }
   .vt-falta, #vt_grid .vt-falta { background: #f3f4f6; }
   .vt-na    { color: #ced4da; }
   .vt-ver   { font-size: .65rem; vertical-align: super; font-weight: 700; }
@@ -64,7 +64,7 @@
               <select id="vt_filtro" class="form-select form-select-sm">
                 <option value="">Todas las estaciones</option>
                 <option value="faltantes">Con faltantes</option>
-                <option value="alarmas">Con alarmas</option>
+                <option value="errores">Con error</option>
               </select>
             </div>
             <div class="col-auto">
@@ -82,7 +82,7 @@
           <h5 class="card-title mb-0">Entrega de volumétricos mensuales <span class="text-muted fw-normal" id="vt_titulo_anio"></span></h5>
           <div class="vt-leyenda">
             <span><i class="vt-cuadro vt-ok"><i class="fa-solid fa-check"></i></i>Cargado</span>
-            <span><i class="vt-cuadro vt-alarma"><i class="fa-solid fa-triangle-exclamation"></i></i>Con alarmas</span>
+            <span><i class="vt-cuadro vt-error"><i class="fa-solid fa-triangle-exclamation"></i></i>Con error</span>
             <span><i class="vt-cuadro vt-falta"></i>Falta</span>
             <span><i class="vt-cuadro vt-na">–</i>No aplica</span>
             <span><i class="vt-cuadro vt-ok"><i class="fa-solid fa-check"></i><span class="vt-ver">2</span></i>Versiones</span>
@@ -136,7 +136,7 @@
               <thead>
                 <tr>
                   <th>Estado</th><th>Estación</th><th>Clave</th><th>Permiso</th><th>Periodo</th><th>Generado</th>
-                  <th class="vol-num">Recepciones</th><th class="vol-num">Entregas</th><th class="vol-num">Alarmas</th><th>Archivo</th><th></th>
+                  <th class="vol-num">Recepciones</th><th class="vol-num">Entregas</th><th>Archivo</th><th></th>
                 </tr>
               </thead>
               <tbody></tbody>
