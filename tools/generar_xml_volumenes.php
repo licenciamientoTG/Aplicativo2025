@@ -4,7 +4,7 @@ if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
  * Genera un XML de volúmenes por día (mismo contenido que "Exportar XML" de /supply/bulkUpload),
  * a partir de lo ya guardado en devTotalGas. Solo lectura: no consulta estaciones ni modifica la BD.
  *
- *   php tools/generar_xml_volumenes.php [--desde=2025-01-01] [--hasta=2026-11-30]
+ *   php tools/generar_xml_volumenes.php [--desde=2025-01-01] [--hasta=ayer]
  *                                       [--rfc=DGA930823KD3] [--salida=CARPETA]
  *
  * Salida: CARPETA/AAAA-MM/RFC_AAAA-MM-DD.xml y CARPETA/resumen.xlsx (una hoja por tipo de problema).
@@ -23,7 +23,7 @@ spl_autoload_register(function ($class) {
 });
 
 $desde = $opt['desde'] ?? '2025-01-01';
-$hasta = $opt['hasta'] ?? '2026-11-30';
+$hasta = $opt['hasta'] ?? date('Y-m-d', strtotime('yesterday'));
 $rfc   = strtoupper($opt['rfc'] ?? 'DGA930823KD3');
 $salida = rtrim($opt['salida'] ?? (getenv('USERPROFILE') . '/Downloads/XML_' . $rfc), '/\\');
 
@@ -67,6 +67,7 @@ $productos = array_column(MySqlPdoHandler::getInstance()->select('SELECT cod, LT
 $producto = fn(array $r) => $productos[$r['controlGasProductId']] ?? ($r['productoId'] . '-' . $r['subProductoId']);
 $presentes = [];   // codgas => [fecha => true]
 $generadas = [];   // fechas con archivo
+$comprasDia = [];  // fecha => compras incluidas en su XML
 $fin = new DateTime($hasta);
 
 for ($dia = new DateTime($desde); $dia <= $fin; $dia->modify('+1 day')) {
@@ -179,6 +180,7 @@ for ($dia = new DateTime($desde); $dia <= $fin; $dia->modify('+1 day')) {
     if (!is_dir($carpeta) && !mkdir($carpeta, 0755, true)) exit("No se pudo crear $carpeta\n");
     if ($xml->asXML("$carpeta/{$rfc}_$from.xml") === false) exit("No se pudo escribir el XML de $from\n");
     $generadas[] = $from;
+    $comprasDia[$from] = $nCompras;
     if ($dia->format('j') === '1') echo "$from ...\n";
 }
 
@@ -195,6 +197,23 @@ if (!is_dir($salida)) mkdir($salida, 0755, true);
 
 sort($datos['Estación faltante']);
 usort($datos['No cuadra'], fn($a, $b) => [$b[9], $a[0]] <=> [$a[9], $b[0]]);   // las diferencias más grandes primero
+
+// Una fila por día que necesita atención: sin XML, sin compras o con compras que quedaron fuera
+$sinXml = array_column($datos['Sin XML'], 1, 0);
+$omitidas = array_count_values(array_column($datos['Compras omitidas'], 0));
+$pendientes = [];
+for ($dia = new DateTime($desde); $dia <= $fin; $dia->modify('+1 day')) {
+    $f = $dia->format('Y-m-d');
+    $o = $omitidas[$f] ?? 0;
+    $n = $comprasDia[$f] ?? 0;
+    if (isset($sinXml[$f])) $situacion = 'Falta generar: no hay nada guardado';
+    elseif (!$n) $situacion = $o ? 'XML sin compras: todas sin transportista' : 'XML sin compras: no hay compras capturadas';
+    elseif ($o) $situacion = 'XML incompleto: compras sin transportista';
+    else continue;
+    $pendientes[] = [$f, $situacion, $n, $o, "http://localhost:8001/supply/bulkUpload?from=$f&company=$rfc"];
+}
+$hojas = ['Pendientes' => ['Fecha', 'Situación', 'Compras en el XML', 'Compras fuera del XML', 'Tablero (al abrirlo sobrescribe inventarios)']] + $hojas;
+$datos['Pendientes'] = $pendientes;
 
 $libro = new PhpOffice\PhpSpreadsheet\Spreadsheet();
 $indice = $libro->getActiveSheet()->setTitle('Resumen');
@@ -216,6 +235,13 @@ foreach ($hojas as $titulo => $encabezados) {
     $ultima = PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex(count($encabezados));
     $hoja->getStyle('A2:A' . max(2, count($filas) + 1))->getNumberFormat()->setFormatCode('dd/mm/yyyy');
     $hoja->setAutoFilter("A1:$ultima" . (count($filas) + 1));
+    if ($titulo === 'Pendientes') {
+        foreach ($filas as $k => $f) {
+            $celda = $hoja->getCell('E' . ($k + 2));
+            $celda->getHyperlink()->setUrl($f[4]);
+            $celda->setValue('Abrir tablero');
+        }
+    }
 }
 
 foreach ($libro->getAllSheets() as $hoja) {
@@ -225,6 +251,7 @@ foreach ($libro->getAllSheets() as $hoja) {
         $letra = $col->getColumnIndex();
         $ancho = max(10, mb_strlen((string)$hoja->getCell($letra . '1')->getValue()) + 4);
         if (in_array($hoja->getCell($letra . '1')->getValue(), ['Estación', 'Permiso', 'Producto', 'Proveedor', 'Transportista', 'Motivo', 'Notas', 'Hoja'], true)) $ancho = 26;
+        if ($hoja->getCell($letra . '1')->getValue() === 'Situación') $ancho = 46;
         $hoja->getColumnDimension($letra)->setWidth($ancho);
     }
 }
