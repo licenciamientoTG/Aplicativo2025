@@ -28,6 +28,19 @@ class VolumetricosModel
     /** timestamptz no conserva la zona del XML: cada una va también en su columna *_zona. */
     private const FECHAS = ['fecha_reporte', 'fecha_medicion', 'fecha_transaccion', 'fecha_evento'];
 
+    /** Columnas numeric(18,3) => cómo se le dicen al usuario. */
+    private const NUMEROS = [
+        'producto' => [
+            'existencia_final' => 'la existencia final', 'transporte_tarifa' => 'la tarifa de transporte',
+            'rec_volumen' => 'el volumen recibido', 'rec_importe' => 'el importe de recepciones',
+            'ent_volumen' => 'el volumen entregado', 'ent_importe' => 'el importe de entregas',
+        ],
+        'movimiento' => [
+            'volumen' => 'el volumen', 'precio_compra' => 'el precio de compra',
+            'precio_venta_publico' => 'el precio de venta al público', 'precio_venta' => 'el precio de venta',
+        ],
+    ];
+
     private PDO $db;
 
     public function __construct(?PDO $db = null)
@@ -106,6 +119,7 @@ class VolumetricosModel
 
         foreach (VolumetricoXml::leer($ruta) as [$clase, $d]) {
             $d = self::conZona($d);
+            self::revisarNumeros($clase, $d);
             switch ($clase) {
                 case 'encabezado':
                     $enc = $d;
@@ -288,6 +302,23 @@ class VolumetricosModel
             }
         }
         return $d;
+    }
+
+    /**
+     * Algunos XML traen números imposibles (existencias de -5E+30 litros).
+     * PostgreSQL los rechaza, pero sin decir de qué producto son.
+     */
+    private static function revisarNumeros(string $clase, array $d): void
+    {
+        foreach (self::NUMEROS[$clase] ?? [] as $c => $nombre) {
+            if (!isset($d[$c])) continue;
+            $v = trim((string) $d[$c]);
+            if (is_numeric($v) && abs((float) $v) < 1e15) continue;
+            $de = $clase === 'producto'
+                ? ($d['marca_comercial'] ?? $d['clave_producto'] ?? 'un producto')
+                : 'el CFDI ' . ($d['cfdi_uuid'] ?? '(sin folio)');
+            throw new RuntimeException("El XML trae un número imposible: $nombre de $de es " . mb_substr($v, 0, 60, 'UTF-8') . '. No se guardó nada; hay que pedir el archivo corregido.');
+        }
     }
 
     /** SQL: la hora como venía en el XML, sin zona. */
