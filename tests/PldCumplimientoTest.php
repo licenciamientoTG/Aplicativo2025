@@ -168,6 +168,37 @@ $docs = function (string $subido, ?array $omitir = null) {
     return $m;
 };
 
+// --- Importes sin IVA para el selector de la pantalla -------------------------
+$opsIva = [
+    ['rfc' => 'ABC010101AB1', 'codcli' => 1, 'codemp' => 2, 'entidad' => 'E', 'cliente' => 'C', 'fecha' => '2026-03-02', 'codgas' => 0, 'tip' => 3, 'nro' => 1, 'subtotal' => 100000.0, 'monto' => 108000.0],
+    ['rfc' => 'ABC010101AB1', 'codcli' => 1, 'codemp' => 2, 'entidad' => 'E', 'cliente' => 'C', 'fecha' => '2026-03-09', 'codgas' => 0, 'tip' => 3, 'nro' => 2, 'subtotal' => 50000.0, 'monto' => 54000.0],
+];
+$g = PldCumplimiento::agruparOperaciones($opsIva, 75664.95)[0];
+check('mes: suma con y sin IVA', $g['suma'] === 162000.0 && $g['suma_sub'] === 150000.0);
+$f = PldCumplimiento::resumenAnual($opsIva, array_fill(1, 12, 75664.95))[0];
+check('año: depósitos con y sin IVA', $f['dep'][2] === 162000.0 && $f['dep_sub'][2] === 150000.0 && $f['total_sub'] === 150000.0);
+
+// --- CSF y domicilio en la identificación (persona física, Anexo 3) ----------
+$catF = array_merge($catalogo, [['codigo' => 'constancia_situacion_fiscal', 'nombre' => 'CSF', 'aplica_a' => 'fisica', 'obligatorio' => 0]]);
+$pf = ['tipo_persona' => 'fisica'];
+$base = ['subido_at' => '2026-10-01 00:00:00', 'fecha_vencimiento' => null];
+$dF = ['identificacion' => $base, 'constancia_beneficiario' => $base];
+
+$e = PldCumplimiento::estadoExpediente($pf, $catF, $dF, $hoy);
+check('física sin CSF: pide CURP y domicilio, no la CSF', $e['faltan'] === ['curp_o_cedula', 'comprobante_domicilio'] && $e['no_aplica'] === []);
+
+$e = PldCumplimiento::estadoExpediente($pf, $catF, $dF + ['constancia_situacion_fiscal' => $base], $hoy);
+check('con CSF vigente no se piden CURP ni domicilio', $e['estado'] === 'completo' && array_keys($e['no_aplica']) === ['curp_o_cedula', 'comprobante_domicilio']);
+
+$e = PldCumplimiento::estadoExpediente($pf, $catF, $dF + ['constancia_situacion_fiscal' => ['fecha_vencimiento' => '2026-12-02'] + $base], $hoy);
+check('CSF vencida ya no cubre', $e['faltan'] === ['curp_o_cedula', 'comprobante_domicilio']);
+
+$e = PldCumplimiento::estadoExpediente($pf + ['domicilio_coincide_id' => 1], $catF, $dF, $hoy);
+check('domicilio en la identificación: solo falta la CURP', $e['faltan'] === ['curp_o_cedula'] && array_keys($e['no_aplica']) === ['comprobante_domicilio']);
+
+$e = PldCumplimiento::estadoExpediente($expMoral + ['domicilio_coincide_id' => 1], $catalogo, $docs('2026-09-03 00:00:00', ['comprobante_domicilio']), $hoy);
+check('en moral la casilla no aplica', $e['faltan'] === ['comprobante_domicilio']);
+
 check('sin expediente', PldCumplimiento::estadoExpediente(null, $catalogo, [], $hoy)['estado'] === 'sin_expediente');
 $e = PldCumplimiento::estadoExpediente(['tipo_persona' => 'otro'] + $expMoral, $catalogo, [], $hoy);
 check('tipo otro => gestionado_fuera', $e['estado'] === 'gestionado_fuera');
@@ -175,12 +206,29 @@ check('tipo otro => gestionado_fuera', $e['estado'] === 'gestionado_fuera');
 $e = PldCumplimiento::estadoExpediente($expMoral, $catalogo, $docs('2026-09-03 10:00:00'), $hoy);
 check('moral completa => completo', $e['estado'] === 'completo' && $e['faltan'] === [] && $e['por_actualizar'] === []);
 
-$e = PldCumplimiento::estadoExpediente($expMoral, $catalogo, $docs('2025-12-03 00:00:00'), $hoy);
-check('doc de 12 meses exactos => por_actualizar', $e['estado'] === 'por_actualizar' && in_array('acta_constitutiva', $e['por_actualizar'], true));
-check('comprobante_domicilio no alerta por antigüedad', !in_array('comprobante_domicilio', $e['por_actualizar'], true));
+$e = PldCumplimiento::estadoExpediente($expMoral, $catalogo, $docs('2025-12-02 00:00:00'), $hoy);
+check('sin fecha capturada vale 12 meses desde la subida', $e['estado'] === 'por_actualizar' && in_array('acta_constitutiva', $e['por_actualizar'], true));
+check('comprobante_domicilio también vence', in_array('comprobante_domicilio', $e['por_actualizar'], true));
 
-$e = PldCumplimiento::estadoExpediente($expMoral, $catalogo, $docs('2025-12-04 00:00:00'), $hoy);
-check('doc de 11 meses 29 días => completo', $e['estado'] === 'completo');
+$e = PldCumplimiento::estadoExpediente($expMoral, $catalogo, $docs('2025-12-03 00:00:00'), $hoy);
+check('el último día de vigencia sigue completo', $e['estado'] === 'completo');
+
+$d = $docs('2026-09-03 00:00:00');
+$d['acta_constitutiva']['fecha_vencimiento'] = '2026-12-02';
+$e = PldCumplimiento::estadoExpediente($expMoral, $catalogo, $d, $hoy);
+check('manda la fecha capturada: vencida ayer => por_actualizar', $e['estado'] === 'por_actualizar' && $e['por_actualizar'] === ['acta_constitutiva']);
+
+$d = $docs('2020-01-01 00:00:00');
+foreach ($d as &$x) { $x['fecha_vencimiento'] = '2026-12-03'; }
+unset($x);
+$e = PldCumplimiento::estadoExpediente($expMoral, $catalogo, $d, $hoy);
+check('fecha capturada vigente aunque la subida sea vieja', $e['estado'] === 'completo');
+
+$v = PldCumplimiento::vigenciaExpediente([
+    ['subido_at' => '2026-11-01 10:00:00', 'fecha_vencimiento' => '2027-11-01'],
+    ['subido_at' => '2026-12-01 10:00:00', 'fecha_vencimiento' => '2026-12-10'],
+], $hoy);
+check('próxima = el documento que vence primero', $v['ultima'] === '2026-12-01' && $v['proxima'] === '2026-12-10' && $v['dias'] === 7 && $v['semaforo'] === 'por_vencer');
 
 $d = $docs('2026-09-03 00:00:00', ['cedula_fiscal']);
 $d['acta_constitutiva']['subido_at'] = '2025-01-01 00:00:00';
@@ -221,7 +269,7 @@ $e = PldCumplimiento::estadoExpediente($fisica, $catalogo, $d, $hoy);
 check('física con INE vencida en 2022 => id_vencida e incompleto', $e['id_vencida'] === true && $e['estado'] === 'incompleto');
 $d['identificacion']['fecha_vencimiento'] = '2026-01-01';
 $e = PldCumplimiento::estadoExpediente($fisica, $catalogo, $d, $hoy);
-check('física con INE vencida hace 11 meses => sigue válida (< 2 años)', $e['id_vencida'] === false && $e['estado'] === 'completo');
+check('física con INE vencida hace 11 meses => por_actualizar, aún no incompleto', $e['id_vencida'] === false && $e['estado'] === 'por_actualizar');
 $d2 = $docs('2026-09-03 00:00:00');
 $d2['identificacion_representante']['fecha_vencimiento'] = '2020-01-01';
 $e = PldCumplimiento::estadoExpediente($expMoral, $catalogo, $d2, $hoy);

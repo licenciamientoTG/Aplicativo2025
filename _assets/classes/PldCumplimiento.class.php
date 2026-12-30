@@ -12,14 +12,11 @@ final class PldCumplimiento
     /** Cuentas de prueba (RFC genérico) que nunca cuentan como cliente real. */
     public const CODCLI_PRUEBA = [402300001, 402300002];
 
-    /** Meses desde la carga tras los cuales un documento pide actualización. */
+    /** Vigencia por defecto de un documento (meses desde la carga) si no se capturó su fecha. */
     public const MESES_ACTUALIZACION = 12;
 
     /** Años de vencida a partir de los cuales la identificación ya no sirve. */
     public const ANIOS_ID_VENCIDA = 2;
-
-    /** Documentos que no se alertan por antigüedad anual (los rige su propia vigencia de 3 meses). */
-    private const SIN_ALERTA_ANUAL = ['comprobante_domicilio'];
 
     private const RFC_GENERICOS = ['XAXX010101000', 'XAXX010101001', 'XEXX010101000'];
 
@@ -100,8 +97,20 @@ final class PldCumplimiento
         return $filas;
     }
 
+    /** Hasta qué día (incluido) vale un documento: la fecha capturada al subirlo o, sin ella, un año. */
+    public static function venceDocumento(array $doc): ?string
+    {
+        $vence = substr(trim((string)($doc['fecha_vencimiento'] ?? '')), 0, 10);
+        if ($vence !== '') {
+            return $vence;
+        }
+        $subido = substr((string)($doc['subido_at'] ?? ''), 0, 10);
+        return $subido === '' ? null
+            : (new DateTimeImmutable($subido))->modify('+' . self::MESES_ACTUALIZACION . ' months')->format('Y-m-d');
+    }
+
     /**
-     * Semáforo de la actualización anual a partir de la última carga de documentos.
+     * Semáforo del expediente: manda el documento que vence primero.
      *
      * @return array{ultima:?string,proxima:?string,dias:?int,semaforo:string}
      */
@@ -112,7 +121,7 @@ final class PldCumplimiento
             return ['ultima' => null, 'proxima' => null, 'dias' => null, 'semaforo' => 'sin_registro'];
         }
         $ultima = max($fechas);
-        $proxima = (new DateTimeImmutable($ultima))->modify('+' . self::MESES_ACTUALIZACION . ' months');
+        $proxima = new DateTimeImmutable(min(array_filter(array_map([self::class, 'venceDocumento'], $docsVigentes))));
         $dias = (int)$hoy->setTime(0, 0)->diff($proxima)->format('%r%a');
         $semaforo = $dias < 0 ? 'vencida' : ($dias <= self::DIAS_ALERTA_VENCIMIENTO ? 'por_vencer' : 'vigente');
         return ['ultima' => $ultima, 'proxima' => $proxima->format('Y-m-d'), 'dias' => $dias, 'semaforo' => $semaforo];
@@ -172,6 +181,7 @@ final class PldCumplimiento
                 'n_ops' => count($lista),
                 'mayor' => max($montos),
                 'suma' => round(array_sum($montos), 2),
+                'suma_sub' => round(array_sum(array_map(fn($o) => (float)$o['subtotal'], $lista)), 2),
                 'rfc_valido' => self::rfcValido((string)$rfc),
                 'rfc_generico' => self::rfcGenerico((string)$rfc),
                 'operaciones' => $lista,
@@ -230,7 +240,7 @@ final class PldCumplimiento
                 $filas[$k] = [
                     'codemp' => (int)$op['codemp'], 'entidad' => (string)$op['entidad'], 'clave' => $clave,
                     'rfc' => $rfc, 'rfc_valido' => self::rfcValido($rfc), 'cliente' => (string)$op['cliente'], 'ultima' => '', 'regfis' => '',
-                    'dep' => array_fill(0, 12, 0.0), 'ev' => array_fill(0, 12, 0), 'avisos' => [],
+                    'dep' => array_fill(0, 12, 0.0), 'dep_sub' => array_fill(0, 12, 0.0), 'ev' => array_fill(0, 12, 0), 'avisos' => [],
                 ];
             }
             $f = &$filas[$k];
@@ -242,6 +252,7 @@ final class PldCumplimiento
                 $f['regfis'] = trim((string)($op['regfis'] ?? ''));
             }
             $f['dep'][$m - 1] = round($f['dep'][$m - 1] + (float)$op['monto'], 2);
+            $f['dep_sub'][$m - 1] = round($f['dep_sub'][$m - 1] + (float)$op['subtotal'], 2);
             $f['ev'][$m - 1]++;
             // Se junta todo el mes; al final se descartan los meses cuya suma no llega al umbral
             $a = $f['avisos'][$m] ?? ['mes' => $m, 'n_ops' => 0, 'subtotal' => 0.0, 'total' => 0.0, 'facturas' => []];
@@ -261,6 +272,7 @@ final class PldCumplimiento
             ksort($f['avisos']);
             $f['avisos'] = array_values($f['avisos']);
             $f['total'] = round(array_sum($f['dep']), 2);
+            $f['total_sub'] = round(array_sum($f['dep_sub']), 2);
             $f['eventos'] = array_sum($f['ev']);
         }
         unset($f);
@@ -367,16 +379,42 @@ final class PldCumplimiento
     }
 
     /**
+     * Documentos que no se le piden a este expediente, con el porqué. Persona física (RCG Anexo 3):
+     * la CSF vigente cubre CURP/cédula y domicilio; el comprobante tampoco se pide si el domicilio
+     * es el de la identificación.
+     * @return array<string,string> codigo => motivo
+     */
+    public static function documentosNoAplican(array $expediente, array $docsVigentes, DateTimeImmutable $hoy): array
+    {
+        $tipo = (string)($expediente['tipo_persona'] ?? '');
+        $no = [];
+        if (!empty($expediente['poderes_en_acta'])) {
+            $no['poderes'] = 'Los poderes constan en el acta';
+        }
+        if ($tipo !== 'fisica') {
+            return $no;
+        }
+        $csf = $docsVigentes['constancia_situacion_fiscal'] ?? null;
+        if ($csf !== null && (string)self::venceDocumento($csf) >= $hoy->format('Y-m-d')) {
+            $no['curp_o_cedula'] = 'Lo cubre la CSF';
+            $no['comprobante_domicilio'] = 'Lo cubre la CSF';
+        } elseif (!empty($expediente['domicilio_coincide_id'])) {
+            $no['comprobante_domicilio'] = 'El domicilio es el de la identificación';
+        }
+        return $no;
+    }
+
+    /**
      * Estado del expediente de un RFC.
      *
      * @param ?array<string,mixed> $expediente fila de pld_expedientes (null = no existe)
      * @param array<int,array<string,mixed>> $catalogo filas codigo, nombre, aplica_a, obligatorio
      * @param array<string,array<string,mixed>> $docsVigentes codigo => [subido_at, fecha_vencimiento]
-     * @return array{estado:string,faltan:string[],por_actualizar:string[],datos_faltantes:string[],id_vencida:bool}
+     * @return array{estado:string,faltan:string[],por_actualizar:string[],datos_faltantes:string[],id_vencida:bool,no_aplica:array<string,string>}
      */
     public static function estadoExpediente(?array $expediente, array $catalogo, array $docsVigentes, DateTimeImmutable $hoy): array
     {
-        $vacio = ['faltan' => [], 'por_actualizar' => [], 'datos_faltantes' => [], 'id_vencida' => false];
+        $vacio = ['faltan' => [], 'por_actualizar' => [], 'datos_faltantes' => [], 'id_vencida' => false, 'no_aplica' => []];
         if ($expediente === null) {
             return ['estado' => 'sin_expediente'] + $vacio;
         }
@@ -385,28 +423,24 @@ final class PldCumplimiento
             return ['estado' => 'gestionado_fuera'] + $vacio;
         }
 
-        $poderesEnActa = !empty($expediente['poderes_en_acta']);
+        $noAplica = self::documentosNoAplican($expediente, $docsVigentes, $hoy);
         $faltan = [];
         $porActualizar = [];
-        $limite = $hoy->setTime(0, 0)->modify('-' . self::MESES_ACTUALIZACION . ' months');
 
         foreach ($catalogo as $doc) {
             if ($doc['aplica_a'] !== $tipo || empty($doc['obligatorio'])) {
                 continue;
             }
             $codigo = (string)$doc['codigo'];
-            if ($codigo === 'poderes' && $poderesEnActa) {
+            if (isset($noAplica[$codigo])) {
                 continue;
             }
             if (!isset($docsVigentes[$codigo])) {
                 $faltan[] = $codigo;
                 continue;
             }
-            if (in_array($codigo, self::SIN_ALERTA_ANUAL, true)) {
-                continue;
-            }
-            $subido = (new DateTimeImmutable((string)$docsVigentes[$codigo]['subido_at']))->setTime(0, 0);
-            if ($subido <= $limite) {
+            $vence = self::venceDocumento($docsVigentes[$codigo]);
+            if ($vence !== null && $vence < $hoy->format('Y-m-d')) {
                 $porActualizar[] = $codigo;
             }
         }
@@ -445,6 +479,7 @@ final class PldCumplimiento
             'por_actualizar' => $porActualizar,
             'datos_faltantes' => $datosFaltantes,
             'id_vencida' => $idVencida,
+            'no_aplica' => $noAplica,
         ];
     }
 }

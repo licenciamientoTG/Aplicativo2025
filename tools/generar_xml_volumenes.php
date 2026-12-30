@@ -7,7 +7,7 @@ if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
  *   php tools/generar_xml_volumenes.php [--desde=2025-01-01] [--hasta=ayer]
  *                                       [--rfc=DGA930823KD3] [--salida=CARPETA]
  *
- * Salida: CARPETA/AAAA-MM/RFC_AAAA-MM-DD.xml y CARPETA/resumen.xlsx (una hoja por tipo de problema).
+ * Salida: CARPETA/AAAA-MM/RFC_AAAA-MM-DD.xml y CARPETA/resumen.xlsx (compras sin capturar).
  * Si ya hay un resumen.xlsx se renombra antes, para no perder las notas capturadas en él.
  * Requiere PHP con el driver sqlsrv (p. ej. el de Herd: .config\herd\bin\php83\php.exe).
  */
@@ -54,12 +54,9 @@ $nombres = array_column($lista, 'Nombre', 'Codigo');
 $hojas = [
     'Sin XML'              => ['Fecha', 'Motivo'],
     'Compras omitidas'     => ['Fecha', 'Estación', 'Permiso', 'Producto', 'Volumen', 'Precio', 'Proveedor', 'Transportista', 'Motivo', 'Id compra'],
-    'Compras precio 0'     => ['Fecha', 'Estación', 'Permiso', 'Producto', 'Volumen', 'Proveedor', 'Id compra'],
     'Inventarios omitidos' => ['Fecha', 'Estación', 'Permiso', 'Producto', 'Inicial', 'Vendido', 'Final', 'Motivo'],
     'Sin compras'          => ['Fecha', 'Estaciones en el XML'],
     'Estación faltante'    => ['Fecha', 'Estación'],
-    'Estación omitida'     => ['Fecha', 'Estación', 'Motivo'],
-    'Inicial en cero'      => ['Fecha', 'Estación', 'Permiso', 'Producto', 'Inicial', 'Compras', 'Vendido', 'Final'],
     'No cuadra'            => ['Fecha', 'Estación', 'Permiso', 'Producto', 'Inicial', 'Compras', 'Vendido', 'Final', 'Diferencia', 'Diferencia sin signo'],
 ];
 $datos = array_fill_keys(array_keys($hojas), []);
@@ -95,7 +92,7 @@ for ($dia = new DateTime($desde); $dia <= $fin; $dia->modify('+1 day')) {
         if (trim((string)$station['rfc']) === '') $faltan[] = 'RFC';
         if (empty($station['imagenComercialId'])) $faltan[] = 'imagen comercial';
         if (empty($station['estatusESId'])) $faltan[] = 'estatus';
-        if ($faltan) { $datos['Estación omitida'][] = [$from, $nombre, 'Falta ' . implode(', ', $faltan)]; continue; }
+        if ($faltan) { echo "$from $nombre omitida: falta ", implode(', ', $faltan), "\n"; continue; }
 
         $presentes[$codgas][$from] = true;
         $nEstaciones++;
@@ -119,7 +116,6 @@ for ($dia = new DateTime($desde); $dia <= $fin; $dia->modify('+1 day')) {
                     $row['permisoProveedorCRE'], $row['permisoTransportistaCRE'], $problema, $row['id']];
                 continue;
             }
-            if ($precio == 0) $datos['Compras precio 0'][] = [$from, $nombre, $station['numeroPermisoCRE'], $producto($row), $volumen, $row['permisoProveedorCRE'], $row['id']];
 
             $c = $nodoCompras->addChild('EstacionServicioVolumenComprado');
             $c->addAttribute('ProductoId', (string)$row['productoId']);
@@ -167,7 +163,6 @@ for ($dia = new DateTime($desde); $dia <= $fin; $dia->modify('+1 day')) {
             $entradas = $comprado[$clave] ?? 0;
             $dif = $row['inventarioFinal'] - ($row['inventarioInicial'] + $entradas - $row['volumenVendido']);
             $fila = [$from, $nombre, $station['numeroPermisoCRE'], $producto($row), $row['inventarioInicial'], $entradas, $row['volumenVendido'], $row['inventarioFinal']];
-            if ($row['inventarioInicial'] == 0 && ($row['volumenVendido'] > 0 || $row['inventarioFinal'] > 0)) $datos['Inicial en cero'][] = $fila;
             // ±2 lts es el truncado de decimales
             if (abs($dif) > 2) $datos['No cuadra'][] = [...$fila, $dif, abs($dif)];
         }
@@ -215,17 +210,69 @@ for ($dia = new DateTime($desde); $dia <= $fin; $dia->modify('+1 day')) {
 $hojas = ['Pendientes' => ['Fecha', 'Situación', 'Compras en el XML', 'Compras fuera del XML', 'Tablero (al abrirlo sobrescribe inventarios)']] + $hojas;
 $datos['Pendientes'] = $pendientes;
 
-$libro = new PhpOffice\PhpSpreadsheet\Spreadsheet();
-$indice = $libro->getActiveSheet()->setTitle('Resumen');
-$indice->fromArray([['Hoja', 'Renglones', 'Días afectados']]);
-$indice->fromArray([['XML generados', count($generadas), count($generadas)]], null, 'A2');
+// Combustible que entró a tanques (ControlGas de cada estación) contra lo capturado, por día, estación y producto
+$capturado = [];   // fecha => codgas => producto => litros (incluye las que no tienen transportista)
+foreach (MySqlPdoHandler::getInstance()->select(
+    'SELECT CONVERT(char(10), r.fechaReporteEstadistico, 23) AS f, c.controlGasStationId AS e, c.controlGasProductId AS p, SUM(c.volumenComprado) AS lts
+       FROM [devTotalGas].[dbo].[xsdEstacionServicioVolumenComprado] c
+       JOIN [devTotalGas].[dbo].[xsdReportesVolumenes] r ON r.id = c.xsdReportesVolumenesId
+      GROUP BY r.fechaReporteEstadistico, c.controlGasStationId, c.controlGasProductId;') ?: [] as $x) {
+    $capturado[$x['f']][$x['e']][$x['p']] = (float)$x['lts'];
+}
+$modelo = new Model();   // aporta linked_server y short_databases
+$recibido = [];          // fecha => codgas => producto => [litros, proveedores]
+foreach ($nombres as $c => $nombre) {
+    $c = (int)$c;
+    if (!isset($modelo->linked_server[$c], $modelo->short_databases[$c])) continue;
+    echo "Recepciones de $nombre ...\n";
+    $srv = $modelo->linked_server[$c];
+    $bd = $modelo->short_databases[$c];
+    $rec = MySqlPdoHandler::getInstance()->select("SELECT * FROM OPENQUERY($srv, 'SELECT M.fchtrn, T.codprd, M.volrec, P.den AS proveedor
+          FROM $bd.[MovimientosTan] M
+          LEFT JOIN $bd.[Tanques] T ON M.codtan = T.cod AND M.codgas = T.codgas
+          LEFT JOIN $bd.[DocumentosC] DC ON M.nrodoc = DC.nro AND M.codgas = DC.codgas AND DC.tip = 1
+          LEFT JOIN $bd.[Proveedores] P ON DC.codopr = P.cod
+         WHERE M.nroitm NOT IN (0,1,3,4) AND M.tiptrn = 3 AND M.codgas = $c AND M.fchtrn BETWEEN " . dateToInt($desde) . " AND " . dateToInt($hasta) . "');");
+    if ($rec === false) { echo "  NO SE PUDO CONSULTAR $nombre\n"; continue; }
+    foreach ($rec as $x) {
+        $f = (new DateTime('1899-12-31'))->modify('+' . (int)$x['fchtrn'] . ' days')->format('Y-m-d');
+        if ($c == 18 && $f >= ESTACION_18_FUERA_DESDE) continue;
+        $r = &$recibido[$f][$c][$x['codprd']];
+        $r ??= ['lts' => 0, 'prov' => []];
+        $r['lts'] += $x['volrec'];
+        if (trim((string)$x['proveedor']) !== '') $r['prov'][trim($x['proveedor'])] = true;
+        unset($r);
+    }
+}
+$noCapturadas = [];
+foreach ($recibido as $f => $porEstacion) {
+    foreach ($porEstacion as $c => $porProducto) {
+        foreach ($porProducto as $p => $r) {
+            $cap = $capturado[$f][$c][$p] ?? 0;
+            $falta = $r['lts'] - $cap;
+            if ($falta < 5000) continue;   // menos que eso es diferencia de medición, no una pipa
+            $situacion = $cap ? 'Capturada incompleta' : 'No capturada';
+            foreach (['-1 day', '+1 day'] as $salto) {
+                $otro = date('Y-m-d', strtotime("$f $salto"));
+                if (($capturado[$otro][$c][$p] ?? 0) - ($recibido[$otro][$c][$p]['lts'] ?? 0) >= $falta * 0.8) {
+                    $situacion = 'Revisar: parece capturada el ' . date('d/m/Y', strtotime($otro));
+                }
+            }
+            $noCapturadas[] = [$f, $nombres[$c], $productos[$p] ?? $p, round($r['lts']), round($cap), round($falta),
+                implode(', ', array_keys($r['prov'])), $situacion, "http://localhost:8001/supply/bulkUpload?from=$f&company=$rfc"];
+        }
+    }
+}
+sort($noCapturadas);
+$hojas = ['Compras sin capturar' => ['Fecha', 'Estación', 'Producto', 'Litros recibidos', 'Litros capturados', 'Litros que faltan', 'Proveedor', 'Situación', 'Tablero (al abrirlo sobrescribe inventarios)']] + $hojas;
+$datos['Compras sin capturar'] = $noCapturadas;
 
-foreach ($hojas as $titulo => $encabezados) {
+$libro = new PhpOffice\PhpSpreadsheet\Spreadsheet();
+
+// El resumen lleva solo esta hoja; los demás conteos salen en consola
+foreach (['Compras sin capturar' => $hojas['Compras sin capturar']] as $titulo => $encabezados) {
     $encabezados = [...$encabezados, 'Revisado', 'Notas'];
     $filas = $datos[$titulo];
-    $n = $indice->getHighestRow() + 1;
-    $indice->fromArray([[$titulo, count($filas), count(array_unique(array_column($filas, 0)))]], null, "A$n", true);
-    $indice->getCell("A$n")->getHyperlink()->setUrl("sheet://'$titulo'!A1");
 
     $hoja = $libro->createSheet()->setTitle($titulo);
     foreach ($filas as &$f) $f[0] = PhpOffice\PhpSpreadsheet\Shared\Date::PHPToExcel($f[0]);
@@ -235,10 +282,11 @@ foreach ($hojas as $titulo => $encabezados) {
     $ultima = PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex(count($encabezados));
     $hoja->getStyle('A2:A' . max(2, count($filas) + 1))->getNumberFormat()->setFormatCode('dd/mm/yyyy');
     $hoja->setAutoFilter("A1:$ultima" . (count($filas) + 1));
-    if ($titulo === 'Pendientes') {
-        foreach ($filas as $k => $f) {
-            $celda = $hoja->getCell('E' . ($k + 2));
-            $celda->getHyperlink()->setUrl($f[4]);
+    foreach ($filas as $k => $f) {
+        foreach ($f as $col => $valor) {
+            if (!is_string($valor) || !str_starts_with($valor, 'http://')) continue;
+            $celda = $hoja->getCell(PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($col + 1) . ($k + 2));
+            $celda->getHyperlink()->setUrl($valor);
             $celda->setValue('Abrir tablero');
         }
     }
@@ -255,6 +303,7 @@ foreach ($libro->getAllSheets() as $hoja) {
         $hoja->getColumnDimension($letra)->setWidth($ancho);
     }
 }
+$libro->removeSheetByIndex(0);   // la hoja vacía inicial
 $libro->setActiveSheetIndex(0);
 
 $ruta = "$salida/resumen.xlsx";

@@ -48,13 +48,13 @@
         var presentados = 0, vencidos = 0, monto = 0, ops = 0, sinPago = 0, sinExp = {}, hoy = new Date().toLocaleDateString('en-CA');
         control.forEach(function (c) {
             if (c.estatus === 'presentado') { presentados++; } else if (c.limite < hoy) { vencidos++; }
-            monto += c.total;
+            monto += U.sinIva() ? c.subtotal : c.total;
             c.facturas.forEach(function (o) { ops++; if (!o.pagos.length) { sinPago++; } });
             if (c.expediente !== 'completo' && c.expediente !== 'gestionado_fuera') { sinExp[c.clave] = true; }
         });
         tarjetas($('#pld_cards_anual'), [
             ['Avisos del año', control.length], ['Presentados', presentados], ['Por presentar', control.length - presentados],
-            ['Plazo vencido', vencidos, vencidos > 0], ['Monto en avisos', dinero(monto)], ['Operaciones a declarar', ops],
+            ['Plazo vencido', vencidos, vencidos > 0], ['Monto en avisos (' + (U.sinIva() ? 'sin' : 'con') + ' IVA)', dinero(monto)], ['Operaciones a declarar', ops],
             ['Sin forma de cobro', sinPago, sinPago > 0], ['Clientes sin expediente completo', Object.keys(sinExp).length, Object.keys(sinExp).length > 0]
         ]);
     }
@@ -150,7 +150,7 @@
         } else {
             var actividad = porMes(function (f, i) { return f.dep[i] > 0 ? 1 : 0; });
             var avisos = porMes(function (f, i) { return f.meses_aviso[i + 1] ? 1 : 0; });
-            var depositos = porMes(function (f, i) { return f.dep[i]; });
+            var depositos = porMes(function (f, i) { return U.sinIva() ? f.dep_sub[i] : f.dep[i]; });
             var anio = Number($('#pld_anio').val());
             // Día 17 del mes siguiente, la misma regla que PldCumplimiento::limiteAviso
             var limites = MESES.map(function (m, i) { return new Date(anio, i + 1, 17).toLocaleDateString('en-CA'); });
@@ -168,7 +168,8 @@
             MESES.map(function (m) { return '<th class="text-end">' + m + '</th>'; }).join('') +
             '<th class="text-end">' + etiquetaTotal + '</th><th class="text-center">Meses con aviso</th>';
         var html = filas.map(function (f, indice) {
-            var celdas = f[campo].map(function (v, i) {
+            var sub = campo === 'dep' && U.sinIva();
+            var celdas = f[sub ? 'dep_sub' : campo].map(function (v, i) {
                 var n = f.meses_aviso[i + 1];
                 return '<td class="num' + (n ? ' pld-rojo" title="' + esc('La suma del mes llega al umbral (' + n + ' operación(es))') : '') + '">' +
                     (v ? esc(formato(v)) : '') + '</td>';
@@ -176,7 +177,7 @@
             var avisos = Object.keys(f.meses_aviso).length;
             return '<tr data-i="' + indice + '"><td>' + esc(f.entidad) + '</td><td class="cli" title="' + esc(f.cliente) + '">' + esc(f.cliente) + '</td>' +
                 '<td class="pld-rfc">' + esc(f.rfc) + '</td><td>' + U.persona(f.persona) + '</td>' + celdas +
-                '<td class="num"><strong>' + esc(formato(campo === 'dep' ? f.total : f.eventos)) + '</strong></td>' +
+                '<td class="num"><strong>' + esc(formato(campo === 'dep' ? (sub ? f.total_sub : f.total) : f.eventos)) + '</strong></td>' +
                 '<td class="text-center">' + (avisos ? '<strong class="text-danger">' + avisos + '</strong>' : '0') + '</td></tr>';
         }).join('');
         $t.off('draw.dt.pld');
@@ -186,7 +187,7 @@
     }
 
     function pintarControl(filas) {
-        var cab = '<th>Mes</th><th>Fecha límite</th><th>Razón social</th><th>Cliente</th><th class="text-end">Depósito del mes</th>' +
+        var cab = '<th>Mes</th><th>Fecha límite</th><th>Razón social</th><th>Cliente</th><th class="text-end">Depósito del mes (<span class="pld-iva-txt">' + (U.sinIva() ? 'sin IVA' : 'con IVA') + '</span>)</th>' +
             '<th class="text-center">Operaciones</th><th class="text-end">Subtotal</th><th class="text-end">IVA</th><th class="text-end">Total</th>' +
             '<th>Facturas (clic: liquidación)</th><th>Expediente</th><th>No. de tarjetas</th><th>Referencia (contrato)</th><th>Fecha de envío</th><th>Folio de acuse</th><th>Folio portal</th><th>Observaciones</th><th>Estatus</th><th></th>';
         var hoy = new Date().toLocaleDateString('en-CA');
@@ -200,7 +201,7 @@
             return '<tr data-i="' + i + '"><td data-order="' + esc(c.mes) + '">' + esc(MESES[Number(c.mes.slice(5)) - 1]) + '</td>' +
                 '<td data-order="' + esc(c.limite) + '"' + (vencido ? ' class="pld-rojo" title="Plazo vencido sin acuse"' : '') + '>' + esc(U.fechaMx(c.limite)) + '</td>' +
                 '<td>' + esc(c.entidad) + '</td><td>' + esc(c.cliente) + '<div class="pld-rfc">' + esc(c.rfc) + '</div></td>' +
-                '<td class="pld-monto">' + esc(dinero(c.deposito)) + '</td><td class="text-center">' + esc(c.n_ops) + '</td>' +
+                '<td class="pld-monto pld-dep">' + esc(dinero(U.sinIva() ? c.deposito_sub : c.deposito)) + '</td><td class="text-center">' + esc(c.n_ops) + '</td>' +
                 '<td class="pld-monto">' + esc(dinero(c.subtotal)) + '</td><td class="pld-monto">' + esc(dinero(c.iva)) + '</td>' +
                 '<td class="pld-monto">' + esc(dinero(c.total)) + '</td><td style="min-width:14rem">' +
                 c.facturas.map(function (o, j) { return botonFactura(o, 'control', i, j); }).join('') + '</td>' +
@@ -253,6 +254,23 @@
         $('#pld_conteo_anual').text(filas.length + ' cliente(s) · ' + control.length + ' aviso(s)');
     }
 
+    // Al cambiar con/sin IVA. Control de avisos se actualiza celda por celda para no perder lo capturado sin guardar
+    function cambiarIva() {
+        pintarDetalle();
+        if (!anual.listo) { return; }
+        var solo = $('#pld_solo_aviso').is(':checked');
+        var filas = visibles(anual.filas).filter(function (f) { return !solo || Object.keys(f.meses_aviso).length; });
+        matriz($('#pld_tabla_avisos'), filas, 'dep', dinero, 'Total del año');
+        var $c = $('#pld_tabla_control');
+        if ($.fn.DataTable.isDataTable($c)) {
+            $c.DataTable().rows().nodes().to$().each(function () {
+                var c = anual.control[Number($(this).data('i'))];
+                if (c) { $(this).children('.pld-dep').text(dinero(U.sinIva() ? c.deposito_sub : c.deposito)); }
+            });
+        }
+        cardsAnual(visibles(anual.control));
+    }
+
     function limpiarAnual(mensaje) {
         anual.pedido++;
         anual.listo = false;
@@ -298,7 +316,7 @@
         });
         var paginas = Math.max(1, Math.ceil(filas.length / POR_PAGINA));
         det.pagina = Math.min(Math.max(det.pagina, 0), paginas - 1);
-        var total = filas.reduce(function (s, o) { return s + o.monto; }, 0);
+        var total = filas.reduce(function (s, o) { return s + (U.sinIva() ? o.subtotal : o.monto); }, 0);
         var html = filas.slice(det.pagina * POR_PAGINA, (det.pagina + 1) * POR_PAGINA).map(function (o) {
             return '<tr><td>' + esc(o.entidad) + '</td><td>' + esc(o.cliente) + '</td><td class="pld-rfc">' + esc(o.rfc) + '</td>' +
                 '<td>' + esc(U.facturaSerie(o.tip, o.nro)) + '</td><td>' + esc(U.fechaMx(o.fecha)) + '</td>' +
@@ -311,7 +329,7 @@
         cuerpo($('#pld_tabla_det'), '<th>Razón social</th><th>Cliente</th><th>RFC</th><th>Factura</th><th>Fecha</th>' +
             '<th class="text-end">Subtotal</th><th class="text-end">IVA</th><th class="text-end">Total</th><th>UUID</th>' +
             '<th>Forma de cobro</th><th>Liquidación</th>', html, 11);
-        $('#pld_conteo_det').text(filas.length + ' movimiento(s) · ' + dinero(total) + ' · umbral ' + dinero(det.umbral) + ' sobre la suma del mes');
+        $('#pld_conteo_det').text(filas.length + ' movimiento(s) · ' + dinero(total) + (U.sinIva() ? ' sin IVA' : ' con IVA') + ' · umbral ' + dinero(det.umbral) + ' sobre la suma del mes');
         $('#pld_pag').toggleClass('d-none', paginas < 2).find('span').text('Página ' + (det.pagina + 1) + ' de ' + paginas);
     }
 
@@ -445,6 +463,7 @@
 
     // ------------------------------------------------------------------ Eventos
     $(function () {
+        $(document).on('pld:iva', cambiarIva);
         $('#pld_btn_ref').on('click', cargarMatrizExpedientes);
         $('#pld_anio_ref').on('change', limpiarMatrizExpedientes);
         $('#pld_mes_ref').on('change', pintarExpedientes);

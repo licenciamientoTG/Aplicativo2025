@@ -2,7 +2,7 @@
 
 /**
  * Cumplimiento LFPIORPI: clientes débito con anticipos >= 645 UMA por operación,
- * expediente por RFC con documentos en la NAS, alertas de 12 meses e historial.
+ * expediente por RFC con documentos en la NAS, vigencia por documento e historial.
  *
  * Spec: docs/superpowers/specs/2026-12-03-pld-cumplimiento-lfpiorpi-design.md
  * Rutas: routes/pld.php. Permiso: docs/sql/pld_cumplimiento_permisos.sql
@@ -121,7 +121,7 @@ class Pld
     {
         $this->exigirPermiso();
         try {
-            if ($anio < 2025 || $anio > (int)date('Y')) {
+            if ($anio < 2022 || $anio > (int)date('Y')) {
                 throw new InvalidArgumentException('Año fuera de rango');
             }
             $umbrales = [];
@@ -151,7 +151,7 @@ class Pld
                     $control[] = [
                         'codemp' => $f['codemp'], 'entidad' => $f['entidad'], 'clave' => $f['clave'], 'rfc' => $f['rfc'],
                         'cliente' => $f['cliente'], 'mes' => $mes, 'limite' => PldCumplimiento::limiteAviso($mes),
-                        'deposito' => $f['dep'][$a['mes'] - 1], 'n_ops' => $a['n_ops'], 'subtotal' => $a['subtotal'],
+                        'deposito' => $f['dep'][$a['mes'] - 1], 'deposito_sub' => $f['dep_sub'][$a['mes'] - 1], 'n_ops' => $a['n_ops'], 'subtotal' => $a['subtotal'],
                         'iva' => round($a['total'] - $a['subtotal'], 2), 'total' => $a['total'], 'facturas' => $a['facturas'],
                         'expediente' => $expedientes[$f['clave']], 'estatus' => PldCumplimiento::estatusAviso($c),
                         'fecha_envio' => $c['fecha_envio'] ?? '', 'folio_acuse' => $c['folio_acuse'] ?? '',
@@ -181,7 +181,7 @@ class Pld
     {
         $this->exigirPermiso();
         try {
-            if ($anio < 2025 || $anio > (int)date('Y')) {
+            if ($anio < 2022 || $anio > (int)date('Y')) {
                 throw new InvalidArgumentException('Año fuera de rango');
             }
             $umbrales = [];
@@ -216,7 +216,7 @@ class Pld
             $columnas = ['fisica' => [], 'moral' => [], 'derecho_publico' => []];
             foreach ($catalogo as $d) {
                 if (isset($columnas[$d['aplica_a']])) {
-                    $columnas[$d['aplica_a']][] = ['codigo' => $d['codigo'], 'nombre' => $d['nombre']];
+                    $columnas[$d['aplica_a']][] = ['codigo' => $d['codigo'], 'nombre' => $d['nombre'], 'obligatorio' => (int)$d['obligatorio']];
                 }
             }
             $hoy = new DateTimeImmutable('today');
@@ -238,8 +238,9 @@ class Pld
                 $aplican = 0;
                 $tiene = 0;
                 foreach ($columnas[$tipo] as $col) {
-                    $na = $col['codigo'] === 'poderes' && !empty($e['poderes_en_acta']);
                     $si = isset($vigentes[$col['codigo']]);
+                    // Un opcional sin subir (CSF) no cuenta como faltante
+                    $na = isset($est['no_aplica'][$col['codigo']]) || (!$col['obligatorio'] && !$si);
                     $docs[$col['codigo']] = $na ? 'na' : ($si ? 'si' : 'no');
                     $aplican += $na ? 0 : 1;
                     $tiene += (!$na && $si) ? 1 : 0;
@@ -248,7 +249,8 @@ class Pld
                     'rfc' => $rfc, 'cliente' => $c['cliente'], 'entidades' => array_values(array_unique($c['entidades'])),
                     'docs' => $docs, 'avance' => $aplican ? (int)round($tiene * 100 / $aplican) : 0,
                     'estado' => $est['estado'], 'supero' => $c['supero'], 'meses' => $c['meses'], 'persona' => $persona,
-                ] + PldCumplimiento::vigenciaExpediente($vigentes, $hoy);
+                    // Solo los documentos que se piden: un sobrante de otro tipo de persona no debe marcarlo vencido
+                ] + PldCumplimiento::vigenciaExpediente(array_intersect_key($vigentes, array_filter($docs, fn($d) => $d === 'si')), $hoy);
             }
             foreach ($filas as &$lista) {
                 usort($lista, fn($a, $b) => strcmp((string)$a['cliente'], (string)$b['cliente']));
@@ -355,7 +357,7 @@ class Pld
         }
     }
 
-    /** HTML del modal del expediente (vista parcial). */
+    /** HTML del expediente (vista parcial): modal, o panel lateral con ?vista=panel. */
     public function expediente(): void
     {
         $this->exigirPermiso(false);
@@ -371,7 +373,6 @@ class Pld
         $estado = PldCumplimiento::estadoExpediente($exp, $catalogo, $vigentes, new DateTimeImmutable('today'));
         $cuentas = $this->model->cuentasPorRfc($rfc);
         $tipo = $exp['tipo_persona'] ?? PldCumplimiento::tipoPersonaPorRfc($rfc);
-        $limite = (new DateTimeImmutable('today'))->modify('-' . PldCumplimiento::MESES_ACTUALIZACION . ' months');
 
         echo $this->twig->render($this->route . 'modals/expediente.html', [
             'rfc' => $rfc,
@@ -383,8 +384,8 @@ class Pld
             'documentos' => array_values(array_filter($catalogo, fn($d) => $d['aplica_a'] === $tipo)),
             'vigentes' => $vigentes,
             'estado' => $estado,
-            'limite_actualizacion' => $limite->format('Y-m-d'),
-            'sin_alerta_anual' => ['comprobante_domicilio'],
+            'hoy' => date('Y-m-d'),
+            'panel' => ($_GET['vista'] ?? '') === 'panel',
         ]);
     }
 
@@ -439,6 +440,9 @@ class Pld
             $f = $_FILES['archivo'] ?? null;
             if (!$f || ($f['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
                 throw new InvalidArgumentException($this->errorSubida((int)($f['error'] ?? UPLOAD_ERR_NO_FILE)));
+            }
+            if (trim((string)($_POST['fecha_vencimiento'] ?? '')) === '') {
+                throw new InvalidArgumentException('Indica hasta cuándo está vigente el documento');
             }
             $motivo = trim((string)($_POST['motivo'] ?? ''));
             if ($motivo === '' && isset($this->model->documentosVigentes((int)$exp['id'])[$tipoCodigo])) {
@@ -553,7 +557,8 @@ class Pld
     private function camposExpediente(array $in): array
     {
         $campos = ['razon_social', 'tipo_persona', 'poderes_en_acta', 'representante_nombre', 'representante_rfc_curp',
-                   'representante_fecha_nacimiento', 'id_tipo', 'id_autoridad', 'id_numero', 'id_vencimiento', 'actividad'];
+                   'representante_fecha_nacimiento', 'id_tipo', 'id_autoridad', 'id_numero', 'id_vencimiento', 'actividad',
+                   'domicilio_coincide_id'];
         $d = [];
         foreach ($campos as $c) {
             if (array_key_exists($c, $in)) {
@@ -565,6 +570,9 @@ class Pld
         }
         if (!array_key_exists('poderes_en_acta', $in)) {
             $d['poderes_en_acta'] = 0;   // casilla desmarcada no viaja en el formulario
+        }
+        if (!array_key_exists('domicilio_coincide_id', $in)) {
+            $d['domicilio_coincide_id'] = 0;
         }
         return $d;
     }

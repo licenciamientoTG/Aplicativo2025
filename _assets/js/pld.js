@@ -39,6 +39,19 @@
         var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || '');
         return m ? m[3] + '/' + m[2] + '/' + m[1] : '';
     }
+    // Ver importes con o sin IVA: solo cambia lo que se muestra, el umbral siempre se mide sin IVA
+    var sinIva = false;
+    try { sinIva = localStorage.getItem('pld_iva') === 'sin'; } catch (e) { /* sin almacenamiento: con IVA */ }
+    function pintarIva() {
+        $('#pld_iva_' + (sinIva ? 'sin' : 'con')).prop('checked', true);
+        $('.pld-iva-txt').text(sinIva ? 'sin IVA' : 'con IVA');
+    }
+    // Hoy + 1 año en hora local, como lo pide un input date
+    function enUnAnio() {
+        var d = new Date();
+        d.setFullYear(d.getFullYear() + 1);
+        return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+    }
     function badge(est) {
         return '<span class="pld-badge est-' + escHtml(est) + '">' + escHtml(ETIQUETAS[est] || est) + '</span>';
     }
@@ -64,6 +77,7 @@
 
     // ------------------------------------------------------------ Vista del mes
     function limpiarMes() {
+        cerrarPanel();
         estado.mes = '';
         estado.filas = [];
         $('#pld_encabezado').html('<span class="text-muted">Elige el mes y presiona <strong>Buscar</strong>.</span>');
@@ -73,15 +87,20 @@
         $('#pld_vacio').addClass('d-none');
     }
 
-    function cargarMes() {
+    // silencioso: refresca tras guardar sin borrar la lista (no se pierde el lugar ni la selección)
+    function cargarMes(silencioso) {
+        silencioso = silencioso === true;
         var mes = $('#pld_mes').val();
         if (!/^\d{4}-\d{2}$/.test(mes)) { return; }
         estado.mes = mes;
-        $('#pld_encabezado').html('<span class="text-muted">Consultando ControlGas…</span>');
-        $('#pld_cards').empty();
-        $('#pld_conteo').text('');
-        $('#pld_vacio').addClass('d-none');
-        $('#pld_filas').html(filaCargando(9, 'Consultando las operaciones del mes…'));
+        if (!silencioso) {
+            cerrarPanel();
+            $('#pld_encabezado').html('<span class="text-muted">Consultando ControlGas…</span>');
+            $('#pld_cards').empty();
+            $('#pld_conteo').text('');
+            $('#pld_vacio').addClass('d-none');
+            $('#pld_filas').html(filaCargando(9, 'Consultando las operaciones del mes…'));
+        }
         var $b = $('#pld_btn_buscar');
         ocupado($b, true);
         $.getJSON(routeUrl('pld.mes', { mes: mes }))
@@ -141,22 +160,30 @@
         return p;
     }
 
+    // En la lista solo el conteo; el detalle está en el expediente (y al pasar el mouse)
+    function resumenPendiente(f) {
+        function n(lista, uno, varios) { var c = (lista || []).length; return c ? c + ' ' + (c === 1 ? uno : varios) : ''; }
+        return [n(f.faltan, 'documento por subir', 'documentos por subir'), n(f.por_actualizar, 'por actualizar', 'por actualizar'),
+            n(f.datos_faltantes, 'dato por capturar', 'datos por capturar'), f.id_vencida ? 'identificación vencida' : '']
+            .filter(Boolean).join(' · ');
+    }
+
     function pintarFilas() {
         var visibles = estado.filas.filter(coincide);
         var html = '';
         visibles.forEach(function (f, i) {
             var pend = pendiente(f);
-            html += '<tr class="pld-fila" data-i="' + i + '">' +
+            html += '<tr class="pld-fila' + (panelRfc && f.rfc === panelRfc ? ' sel' : '') + '" data-i="' + i + '" data-rfc="' + escHtml(f.rfc_valido ? f.rfc : '') + '">' +
                 '<td><button type="button" class="pld-exp-btn" title="Ver operaciones"><i class="fas fa-chevron-right"></i></button></td>' +
-                '<td>' + escHtml(f.razon_social) + (pend.length ? '<div class="small text-muted">' + escHtml(pend.join(' · ')) + '</div>' : '') + '</td>' +
+                '<td>' + escHtml(f.razon_social) + '<div class="pld-rfc pld-rfc-sub">' + escHtml(f.rfc || '(vacío)') + '</div>' + (pend.length ? '<div class="small text-muted" title="' + escHtml(pend.join(' · ')) + '">' + escHtml(resumenPendiente(f)) + '</div>' : '') + '</td>' +
                 '<td class="pld-rfc">' + escHtml(f.rfc || '(vacío)') + '</td>' +
                 '<td>' + persona(f.persona) + '</td>' +
                 '<td class="text-center">' + escHtml(f.cuentas.length) + '</td>' +
                 '<td class="text-center">' + escHtml(f.n_ops) + '</td>' +
-                '<td class="pld-monto">' + escHtml(dinero(f.suma)) + '</td>' +
+                '<td class="pld-monto">' + escHtml(dinero(sinIva ? f.suma_sub : f.suma)) + '</td>' +
                 '<td>' + badge(f.estado) + '</td>' +
                 '<td class="text-end">' + (f.rfc_valido
-                    ? '<button type="button" class="btn btn-sm btn-outline-primary pld-abrir" data-rfc="' + escHtml(f.rfc) + '"><i class="fas fa-folder-open"></i> Abrir</button>'
+                    ? '<button type="button" class="btn btn-sm btn-outline-primary pld-ver" data-rfc="' + escHtml(f.rfc) + '"><i class="fas fa-folder-open"></i> Abrir</button>'
                     : '<span class="small text-muted">Corrige el RFC en el catálogo de clientes</span>') + '</td>' +
                 '</tr>';
         });
@@ -203,7 +230,8 @@
 
     window.PldUtil = { persona: persona, facturaSerie: facturaSerie, escHtml: escHtml, dinero: dinero, fechaMx: fechaMx, errorDe: errorDe, ajaxPost: ajaxPost, ETIQUETAS: ETIQUETAS,
         cargador: cargador, filaCargando: filaCargando, ocupado: ocupado,
-        abrirModal: function (rfc) { abrirModal(rfc, null); } };
+        sinIva: function () { return sinIva; },
+        abrirModal: function (rfc) { siSePuede(function () { abrirModal(rfc, null); }); } };
 
     function filaOperaciones(f) {
         var h = '<tr class="pld-ops"><td></td><td colspan="8"><table class="table table-sm mb-0"><thead><tr>' +
@@ -239,9 +267,49 @@
             .fail(function (xhr) { $tb.html('<tr><td colspan="6" class="text-danger">' + escHtml(errorDe(xhr, 'No se pudo cargar')) + '</td></tr>'); });
     }
 
-    // ----------------------------------------------------------------- Modal
-    var rfcAbierto = '';
+    // ---------------------------------------------------------- Modal y panel
+    // El parcial usa ids: solo puede estar en uno de los dos contenedores a la vez
+    var rfcAbierto = '', panelRfc = '', panelPedido = 0, sinGuardar = false;
+
+    function abrirPanel(rfc) {
+        var pedido = ++panelPedido;
+        var mismo = rfc === panelRfc;
+        panelRfc = rfcAbierto = rfc;
+        sinGuardar = false;
+        $('#modal_pld_content').empty();
+        $('#pld_filas > .pld-ops').remove();
+        $('#pld_filas .pld-exp-btn i').attr('class', 'fas fa-chevron-right');
+        $('#pld_filas > tr.pld-fila').removeClass('sel').filter(function () { return $(this).attr('data-rfc') === rfc; }).addClass('sel');
+        var $p = $('#pld_panel').removeClass('d-none');
+        $('#pld_split').addClass('con-panel');
+        if (!mismo) { $p.html('<div class="modal-body">' + cargador('Abriendo expediente…') + '</div>').scrollTop(0); }
+        $.ajax({ url: routeUrl('pld.expediente'), data: { rfc: rfc, vista: 'panel' }, type: 'GET', dataType: 'html' })
+            .done(function (html) { if (pedido === panelPedido) { $p.html(html); } })
+            .fail(function (xhr) {
+                if (pedido !== panelPedido) { return; }
+                cerrarPanel();
+                alertify.error(escHtml((xhr.responseText || 'No se pudo abrir el expediente').substring(0, 200)));
+            });
+    }
+    function cerrarPanel() {
+        panelPedido++;
+        panelRfc = '';
+        sinGuardar = false;
+        $('#pld_panel').addClass('d-none').empty();
+        $('#pld_split').removeClass('con-panel');
+        $('#pld_filas > tr.pld-fila').removeClass('sel');
+    }
+    // Pregunta antes de tirar lo que se capturó y no se guardó
+    function siSePuede(seguir) {
+        if (!panelRfc || !sinGuardar) { seguir(); return; }
+        alertify.confirm('Cambios sin guardar', 'Hay datos capturados sin guardar. ¿Descartarlos?', function () { sinGuardar = false; seguir(); }, function () {});
+    }
+    function recargar() {
+        if (panelRfc) { abrirPanel(panelRfc); } else { abrirModal(rfcAbierto, null); }
+    }
+
     function abrirModal(rfc, despues) {
+        cerrarPanel();
         rfcAbierto = rfc;
         $('#modal_pld_content').html('<div class="modal-body"><button type="button" class="btn-close float-end" data-bs-dismiss="modal" aria-label="Cerrar"></button>' + cargador('Abriendo expediente…') + '</div>');
         $('#modal_pld').modal('show');
@@ -254,14 +322,45 @@
     }
     function refrescarTrasCambio() {
         $(document).trigger('pld:cambio');
-        if ($('#pld_vista_mes').hasClass('d-none')) { cargarTodos(); } else if (estado.mes) { cargarMes(); }
+        if ($('#pld_vista_mes').hasClass('d-none')) { cargarTodos(); } else if (estado.mes) { cargarMes(true); }
     }
 
     // ---------------------------------------------------------------- Eventos
     $(function () {
+        pintarIva();
+        $('input[name="pld_iva"]').on('change', function () {
+            sinIva = this.value === 'sin';
+            try { localStorage.setItem('pld_iva', this.value); } catch (e) { /* solo no se recuerda */ }
+            pintarIva();
+            if (estado.filas.length) { pintarFilas(); }
+            $(document).trigger('pld:iva');
+        });
+
         // No se consulta nada hasta presionar Buscar; al cambiar de mes se limpia lo anterior
-        $('#pld_btn_buscar').on('click', cargarMes);
+        $('#pld_btn_buscar').on('click', function () { siSePuede(cargarMes); });
         $('#pld_mes').on('change', limpiarMes);
+
+        // --- Panel lateral del expediente (lista del mes)
+        $('#pld_filas').on('click', '> tr.pld-fila', function (e) {
+            if ($(e.target).closest('.pld-exp-btn').length) { return; }
+            var rfc = $(this).attr('data-rfc');
+            if (rfc && rfc !== panelRfc) { siSePuede(function () { abrirPanel(rfc); }); }
+        });
+        $(document).on('click', '.pld-panel-cerrar', function () { siSePuede(cerrarPanel); });
+        $(document).on('click', '.pld-panel-paso', function () {
+            var rfcs = $('#pld_filas > tr.pld-fila').map(function () { return $(this).attr('data-rfc') || null; }).get();
+            var i = rfcs.indexOf(panelRfc), sig = rfcs[i === -1 ? 0 : i + Number($(this).data('paso'))];
+            if (!sig) { return; }
+            siSePuede(function () {
+                abrirPanel(sig);
+                var tr = $('#pld_filas > tr.pld-fila.sel')[0];
+                if (tr) { tr.scrollIntoView({ block: 'nearest' }); }
+            });
+        });
+        $(document).on('input change', '#pld_panel form :input', function () { sinGuardar = true; });
+        $(document).on('keydown', function (e) {
+            if (e.key === 'Escape' && panelRfc && !$('.modal.show').length && !$('.alertify:not(.ajs-hidden)').length) { siSePuede(cerrarPanel); }
+        });
 
         $('#pld_cards').on('click', '.pld-card', function () {
             estado.filtro = $(this).data('filtro');
@@ -285,16 +384,18 @@
         $('#pld_ver_todos').on('click', function () {
             var $todos = $('#pld_vista_todos'), $mes = $('#pld_vista_mes');
             var mostrarTodos = $todos.hasClass('d-none');
+            cerrarPanel();
             $todos.toggleClass('d-none', !mostrarTodos);
             $mes.toggleClass('d-none', mostrarTodos);
             $(this).html(mostrarTodos ? '<i class="fas fa-calendar"></i> Volver al mes' : '<i class="fas fa-folder-open"></i> Ver todos los expedientes');
             if (mostrarTodos) { cargarTodos(); }
         });
-        $(document).on('click', '.pld-abrir', function () { abrirModal($(this).data('rfc')); });
+        $(document).on('click', '.pld-abrir', function () { var rfc = $(this).data('rfc'); siSePuede(function () { abrirModal(rfc); }); });
 
         // --- Modal: datos del expediente
         $(document).on('change', '#pld_tipo_persona', function () {
             $('.pld-solo-moral').toggleClass('d-none', this.value !== 'moral');
+            $('.pld-solo-fisica').toggleClass('d-none', this.value !== 'fisica');
         });
         $(document).on('submit', '#pld_form_datos', function (e) {
             e.preventDefault();
@@ -303,7 +404,7 @@
             ajaxPost(routeUrl('pld.expediente_guardar'), $(this).serialize(), false)
                 .done(function () {
                     alertify.success('Expediente guardado');
-                    abrirModal(rfcAbierto, null);
+                    recargar();
                     refrescarTrasCambio();
                 })
                 .fail(function (xhr) { alertify.error(escHtml(errorDe(xhr, 'No se pudo guardar'))); })
@@ -321,9 +422,10 @@
                 '<form class="row g-2 pld-form-subir" data-codigo="' + escHtml(codigo) + '">' +
                 '<div class="col-md-4"><label class="form-label small mb-0">Archivo (PDF, JPG o PNG)</label><input type="file" name="archivo" class="form-control form-control-sm" accept=".pdf,.jpg,.jpeg,.png" required></div>' +
                 '<div class="col-md-2"><label class="form-label small mb-0">Fecha de emisión</label><input type="date" name="fecha_emision" class="form-control form-control-sm"></div>' +
-                '<div class="col-md-2"><label class="form-label small mb-0">Vence (si aplica)</label><input type="date" name="fecha_vencimiento" class="form-control form-control-sm"></div>' +
+                '<div class="col-md-2"><label class="form-label small mb-0">Vigente hasta</label><input type="date" name="fecha_vencimiento" class="form-control form-control-sm" value="' + enUnAnio() + '" required></div>' +
                 '<div class="col-md-4"><label class="form-label small mb-0">Motivo' + (reemplaza ? ' del reemplazo' : ' (opcional)') + '</label>' +
                 '<input type="text" name="motivo" class="form-control form-control-sm" maxlength="255"' + (reemplaza ? ' required' : '') + '></div>' +
+                (codigo.indexOf('identificacion') === 0 ? '<div class="col-12 small text-muted">En identificaciones captura el vencimiento real (INE, pasaporte…).</div>' : '') +
                 '<div class="col-12"><button type="submit" class="btn btn-sm btn-primary"><i class="fas fa-upload"></i> ' + (reemplaza ? 'Reemplazar' : 'Subir') + '</button></div>' +
                 '</form>');
         });
@@ -344,7 +446,7 @@
             ajaxPost(routeUrl('pld.documento_subir'), fd, true)
                 .done(function () {
                     alertify.success('Documento guardado');
-                    abrirModal(rfcAbierto, null);
+                    recargar();
                     refrescarTrasCambio();
                 })
                 .fail(function (xhr) { alertify.error(escHtml(errorDe(xhr, 'No se pudo subir el documento'))); ocupado($b, false); });
@@ -357,7 +459,7 @@
                 function (ev, motivo) {
                     if (!(motivo || '').trim()) { alertify.error('Escribe el motivo'); return; }
                     ajaxPost(routeUrl('pld.documento_baja'), { documento_id: docId, motivo: motivo }, false)
-                        .done(function () { alertify.success('Documento dado de baja'); abrirModal(rfcAbierto, null); refrescarTrasCambio(); })
+                        .done(function () { alertify.success('Documento dado de baja'); recargar(); refrescarTrasCambio(); })
                         .fail(function (xhr) { alertify.error(escHtml(errorDe(xhr, 'No se pudo dar de baja'))); });
                 }, function () {});
         });
@@ -371,7 +473,7 @@
             $fila.data('modo', 'historial').removeClass('d-none').children('td').html(cargador('Cargando historial…'));
             $.getJSON(routeUrl('pld.documento_historial', { expediente_id: $('#pld_modal_body').data('expediente-id'), tipo: codigo }))
                 .done(function (r) {
-                    var h = '<table class="table table-sm mb-0"><thead><tr><th>Subido</th><th>Archivo</th><th>Emisión</th><th>Vence</th><th>Estado</th><th>Motivo</th><th></th></tr></thead><tbody>';
+                    var h = '<table class="table table-sm mb-0"><thead><tr><th>Subido</th><th>Archivo</th><th>Emisión</th><th>Vigente hasta</th><th>Estado</th><th>Motivo</th><th></th></tr></thead><tbody>';
                     (r.versiones || []).forEach(function (v) {
                         h += '<tr><td>' + escHtml(fechaMx(v.subido_at) + ' ' + String(v.subido_at || '').substring(11, 16)) + '</td><td>' + escHtml(v.nombre_archivo) + '</td>' +
                             '<td>' + escHtml(fechaMx(v.fecha_emision)) + '</td><td>' + escHtml(fechaMx(v.fecha_vencimiento)) + '</td>' +

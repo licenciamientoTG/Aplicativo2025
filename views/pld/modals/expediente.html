@@ -1,19 +1,47 @@
 {# Parcial sin layout: expediente PLD de un RFC. Twig escapa todo el texto de usuario. #}
 {% set etiquetas = {completo:'Completo', incompleto:'Incompleto', por_actualizar:'Por actualizar', sin_expediente:'Sin expediente', gestionado_fuera:'Gestionado fuera'} %}
 {% set tipos = {fisica:'Persona física', moral:'Persona moral', derecho_publico:'Derecho público', otro:'Otro (gestionado fuera)'} %}
-<div class="modal-header">
-    <div>
+<div class="modal-header{{ panel ? ' pld-panel-cab' : '' }}">
+    <div class="me-auto" style="min-width:0;">
+        {% if panel %}
+        <h6 class="modal-title mb-1">{{ razon_social }}</h6>
+        <div class="d-flex flex-wrap align-items-center gap-2 small text-muted">
+            <span style="font-family:Consolas,monospace;">{{ rfc }}</span>
+            <span class="pld-badge est-{{ rfc_generico ? 'rfc_generico' : estado.estado }}">{{ rfc_generico ? 'RFC genérico' : etiquetas[estado.estado] }}</span>
+        </div>
+        {% if cuentas|length %}<div class="small text-muted mt-1">{{ cuentas|length }} cuenta{{ cuentas|length > 1 ? 's' : '' }}: {{ cuentas|map(c => c.codcli)|join(', ') }}</div>{% endif %}
+        {% else %}
         <h6 class="modal-title mb-0">Expediente — <span style="font-family:Consolas,monospace;">{{ rfc }}</span>
             <span class="pld-badge est-{{ rfc_generico ? 'rfc_generico' : estado.estado }} ms-2">{{ rfc_generico ? 'RFC genérico' : etiquetas[estado.estado] }}</span></h6>
         <small class="text-muted">{{ razon_social }}{% if cuentas|length %} · {{ cuentas|length }} cuenta{{ cuentas|length > 1 ? 's' : '' }}: {{ cuentas|map(c => c.codcli)|join(', ') }}{% endif %}</small>
+        {% endif %}
     </div>
+    {% if panel %}
+    <div class="d-flex align-items-center gap-1 ms-2">
+        <button type="button" class="btn btn-sm btn-outline-secondary pld-panel-paso" data-paso="-1" title="Cliente anterior" aria-label="Cliente anterior"><i class="fas fa-chevron-up"></i></button>
+        <button type="button" class="btn btn-sm btn-outline-secondary pld-panel-paso" data-paso="1" title="Cliente siguiente" aria-label="Cliente siguiente"><i class="fas fa-chevron-down"></i></button>
+        <button type="button" class="btn-close ms-1 pld-panel-cerrar" aria-label="Cerrar"></button>
+    </div>
+    {% else %}
     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+    {% endif %}
 </div>
 <div class="modal-body" id="pld_modal_body" data-rfc="{{ rfc }}" data-expediente-id="{{ expediente ? expediente.id : '' }}">
     {% if rfc_generico %}
     <div class="alert alert-warning py-2 small"><i class="fas fa-exclamation-triangle"></i> Este cliente tiene <strong>RFC genérico</strong> y opera montos de aviso. Hay que identificarlo: captura su RFC real en el catálogo de clientes antes de integrar el expediente.</div>
     {% endif %}
 
+    {% if panel and expediente and estado.estado != 'gestionado_fuera' %}
+        {% set aplican = documentos|filter(d => estado.no_aplica[d.codigo] is not defined and (d.obligatorio or vigentes[d.codigo] is defined)) %}
+        {% set tiene = aplican|filter(d => vigentes[d.codigo] is defined)|length %}
+        <div class="small text-muted mb-1">{{ tiene }} de {{ aplican|length }} documentos</div>
+        <div class="progress mb-3" style="height:.4rem;"><div class="progress-bar bg-success" style="width:{{ aplican|length ? (tiene * 100 / aplican|length)|round : 0 }}%;"></div></div>
+    {% endif %}
+
+    {% if panel %}
+    <details class="pld-datos mb-3" {{ (not expediente or tipo_persona == 'fisica') ? 'open' : '' }}>
+        <summary>Datos{{ tipo_persona == 'moral' ? ' y representante' : '' }}{% if expediente and estado.datos_faltantes %} <span class="pld-badge est-por_actualizar ms-1">faltan {{ estado.datos_faltantes|length }}</span>{% endif %}</summary>
+    {% endif %}
     <form id="pld_form_datos" class="row g-2 mb-3" autocomplete="off">
         <input type="hidden" name="rfc" value="{{ rfc }}">
         <div class="col-md-6">
@@ -51,33 +79,53 @@
                     <label class="form-check-label small" for="pld_poderes">Los poderes constan en el acta constitutiva (no se pide documento aparte)</label></div></div>
             </div>
         </div>
+        <div class="col-12 pld-solo-fisica {{ tipo_persona == 'fisica' ? '' : 'd-none' }}">
+            <div class="form-check">
+                <input type="checkbox" class="form-check-input" name="domicilio_coincide_id" value="1" id="pld_domicilio_id" {{ expediente and expediente.domicilio_coincide_id ? 'checked' : '' }}>
+                <label class="form-check-label small" for="pld_domicilio_id">El domicilio coincide con el de la identificación (no se pide comprobante)</label></div>
+        </div>
         <div class="col-12 d-flex align-items-center gap-2">
             <button type="submit" class="btn btn-sm btn-primary"><i class="fas fa-save"></i> {{ expediente ? 'Guardar datos' : 'Crear expediente' }}</button>
             {% if not expediente %}<span class="small text-muted">Crea el expediente para poder subir documentos.</span>{% endif %}
         </div>
     </form>
+    {% if panel %}</details>{% endif %}
 
     {% if expediente and estado.estado != 'gestionado_fuera' %}
         {% if estado.id_vencida %}<div class="alert alert-danger py-2 small"><i class="fas fa-id-card"></i> La identificación del representante venció hace 2 años o más: hay que obtener una nueva.</div>{% endif %}
-        {% if estado.datos_faltantes %}<div class="alert alert-warning py-2 small"><i class="fas fa-exclamation-circle"></i> Faltan datos del representante o de su identificación.</div>{% endif %}
+        {% if estado.datos_faltantes and not panel %}<div class="alert alert-warning py-2 small"><i class="fas fa-exclamation-circle"></i> Faltan datos del representante o de su identificación.</div>{% endif %}
         <h6 class="mb-2">Documentos del expediente</h6>
         <div class="table-responsive">
-        <table class="table table-sm align-middle mb-0">
+        <table class="table table-sm align-middle mb-0 pld-docs">
             <thead><tr><th>Documento</th><th>Estado</th><th>Subido</th><th class="text-end">Acciones</th></tr></thead>
             <tbody>
             {% for d in documentos %}
                 {% set v = vigentes[d.codigo] ?? null %}
-                {% set aplica = not (d.codigo == 'poderes' and expediente.poderes_en_acta) %}
+                {% set motivo = estado.no_aplica[d.codigo] ?? null %}
+                {% set aplica = motivo is null %}
+                {% set vencido = v and v.fecha_vencimiento and v.fecha_vencimiento < hoy %}
                 <tr data-codigo="{{ d.codigo }}">
-                    <td>{{ d.nombre }}{% if v and v.fecha_vencimiento %}<div class="small text-muted">Vence {{ v.fecha_vencimiento }}</div>{% endif %}</td>
+                    <td>{{ d.nombre }}{% if not d.obligatorio %} <span class="small text-muted">(opcional)</span>{% endif %}{% if motivo %}<div class="small text-muted">{{ motivo }}</div>{% endif %}{% if v and v.fecha_vencimiento %}<div class="small text-muted">Vigente hasta {{ v.fecha_vencimiento|date('d/m/Y') }}</div>{% endif %}</td>
                     <td>
                         {% if not aplica %}<span class="pld-badge est-sin_expediente">No aplica</span>
-                        {% elseif not v %}<span class="pld-badge est-incompleto">Falta</span>
-                        {% elseif d.codigo in estado.por_actualizar %}<span class="pld-badge est-por_actualizar">Por actualizar</span>
+                        {% elseif not v %}<span class="pld-badge est-{{ d.obligatorio ? 'incompleto' : 'sin_expediente' }}">{{ d.obligatorio ? 'Falta' : 'Sin subir' }}</span>
+                        {% elseif vencido or d.codigo in estado.por_actualizar %}<span class="pld-badge est-por_actualizar">Por actualizar</span>
                         {% else %}<span class="pld-badge est-completo">Vigente</span>{% endif %}
                     </td>
                     <td class="small text-muted">{{ v ? v.subido_at|slice(0, 10) : '' }}{% if v %}<div>{{ v.nombre_archivo }}</div>{% endif %}</td>
                     <td class="text-end" style="white-space:nowrap;">
+                        {% if panel %}
+                        {% if v %}<a class="btn btn-sm btn-outline-secondary" href="{{ url('pld.documento_descargar', {id: v.id}) }}?ver=1" target="_blank" rel="noopener"><i class="fas fa-eye"></i> Ver</a>{% endif %}
+                        {% if aplica %}<button type="button" class="btn btn-sm btn-outline-primary pld-subir" data-codigo="{{ d.codigo }}" data-reemplaza="{{ v ? 1 : 0 }}"><i class="fas fa-upload"></i> {{ v ? 'Reemplazar' : 'Subir' }}</button>{% endif %}
+                        <div class="dropdown d-inline-block">
+                            <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Más acciones"><i class="fas fa-ellipsis-h"></i></button>
+                            <ul class="dropdown-menu dropdown-menu-end">
+                                {% if v %}<li><a class="dropdown-item" href="{{ url('pld.documento_descargar', {id: v.id}) }}"><i class="fas fa-download fa-fw"></i> Descargar</a></li>{% endif %}
+                                <li><button type="button" class="dropdown-item pld-historial" data-codigo="{{ d.codigo }}"><i class="fas fa-history fa-fw"></i> Historial de versiones</button></li>
+                                {% if v %}<li><button type="button" class="dropdown-item text-danger pld-baja" data-doc="{{ v.id }}"><i class="fas fa-ban fa-fw"></i> Dar de baja</button></li>{% endif %}
+                            </ul>
+                        </div>
+                        {% else %}
                         {% if v %}
                         <a class="btn btn-sm btn-outline-secondary" href="{{ url('pld.documento_descargar', {id: v.id}) }}?ver=1" target="_blank" rel="noopener" title="Ver"><i class="fas fa-eye"></i></a>
                         <a class="btn btn-sm btn-outline-secondary" href="{{ url('pld.documento_descargar', {id: v.id}) }}" title="Descargar"><i class="fas fa-download"></i></a>
@@ -85,6 +133,7 @@
                         {% endif %}
                         <button type="button" class="btn btn-sm btn-outline-secondary pld-historial" data-codigo="{{ d.codigo }}" title="Historial de versiones (incluye las dadas de baja)"><i class="fas fa-history"></i></button>
                         {% if aplica %}<button type="button" class="btn btn-sm btn-outline-primary pld-subir" data-codigo="{{ d.codigo }}" data-reemplaza="{{ v ? 1 : 0 }}"><i class="fas fa-upload"></i> {{ v ? 'Reemplazar' : 'Subir' }}</button>{% endif %}
+                        {% endif %}
                     </td>
                 </tr>
                 <tr class="pld-fila-extra d-none" data-extra="{{ d.codigo }}"><td colspan="4" class="bg-light"></td></tr>
@@ -92,7 +141,7 @@
             </tbody>
         </table>
         </div>
-        <div class="small text-muted mt-2">PDF, JPG o PNG, máximo 10 MB. Reemplazar conserva la versión anterior en el historial. Los documentos se piden actualizar a los 12 meses de subidos. El comprobante de domicilio debe tener máximo 3 meses de antigüedad al momento de subirlo.</div>
+        <div class="small text-muted mt-2">PDF, JPG o PNG, máximo 10 MB. Reemplazar conserva la versión anterior en el historial. Cada documento tiene su vigencia (un año por defecto); al pasar la fecha queda Por actualizar. El comprobante de domicilio debe tener máximo 3 meses de antigüedad al momento de subirlo.</div>
     {% elseif expediente %}
         <div class="alert alert-info py-2 small mb-0">Este expediente está marcado como <strong>gestionado fuera de este sistema</strong>; no se piden documentos aquí.</div>
     {% endif %}

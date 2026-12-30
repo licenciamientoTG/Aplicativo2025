@@ -4,6 +4,10 @@
 {% block menutitle %}Cumplimiento LFPIORPI
     <button type="button" class="btn btn-link p-0 ms-1 align-baseline" data-bs-toggle="modal" data-bs-target="#modal_pld_info" title="Qué reglas y qué facturas se analizan" aria-label="Ayuda: reglas y facturas que se analizan"><i class="fas fa-info-circle"></i></button>
     <button type="button" class="btn btn-sm btn-outline-primary ms-2 align-baseline" data-bs-toggle="modal" data-bs-target="#modal_pld_ref"><i class="fas fa-table"></i> Umbrales por año</button>
+    <span class="btn-group btn-group-sm ms-2 align-baseline" role="group" aria-label="Ver importes con o sin IVA" title="Solo cambia los importes que se muestran; el umbral siempre se mide sin IVA">
+        <input type="radio" class="btn-check" name="pld_iva" id="pld_iva_con" value="con" autocomplete="off" checked><label class="btn btn-outline-primary" for="pld_iva_con">Con IVA</label>
+        <input type="radio" class="btn-check" name="pld_iva" id="pld_iva_sin" value="sin" autocomplete="off"><label class="btn btn-outline-primary" for="pld_iva_sin">Sin IVA</label>
+    </span>
 {% endblock %}
 {% block mycss %}
 <style>
@@ -61,6 +65,44 @@
     .pld-leyenda-caja { display:none; position:absolute; right:0; top:100%; z-index:1030; width:max-content; }
     .pld-leyenda:hover .pld-leyenda-caja, .pld-leyenda:focus-within .pld-leyenda-caja { display:block; }
     .pld-exp-btn { border:0; background:transparent; color:#1C4587; padding:0 .3rem; }
+
+    /* Expediente en panel lateral: empuja la lista del mes */
+    .pld-split { display:flex; align-items:flex-start; gap:1rem; }
+    .pld-split > .pld-lista { flex:1 1 0; min-width:0; margin-bottom:0; }
+    #pld_panel { flex:0 0 520px; width:520px; position:sticky; top:.5rem; height:calc(80vh + 3rem); overflow:auto; background:#fff; border:1px solid #cbd5e1; border-radius:.6rem; }
+    /* Bootstrap solo define el relleno de modal-header/body dentro de .modal */
+    #pld_panel .modal-header { display:flex; align-items:flex-start; padding:.9rem 1.1rem; border-bottom:1px solid #e2e8f0; }
+    #pld_panel .modal-body { padding:.9rem 1.1rem 1.1rem; }
+    .pld-panel-cab { position:sticky; top:0; z-index:3; background:#fff; }
+    .pld-rfc-sub { display:none; }
+    #pld_filas > tr.pld-fila { cursor:pointer; }
+    #pld_filas > tr.pld-fila.sel > td { background:#dbeafe; }
+    #pld_filas > tr.pld-fila.sel > td:nth-child(2) { box-shadow:inset 3px 0 0 #1C4587; }
+    .con-panel .pld-rfc-sub { display:block; }
+    .con-panel #pld_tabla_mes > thead > tr > th:nth-child(n+3):nth-child(-n+6),
+    .con-panel #pld_tabla_mes > thead > tr > th:nth-child(1), .con-panel #pld_tabla_mes > thead > tr > th:nth-child(9),
+    .con-panel #pld_filas > tr.pld-fila > td:nth-child(n+3):nth-child(-n+6),
+    .con-panel #pld_filas > tr.pld-fila > td:nth-child(1), .con-panel #pld_filas > tr.pld-fila > td:nth-child(9) { display:none; }
+    /* Las columnas de Bootstrap miran el ancho de la ventana, no el del panel */
+    #pld_panel .col-md-6, #pld_panel .col-md-5, #pld_panel .col-md-4 { width:100%; }
+    #pld_panel .col-md-3, #pld_panel .col-md-2 { width:50%; }
+    .pld-datos > summary { cursor:pointer; font-weight:600; color:#14325f; padding:.35rem 0; }
+    /* Documentos como lista: un renglón por documento */
+    #pld_panel .pld-docs, #pld_panel .pld-docs > tbody, #pld_panel .pld-docs > tbody > tr > td { display:block; }
+    #pld_panel .pld-docs > thead { display:none; }
+    #pld_panel .pld-docs > tbody > tr[data-codigo] { display:grid; grid-template-columns:1fr auto; gap:.3rem .75rem; padding:.65rem 0; border-bottom:1px solid #e2e8f0; }
+    #pld_panel .pld-docs > tbody > tr[data-codigo] > td { border:0; padding:0; }
+    #pld_panel .pld-docs > tbody > tr[data-codigo] > td:nth-child(1) { grid-area:1 / 1; font-size:.85rem; }
+    #pld_panel .pld-docs > tbody > tr[data-codigo] > td:nth-child(2) { grid-area:2 / 1; }
+    #pld_panel .pld-docs > tbody > tr[data-codigo] > td:nth-child(4) { grid-area:1 / 2 / span 2 / auto; align-self:center; }
+    #pld_panel .pld-docs > tbody > tr[data-codigo] > td:nth-child(3) { grid-area:3 / 1 / auto / -1; }
+    #pld_panel .pld-docs > tbody > tr[data-codigo] > td:nth-child(3):empty { display:none; }
+    #pld_panel .pld-fila-extra > td { overflow-x:auto; }
+    @media (max-width:1199.98px) {
+        #pld_panel { position:fixed; top:0; right:0; bottom:0; width:min(520px, 100%); height:auto; border-radius:0; z-index:1045; box-shadow:-4px 0 16px rgba(15,23,42,.2); }
+        .con-panel .pld-rfc-sub { display:none; }
+        .con-panel #pld_tabla_mes > thead > tr > th, .con-panel #pld_filas > tr.pld-fila > td { display:table-cell !important; }
+    }
 </style>
 {% endblock %}
 {% block content %}
@@ -87,7 +129,7 @@
     <div class="card-body py-2 px-3 d-flex flex-wrap align-items-center gap-2">
         <label for="pld_anio" class="small text-muted mb-0">Año</label>
         <select id="pld_anio" class="form-select form-select-sm w-auto">
-            {% for a in range(anio_actual, 2025, -1) %}<option value="{{ a }}">{{ a }}</option>{% endfor %}
+            {% for a in range(anio_actual, 2022, -1) %}<option value="{{ a }}">{{ a }}</option>{% endfor %}
         </select>
         <button type="button" id="pld_btn_anio" class="btn btn-sm btn-primary"><i class="fas fa-search"></i> Buscar</button>
         <div class="form-check ms-2"><input class="form-check-input" type="checkbox" id="pld_solo_aviso"><label class="form-check-label small" for="pld_solo_aviso">Solo con aviso</label></div>
@@ -100,7 +142,7 @@
 
 <div class="tab-content">
 <div class="tab-pane fade" id="tab_avisos" role="tabpanel">
-    <div class="small text-muted mb-2">Depósitos del mes con IVA. <span class="pld-rojo px-1">En rojo</span>: la suma del mes, sin IVA, llega a 645 UMA.</div>
+    <div class="small text-muted mb-2">Depósitos del mes <span class="pld-iva-txt">con IVA</span>. <span class="pld-rojo px-1">En rojo</span>: la suma del mes, sin IVA, llega a 645 UMA.</div>
     <div class="card border-0 shadow-sm"><table class="pld-tabla pld-matriz" id="pld_tabla_avisos"></table></div>
 </div>
 <div class="tab-pane fade" id="tab_eventos" role="tabpanel">
@@ -151,27 +193,30 @@
 
     <div class="d-flex flex-wrap gap-2 mb-3" id="pld_cards"></div>
 
-    <div class="card border-0 shadow-sm">
+    <div class="pld-split" id="pld_split">
+    <div class="card border-0 shadow-sm pld-lista">
         <div class="card-body py-2 px-3 d-flex align-items-center flex-wrap gap-2">
             <input type="search" id="pld_buscar" class="form-control form-control-sm w-auto" placeholder="Buscar RFC o nombre…" style="min-width:18rem;">
             <span class="ms-auto small text-muted" id="pld_conteo"></span>
         </div>
         <div class="pld-scroll">
-            <table class="pld-tabla">
+            <table class="pld-tabla" id="pld_tabla_mes">
                 <thead><tr>
                     <th></th><th>Cliente</th><th>RFC</th><th>Persona</th><th class="text-center">Cuentas</th><th class="text-center">Operaciones del mes</th>
-                    <th class="text-end">Suma del mes</th><th>Estado del expediente</th><th class="text-end">Acciones</th>
+                    <th class="text-end">Suma del mes (<span class="pld-iva-txt">con IVA</span>)</th><th>Estado del expediente</th><th class="text-end">Acciones</th>
                 </tr></thead>
                 <tbody id="pld_filas"></tbody>
             </table>
         </div>
         <div class="p-3 text-center text-muted d-none" id="pld_vacio"></div>
     </div>
+    <aside id="pld_panel" class="d-none" aria-label="Expediente del cliente"></aside>
+    </div>{# pld-split #}
 </div>
 
 <div id="pld_vista_todos" class="d-none">
     <div class="card border-0 shadow-sm">
-        <div class="card-body py-2 px-3"><strong>Todos los expedientes</strong> <span class="small text-muted">— los documentos se piden actualizar a los 12 meses de subidos.</span></div>
+        <div class="card-body py-2 px-3"><strong>Todos los expedientes</strong> <span class="small text-muted">— cada documento se pide actualizar al pasar su vigencia.</span></div>
         <div class="pld-scroll">
             <table class="pld-tabla">
                 <thead><tr><th>Cliente</th><th>RFC</th><th>Tipo</th><th>Estado</th><th>Pendiente</th><th class="text-end">Acciones</th></tr></thead>
@@ -188,7 +233,7 @@
         <div class="card-body py-2 px-3 d-flex flex-wrap align-items-center gap-2">
             <label for="pld_anio_ref" class="small text-muted mb-0">Año</label>
             <select id="pld_anio_ref" class="form-select form-select-sm w-auto">
-                {% for a in range(anio_actual, 2025, -1) %}<option value="{{ a }}">{{ a }}</option>{% endfor %}
+                {% for a in range(anio_actual, 2022, -1) %}<option value="{{ a }}">{{ a }}</option>{% endfor %}
             </select>
             <label for="pld_mes_ref" class="small text-muted mb-0">Mes</label>
             <select id="pld_mes_ref" class="form-select form-select-sm w-auto">
@@ -239,7 +284,7 @@
                     <li>Solo clientes de débito activos; las cuentas de prueba (402300001 y 402300002) se excluyen.</li>
                     <li>Renglones con IVA, de importe mayor a $100 y que no sean combustible ni los conceptos que el estado de cuenta tampoco cuenta como anticipo.</li>
                     <li>Se excluyen los documentos marcados con contabilización 141.</li>
-                    <li>Contra el umbral se compara el <strong>importe sin IVA</strong> (art. 6 del Reglamento: no se consideran contribuciones). El monto que se muestra y se reporta es el total con IVA.</li>
+                    <li>Contra el umbral se compara el <strong>importe sin IVA</strong> (art. 6 del Reglamento: no se consideran contribuciones). El monto que se reporta es el total con IVA; con el selector <strong>Con IVA / Sin IVA</strong> se elige cómo ver los importes.</li>
                     <li>Las cuentas del mismo cliente con el <strong>mismo RFC</strong> se agrupan en una sola fila. Un RFC genérico se marca para identificarlo; un RFC vacío o mal formado sale como "RFC inválido" y hay que corregirlo en el catálogo de clientes.</li>
                 </ul>
                 <p class="text-muted mb-0">Los datos se calculan en vivo desde ControlGas al presionar Buscar; no se usa la foto diaria de saldos.</p>
@@ -247,11 +292,11 @@
                 <h6 class="fw-bold mt-3">3. El expediente de cada cliente</h6>
                 <p>Todo cliente que entra al criterio debe tener su expediente de identificación, por RFC (se sube una vez y se reutiliza cada mes):</p>
                 <ul>
-                    <li><strong>Persona moral:</strong> acta constitutiva, cédula fiscal, comprobante de domicilio, poderes del representante (salvo que consten en el acta), identificación del representante y constancia de beneficiario controlador, más los datos del representante.</li>
-                    <li><strong>Persona física:</strong> identificación oficial, CURP o cédula fiscal, comprobante de domicilio y constancia de beneficiario controlador.</li>
+                    <li><strong>Persona moral:</strong> acta constitutiva, cédula fiscal, comprobante de domicilio, poderes del representante (salvo que consten en el acta), identificación del representante y constancia de beneficiario controlador y formato de identificación del cliente, más los datos del representante.</li>
+                    <li><strong>Persona física:</strong> identificación oficial, constancia de beneficiario controlador y formato de identificación del cliente; además CURP o cédula fiscal y comprobante de domicilio. La Constancia de Situación Fiscal vigente cubre esos dos; el comprobante tampoco se pide si el domicilio coincide con el de la identificación.</li>
                     <li><strong>Derecho público:</strong> identificación y nombramiento del servidor público, comprobante de domicilio y cédula fiscal.</li>
                 </ul>
-                <p><strong>Alertas:</strong> un documento se marca <em>Por actualizar</em> a los <strong>12 meses</strong> de subido; la identificación vencida hace 2 años o más vuelve <em>Incompleto</em> el expediente; el comprobante de domicilio debe tener máximo 3 meses al subirlo (el sistema todavía no lo valida: revísalo antes de subirlo). Al reemplazar un documento, el anterior queda en el historial y nunca se borra.</p>
+                <p><strong>Alertas:</strong> cada documento tiene su fecha <strong>Vigente hasta</strong> (se propone un año al subirlo y se puede cambiar); al pasar esa fecha se marca <em>Por actualizar</em>; la identificación vencida hace 2 años o más vuelve <em>Incompleto</em> el expediente; el comprobante de domicilio debe tener máximo 3 meses al subirlo (el sistema todavía no lo valida: revísalo antes de subirlo). Al reemplazar un documento, el anterior queda en el historial y nunca se borra.</p>
 
                 <h6 class="fw-bold mt-3">4. Alcance de esta fase</h6>
                 <p class="mb-0">Esta pantalla controla los <strong>expedientes</strong> y muestra por año los expedientes de personas físicas y morales, los avisos, los eventos por mes, el seguimiento de su presentación y el detalle de cada CFDI. Todavía no genera ni presenta el aviso en el portal del SAT (SPPLD). Fuentes: LFPIORPI y reglas de carácter general (reforma DOF 07/08/2026).</p>

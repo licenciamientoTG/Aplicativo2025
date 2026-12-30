@@ -20,11 +20,13 @@ class PldExpedientesModel extends Model
     private const CAMPOS_EDITABLES = [
         'razon_social', 'tipo_persona', 'poderes_en_acta', 'representante_nombre', 'representante_rfc_curp',
         'representante_fecha_nacimiento', 'id_tipo', 'id_autoridad', 'id_numero', 'id_vencimiento', 'actividad',
+        'domicilio_coincide_id',
     ];
     private const CAMPOS_FECHA = ['representante_fecha_nacimiento', 'id_vencimiento'];
 
     /** Columnas de pld_expedientes con fechas ya formateadas. */
     private const SELECT_EXP = "id, rfc, razon_social, tipo_persona, riesgo, CAST(poderes_en_acta AS int) AS poderes_en_acta,
+            CAST(domicilio_coincide_id AS int) AS domicilio_coincide_id,
             representante_nombre, representante_rfc_curp, CONVERT(varchar(10), representante_fecha_nacimiento, 23) AS representante_fecha_nacimiento,
             id_tipo, id_autoridad, id_numero, CONVERT(varchar(10), id_vencimiento, 23) AS id_vencimiento, actividad,
             creado_por, CONVERT(varchar(19), creado_at, 120) AS creado_at, CONVERT(varchar(19), actualizado_at, 120) AS actualizado_at";
@@ -283,10 +285,10 @@ class PldExpedientesModel extends Model
         $v = $this->valoresEditables($d);
         $id = $this->sql->insert(
             "INSERT INTO " . self::EXP . " (rfc, razon_social, tipo_persona, poderes_en_acta, representante_nombre, representante_rfc_curp,
-                    representante_fecha_nacimiento, id_tipo, id_autoridad, id_numero, id_vencimiento, actividad, creado_por)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    representante_fecha_nacimiento, id_tipo, id_autoridad, id_numero, id_vencimiento, actividad, creado_por, domicilio_coincide_id)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             [$rfc, $v['razon_social'], $tipo, $v['poderes_en_acta'] ?? 0, $v['representante_nombre'], $v['representante_rfc_curp'],
-             $v['representante_fecha_nacimiento'], $v['id_tipo'], $v['id_autoridad'], $v['id_numero'], $v['id_vencimiento'], $v['actividad'], $userId]
+             $v['representante_fecha_nacimiento'], $v['id_tipo'], $v['id_autoridad'], $v['id_numero'], $v['id_vencimiento'], $v['actividad'], $userId, $v['domicilio_coincide_id'] ?? 0]
         );
         $id = (int)$id;
         $this->bitacora($userId, $id, null, 'alta_expediente', $rfc);
@@ -439,7 +441,7 @@ class PldExpedientesModel extends Model
             $x = $d[$campo] ?? null;
             if (in_array($campo, self::CAMPOS_FECHA, true)) {
                 $v[$campo] = $this->fechaONull($x);
-            } elseif ($campo === 'poderes_en_acta') {
+            } elseif ($campo === 'poderes_en_acta' || $campo === 'domicilio_coincide_id') {
                 $v[$campo] = empty($x) ? 0 : 1;
             } elseif ($campo !== 'tipo_persona') {
                 $v[$campo] = $this->textoONull($x);
