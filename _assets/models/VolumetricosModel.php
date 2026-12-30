@@ -13,7 +13,7 @@ class VolumetricosModel
 
     /** Columna => tipo SQL, para insertar por lotes con json_to_recordset. */
     private const COLS_MOVIMIENTO = [
-        'reporte_producto_id' => 'integer', 'tipo' => 'char(1)', 'rfc' => 'varchar(13)', 'nombre' => 'varchar(250)',
+        'reporte_producto_id' => 'integer', 'tipo' => 'char(1)', 'rfc' => 'varchar(30)', 'nombre' => 'varchar(250)',
         'permiso_proveedor' => 'varchar(30)', 'cfdi_uuid' => 'varchar(36)', 'tipo_cfdi' => 'varchar(10)',
         'fecha_transaccion' => 'timestamptz(0)', 'fecha_transaccion_zona' => 'smallint',
         'volumen' => 'numeric(18,3)', 'um' => 'varchar(4)',
